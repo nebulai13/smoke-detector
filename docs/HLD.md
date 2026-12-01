@@ -1019,9 +1019,11 @@ at some time:
   asks very often can tell the user's time zone from it.
 - **A milestone whose moment falls on a day with a later session** is not stored: by the end of that day the
   count has begun again. The user's own view showed it for some hours.
-- **A stored setting value the code does not know** stops the friend lists that include that user with an
-  error. It shows nothing, and the API stores no such value. To be changed to "treated as private" (decided
-  by the owner on 2026-11-23 for a later change).
+- **A stored setting value the code does not know** is read as `private` (decided by the owner on
+  2026-11-23): the friend lists and feeds that include that user answer and show none of the user's
+  milestones. The API stores no such value; only a later version or a hand on the database does. The user's
+  own `GET /me/settings` and the data export say `private` too, and the stored value stays until the user
+  chooses again.
 - A milestone stays when the logs it came from are deleted with a later correction: a final day cannot be
   changed, so this cannot happen after the fact.
 - The last session up to a day is read from all logs of the user (§4.10 "Known limits").

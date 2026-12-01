@@ -22,6 +22,16 @@ enum MilestoneSharing: string
         return self::FromTwoWeeks;
     }
 
+    /**
+     * The setting a stored value names. A value this version does not know (a later version wrote it,
+     * or a hand on the database) is read as private: never an error for the friends who ask, and never
+     * more than was chosen. Decided by the owner on 2026-11-23.
+     */
+    public static function stored(string $value): self
+    {
+        return self::tryFrom($value) ?? self::Private;
+    }
+
     public function shows(HealthMilestone $milestone): bool
     {
         return match ($this) {
