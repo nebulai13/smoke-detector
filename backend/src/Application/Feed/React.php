@@ -10,6 +10,7 @@ use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Account\UserRepository;
 use SmokeDetector\Application\Friends\FriendLinks;
 use SmokeDetector\Application\Friends\SocialLimits;
+use SmokeDetector\Application\Notification\QueueNotifications;
 use SmokeDetector\Application\RateLimit\RateLimiter;
 use SmokeDetector\Application\RateLimit\RateLimitExceeded;
 use SmokeDetector\Application\Settings\UserSettings;
@@ -38,6 +39,7 @@ final readonly class React
         private Reactions $reactions,
         private RateLimiter $limiter,
         private ReactionRewards $rewards,
+        private QueueNotifications $notifications,
     ) {
     }
 
@@ -72,9 +74,13 @@ final readonly class React
             if ($event->userId->equals($userId)) {
                 throw new OwnFeedEntry();
             }
-            $isNew = $this->reactions->save(new Reaction($event->id, $userId, $key, $now));
+            if (!$this->reactions->save(new Reaction($event->id, $userId, $key, $now))) {
+                // A changed reaction earns nothing and tells nobody.
+                return new ReactionResult($key, 0);
+            }
+            $this->notifications->newReaction($event->userId, $userId, $now);
 
-            return new ReactionResult($key, $isNew ? $this->rewards->newReaction($userId, $now) : 0);
+            return new ReactionResult($key, $this->rewards->newReaction($userId, $now));
         });
     }
 }

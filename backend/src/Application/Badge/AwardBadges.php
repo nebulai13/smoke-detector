@@ -11,6 +11,7 @@ use SmokeDetector\Application\Competition\Duels;
 use SmokeDetector\Application\Competition\DuelWinner;
 use SmokeDetector\Application\Day\Calendar;
 use SmokeDetector\Application\Feed\PublishToFeed;
+use SmokeDetector\Application\Notification\QueueNotifications;
 use SmokeDetector\Application\Time\LocalDate;
 use SmokeDetector\Domain\Badge\Badge;
 use SmokeDetector\Domain\Badge\BadgeEvaluator;
@@ -32,6 +33,7 @@ final readonly class AwardBadges
         private BadgeRecords $badges,
         private Duels $duels,
         private PublishToFeed $feed,
+        private QueueNotifications $notifications,
     ) {
     }
 
@@ -96,6 +98,9 @@ final readonly class AwardBadges
      * Stores those of the justified badges the user does not hold yet. The badges held are read once,
      * so a day that justifies what is held already writes nothing.
      *
+     * Badges stored now are one notification, not one each (HLD §4.15 "Part 3a"), and none while one
+     * waits already: QueueNotifications::badgeEarned().
+     *
      * @param list<Badge> $justified
      */
     private function award(UserId $userId, array $justified, DateTimeImmutable $now): void
@@ -104,11 +109,16 @@ final readonly class AwardBadges
             return;
         }
         $held = $this->badges->heldBy([$userId])[$userId->value] ?? [];
+        $earned = false;
         foreach ($justified as $badge) {
             // A badge stored now is news for the feed (HLD §4.12); one that was there already is not.
             if (!in_array($badge, $held, true) && $this->badges->add(new AwardedBadge($userId, $badge, $now))) {
                 $this->feed->badgeEarned($userId, $badge, $now);
+                $earned = true;
             }
+        }
+        if ($earned) {
+            $this->notifications->badgeEarned($userId, $now);
         }
     }
 }
