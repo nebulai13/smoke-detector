@@ -13,6 +13,7 @@ use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Account\UserRepository;
 use SmokeDetector\Application\Badge\AwardBadges;
 use SmokeDetector\Application\Competition\LeagueScores;
+use SmokeDetector\Application\Competition\NoticeOvertakes;
 use SmokeDetector\Application\Feed\PublishToFeed;
 use SmokeDetector\Application\IdGenerator;
 use SmokeDetector\Application\Logging\SmokeLogs;
@@ -68,6 +69,7 @@ final readonly class FinalizeDays
         private AwardBadges $badges,
         private AwardMilestones $milestones,
         private PublishToFeed $feed,
+        private NoticeOvertakes $overtakes,
     ) {
     }
 
@@ -192,6 +194,9 @@ final readonly class FinalizeDays
             Schedule::finalizeDueAt($calendar->days, $next),
             $stored->baselineDueAt,
         ));
+        // Who moved ahead of whom in the weekly league (HLD §4.15 "Part 3c"): after the progress is stored,
+        // so that the day counts as final in the comparison, and after the league result of a last day.
+        $this->overtakes->dayFinalized($calendar, $date, $now);
         if ($finalization->levelAfter > $finalization->levelBefore) {
             // One entry with the level reached, also when the day passed two (HLD §4.12).
             $this->feed->levelReached($userId, $finalization->levelAfter, $now);

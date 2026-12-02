@@ -11,9 +11,10 @@ use SmokeDetector\Application\IdGenerator;
 use SmokeDetector\Application\Nudge\Nudge;
 
 /**
- * Writes the notifications of the events into the outbox (HLD §4.15 "Part 3a", "Part 3b"; SRS FR-NOTIF-02,
- * FR-NOTIF-05): a nudge, a new reaction, a duel proposed, accepted or decided, a badge earned, and the two
- * reminders of the cron step (QueueReminders).
+ * Writes the notifications of the events into the outbox (HLD §4.15 "Part 3a", "Part 3b", "Part 3c"; SRS
+ * FR-NOTIF-02, FR-NOTIF-05): a nudge, a new reaction, a duel proposed, accepted or decided, a badge earned, a
+ * friend who moved ahead in the weekly league (NoticeOvertakes), and the two reminders of the cron step
+ * (QueueReminders).
  *
  * It runs inside the transaction of the use case whose event it is, so an event that is rolled back
  * leaves no notification behind. It never reads the receiver's settings, devices or quiet hours: the
@@ -22,7 +23,7 @@ use SmokeDetector\Application\Nudge\Nudge;
  */
 final readonly class QueueNotifications
 {
-    /** How long a duel start or result, a reaction and a badge are worth sending (HLD §4.15). */
+    /** How long a duel start or result, a reaction, a badge and an overtaking are worth sending (HLD §4.15). */
     private const string ONE_DAY = 'PT24H';
 
     public function __construct(
@@ -95,6 +96,15 @@ final readonly class QueueNotifications
         if (!$this->outbox->isWaiting($userId, NotificationType::BadgeEarned)) {
             $this->write($userId, NotificationType::BadgeEarned, [], $now, self::dayAfter($now));
         }
+    }
+
+    /**
+     * A friend moved ahead of the user in the weekly league, over the final days of both (NoticeOvertakes,
+     * HLD §4.15 "Part 3c"): for the user, naming the friend. Once per friend and week.
+     */
+    public function leagueOvertaken(UserId $userId, UserId $friendId, DateTimeImmutable $now): void
+    {
+        $this->write($userId, NotificationType::LeagueOvertaken, ['friendId' => $friendId->value], $now, self::dayAfter($now));
     }
 
     /**

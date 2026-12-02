@@ -37,9 +37,7 @@ final readonly class LeagueScores
             if (!$period->last()->equals($date)) {
                 continue;
             }
-            $startDate = $calendar->plan->startDate;
-            $start = $startDate->isAfter($period->first()) ? $startDate : $period->first();
-            $days = DuelSides::read($this->records, $calendar, $start, $date, null, null);
+            $days = DuelSides::read($this->records, $calendar, LeagueComparison::firstDay($calendar, $period), $date, null, null);
             $score = $days->score();
             // A day that becomes final is never before the first day of the plan, so one day counts at least.
             \assert($score !== null);

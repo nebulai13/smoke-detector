@@ -108,19 +108,20 @@ final readonly class ShowLeague
     {
         $profile = PublicProfile::of($user);
         $stored = $this->results->find($user->id, $league);
-        if ($stored !== null) {
-            $score = $stored->score();
-
-            return [$profile, $you, $score, $score, $you || ($final && $stored->countedDays >= self::MIN_DAYS_FOR_A_PERCENTAGE)];
-        }
         // A final league is made of stored results; the user's own is one (it holds the award).
-        if ($final || $calendar === null) {
+        if ($stored === null && $final) {
             return [$profile, $you, null, null, $you];
         }
-        $start = $calendar->plan->startDate->isAfter($league->first()) ? $calendar->plan->startDate : $league->first();
-        $compared = DuelSides::readFinal($this->records, $this->progress, $calendar, $start, $league->last())->score();
+        // What "overtaken in a league" compares, too (LeagueComparison).
+        $compared = LeagueComparison::score($stored, $calendar, $league, $this->records, $this->progress);
+        if ($stored !== null) {
+            return [$profile, $you, $compared, $compared, $you || ($final && $stored->countedDays >= self::MIN_DAYS_FOR_A_PERCENTAGE)];
+        }
+        if ($calendar === null) {
+            return [$profile, $you, null, null, $you];
+        }
         // Of a friend nothing but the final days is read.
-        $shown = $you ? DuelSides::read($this->records, $calendar, $start, $league->last(), null, $now)->score() : $compared;
+        $shown = $you ? DuelSides::read($this->records, $calendar, LeagueComparison::firstDay($calendar, $league), $league->last(), null, $now)->score() : $compared;
 
         return [$profile, $you, $shown, $compared, $you];
     }
@@ -152,7 +153,7 @@ final readonly class ShowLeague
                 continue;
             }
             $rank = $compared !== null && ($final || $isYou) ? 1 + self::better($members, $compared, $comparator) : null;
-            $standing = $final || $isYou || $own === null || $compared === null ? null : DuelStanding::of($comparator->compare($compared, $own));
+            $standing = $final || $isYou || $own === null || $compared === null ? null : LeagueComparison::standing($compared, $own);
             $entry = new LeagueEntry(
                 $profile,
                 $isYou,
