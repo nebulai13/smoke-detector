@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 
 import type { components } from '@/api/schema';
-import { NetworkError } from '@/core/api/errors';
+import { NetworkError, WrongAccountError } from '@/core/api/errors';
 import { startAutoSync } from '@/core/logging/autosync';
 import type { Logbook, ProductType, Rejected } from '@/core/logging/logbook';
 
@@ -64,8 +64,12 @@ export interface Today {
 }
 
 export function useToday(userId: string, onPlanRequired: () => void): Today {
-  const { api, logbookFor } = useServices();
-  const logbook = useMemo(() => logbookFor(userId), [logbookFor, userId]);
+  const { apiFor, logbookFor } = useServices();
+  // Every request of this account's dashboard refuses to go out with somebody else's token.
+  const api = useMemo(() => apiFor(userId), [apiFor, userId]);
+  // Asked for each time, not kept: a logbook that could not be opened is tried again at the next use (the services
+  // keep the one that opened).
+  const openLogbook = useCallback(() => logbookFor(userId), [logbookFor, userId]);
   const [server, setServer] = useState<Day | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [loadError, setLoadError] = useState<{ error: unknown } | null>(null);
@@ -108,7 +112,8 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
         takeDay(dashboard.today);
       }
     } catch (error) {
-      if (!alive.current) {
+      if (!alive.current || error instanceof WrongAccountError) {
+        // Another account's token: the account gate builds the signed-in area anew for it.
         return;
       }
       if (isProblem(error, 'plan_required')) {
@@ -143,7 +148,7 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
       return queued.current;
     }
     const run = async (): Promise<void> => {
-      const book = await logbook;
+      const book = await openLogbook();
       // Items that wait now and are gone afterwards without this run sending them were sent by another visit of the
       // app (another tab, or the one before a reload): the server's day changed all the same.
       const before = await book.pending();
@@ -208,7 +213,7 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
     syncing.current = current;
 
     return current;
-  }, [logbook, loadDashboard, refreshRejections, takeDay]);
+  }, [openLogbook, loadDashboard, refreshRejections, takeDay]);
 
   const quietSync = useCallback(async () => {
     try {
@@ -221,7 +226,7 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
   useEffect(() => {
     alive.current = true;
     void loadDashboard();
-    void logbook.then(refreshRejections, () => undefined);
+    void openLogbook().then(refreshRejections, () => undefined);
     const stop = startAutoSync({ sync: syncNow });
     // Another device may have logged meanwhile: coming back to the app loads the day again.
     const onVisible = () => {
@@ -236,7 +241,7 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
       stop();
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [logbook, loadDashboard, refreshRejections, syncNow]);
+  }, [openLogbook, loadDashboard, refreshRejections, syncNow]);
 
   // The two days before the server's today, by the date string alone (never the device's clock). Silent on failure.
   const todayDate = server?.date;
@@ -264,7 +269,7 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
       const key = `log-${String((nextKey.current += 1))}`;
       unsettled.current.set(key, { delta: 1, written: false });
       changed();
-      const book = await logbook.catch((error: unknown) => {
+      const book = await openLogbook().catch((error: unknown) => {
         unsettled.current.delete(key);
         changed();
         throw error;
@@ -287,7 +292,7 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
       // "Waiting" is said once a sync could not send it, not in the moment before the first try.
       await quietSync();
     },
-    [logbook, quietSync],
+    [openLogbook, quietSync],
   );
 
   const undo = useCallback(async () => {
@@ -304,7 +309,7 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
       unsettled.current.set(key, { delta: -last.count, written: false });
     }
     changed();
-    const book = await logbook;
+    const book = await openLogbook();
     await book.remove(last.id);
     const change = key === null ? undefined : unsettled.current.get(key);
     if (change !== undefined) {
@@ -314,15 +319,15 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
       setPending(await book.pending());
     }
     await quietSync();
-  }, [lastLog, logbook, quietSync]);
+  }, [lastLog, openLogbook, quietSync]);
 
   const dismiss = useCallback(
     async (id: string) => {
-      const book = await logbook;
+      const book = await openLogbook();
       await book.dismissRejection(id);
       await refreshRejections(book);
     },
-    [logbook, refreshRejections],
+    [openLogbook, refreshRejections],
   );
 
   const retry = useCallback(() => {
@@ -336,7 +341,7 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
     async (date: string): Promise<DayEvent[]> => {
       // What waits first: the check-in confirms the count, which must hold every log (FR-LOG-04).
       await syncNow();
-      const book = await logbook;
+      const book = await openLogbook();
       if ((await book.pending()) > 0) {
         throw new NetworkError();
       }
@@ -353,23 +358,27 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
         return result.events;
       } catch (error) {
         if (isProblem(error, 'day_finalized')) {
+          // Final meanwhile: it cannot be checked in any more, so it is not "still open" either.
+          if (alive.current) {
+            setEarlier((days) => days.filter((day) => day.date !== date));
+          }
           void loadDashboard();
         }
         throw error;
       }
     },
-    [api, logbook, loadDashboard, syncNow, takeDay],
+    [api, openLogbook, loadDashboard, syncNow, takeDay],
   );
 
   const sendBeforeLogout = useCallback(async () => {
     await quietSync();
 
-    return (await logbook).pending();
-  }, [logbook, quietSync]);
+    return (await openLogbook()).pending();
+  }, [openLogbook, quietSync]);
 
   const clear = useCallback(async () => {
-    await (await logbook).clear();
-  }, [logbook]);
+    await (await openLogbook()).clear();
+  }, [openLogbook]);
 
   let delta = 0;
   for (const change of unsettled.current.values()) {

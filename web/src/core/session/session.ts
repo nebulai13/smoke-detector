@@ -23,6 +23,14 @@ export interface Session {
   /** The access token, held in this variable only (HLD §6 "Token storage"). */
   accessToken(): string | null;
   /**
+   * Whose the access token is: the `sub` of its payload, read without checking the signature (that is the
+   * server's business). `null` without a token, or when the token cannot be read: "cannot tell".
+   *
+   * All tabs share one refresh cookie: when somebody else logs in in another tab, the next token of this tab is
+   * theirs (HLD §6.2 "Another account in the same browser").
+   */
+  userId(): string | null;
+  /**
    * Asks for a new token with the refresh cookie. Rejects with NetworkError without a connection
    * (or without an answer in time). A logout that is still owed to the server is delivered first, and then the answer is `signedOut`
    * without asking for a token (also when it still cannot be delivered).
@@ -53,6 +61,8 @@ export interface Session {
   generation(): number;
   /** Called when the status changes. Returns the function that unsubscribes. */
   onChange(listener: (status: SessionStatus) => void): () => void;
+  /** Called when `userId()` changes (also to and from `null`). Returns the function that unsubscribes. */
+  onUserChange(listener: (userId: string | null) => void): () => void;
 }
 
 export interface SessionOptions {
@@ -97,6 +107,28 @@ function setLogoutOwed(owed: boolean): void {
   }
 }
 
+/**
+ * The `sub` of a JWT's payload, without any check of the token (`null` for anything that is not a JWT with a
+ * string `sub`). Only for telling whose a token is, never for trusting it.
+ */
+export function userIdOfToken(token: string | null): string | null {
+  const parts = token?.split('.') ?? [];
+  const payload = parts[1];
+  if (parts.length !== 3 || payload === undefined || payload === '') {
+    return null;
+  }
+  try {
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const binary = atob(base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '='));
+    const json: unknown = JSON.parse(new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0))));
+    const sub = typeof json === 'object' && json !== null ? (json as { sub?: unknown }).sub : undefined;
+
+    return typeof sub === 'string' && sub !== '' ? sub : null;
+  } catch {
+    return null;
+  }
+}
+
 const isSessionBody = (value: unknown): value is SessionBody =>
   typeof value === 'object' && value !== null && typeof (value as { accessToken?: unknown }).accessToken === 'string';
 
@@ -112,9 +144,18 @@ export function createSession(options: SessionOptions = {}): Session {
   let generation = 0;
   let refreshing: Promise<boolean> | null = null;
   const listeners = new Set<(status: SessionStatus) => void>();
+  let user: string | null = null;
+  const userListeners = new Set<(userId: string | null) => void>();
 
   function setState(nextStatus: SessionStatus, nextToken: string | null): void {
     token = nextToken;
+    const nextUser = userIdOfToken(nextToken);
+    if (nextUser !== user) {
+      user = nextUser;
+      for (const listener of [...userListeners]) {
+        listener(nextUser);
+      }
+    }
     if (nextStatus !== status) {
       status = nextStatus;
       for (const listener of [...listeners]) {
@@ -205,6 +246,7 @@ export function createSession(options: SessionOptions = {}): Session {
   const session: Session = {
     status: () => status,
     accessToken: () => token,
+    userId: () => user,
 
     async restore() {
       if (logoutOwed()) {
@@ -290,6 +332,14 @@ export function createSession(options: SessionOptions = {}): Session {
 
       return () => {
         listeners.delete(listener);
+      };
+    },
+
+    onUserChange(listener) {
+      userListeners.add(listener);
+
+      return () => {
+        userListeners.delete(listener);
       };
     },
   };

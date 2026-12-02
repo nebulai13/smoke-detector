@@ -6,8 +6,24 @@ import { createSession, type Session } from '@/core/session/session';
 export interface Services {
   session: Session;
   api: Api;
-  /** The logbook of the user on this device (HLD §6.1), opened once per user and kept open. */
+  /**
+   * The API for what belongs to one account (its dashboard, its days, its logbook): a request is not sent when the
+   * session's token is somebody else's (`WrongAccountError`; HLD §6.2 "Another account in the same browser").
+   */
+  apiFor: (userId: string) => Api;
+  /**
+   * The logbook of the user on this device (HLD §6.1), opened once per user and kept open. Rejects with
+   * LogbookUnavailable when the browser keeps no data (IndexedDB cannot be opened); the next call tries again.
+   */
   logbookFor: (userId: string) => Promise<Logbook>;
+}
+
+/** The browser does not let the app keep data (a private window, blocked site data): no logbook. */
+export class LogbookUnavailable extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super('The logbook cannot be opened in this browser.', options);
+    this.name = 'LogbookUnavailable';
+  }
 }
 
 export interface ServicesOptions {
@@ -34,12 +50,29 @@ export function createServices(options: ServicesOptions = {}): Services {
   const where = options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl };
   const session = createSession(where);
   const api = createApi({ ...where, session });
+  const apis = new Map<string, Api>();
   const logbooks = new Map<string, Promise<Logbook>>();
+
+  const apiFor = (userId: string): Api => {
+    let bound = apis.get(userId);
+    if (bound === undefined) {
+      bound = createApi({ ...where, session, asUser: userId });
+      apis.set(userId, bound);
+    }
+
+    return bound;
+  };
 
   const logbookFor = (userId: string): Promise<Logbook> => {
     let logbook = logbooks.get(userId);
     if (logbook === undefined) {
-      logbook = openLogbookDatabase(logbookDatabaseName(userId)).then((database) => createLogbook({ api, database, ...(withoutWebLocks() ? { exclusive: oneAtATime } : {}) }));
+      // `indexedDB.open` may throw at once (and `indexedDB` may be missing): a rejection all the same.
+      logbook = Promise.resolve()
+        .then(() => openLogbookDatabase(logbookDatabaseName(userId)))
+        .catch((error: unknown) => {
+          throw new LogbookUnavailable({ cause: error });
+        })
+        .then((database) => createLogbook({ api: apiFor(userId), database, ...(withoutWebLocks() ? { exclusive: oneAtATime } : {}) }));
       // A database that could not be opened is tried again next time.
       logbook.catch(() => logbooks.delete(userId));
       logbooks.set(userId, logbook);
@@ -48,5 +81,5 @@ export function createServices(options: ServicesOptions = {}): Services {
     return logbook;
   };
 
-  return { session, api, logbookFor };
+  return { session, api, apiFor, logbookFor };
 }
