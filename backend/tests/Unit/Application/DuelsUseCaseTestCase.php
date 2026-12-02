@@ -30,7 +30,7 @@ abstract class DuelsUseCaseTestCase extends FriendsUseCaseTestCase
 {
     protected function duelInvitations(): DuelInvitations
     {
-        return new DuelInvitations($this->transactions, $this->clock, $this->users, $this->friendLinks, $this->duels, $this->calendars(), $this->ids);
+        return new DuelInvitations($this->transactions, $this->clock, $this->users, $this->friendLinks, $this->duels, $this->calendars(), $this->ids, $this->queueNotifications());
     }
 
     protected function showDuels(): ShowDuels
@@ -53,6 +53,7 @@ abstract class DuelsUseCaseTestCase extends FriendsUseCaseTestCase
             $this->logger,
             $this->awardBadges(),
             $this->publishToFeed(),
+            $this->queueNotifications(),
         );
     }
 

@@ -302,6 +302,64 @@ final class NudgeTest extends LeaguesUseCaseTestCase
         self::assertSame([], $this->nudgesFor($new));
     }
 
+    public function test_FR_NOTIF_02_a_delivered_nudge_is_a_notification_for_the_friend_until_the_end_of_the_friends_day(): void
+    {
+        $this->sendNudge()->execute($this->anna->id, $this->bob->id);
+
+        // Bob lives in Vienna: his 17th ends at 23:00 UTC.
+        self::assertSame(
+            [['nudge', $this->bob->id->value, ['friendId' => $this->anna->id->value], self::NOW, '2026-11-17 23:00:00']],
+            $this->queued(),
+        );
+    }
+
+    public function test_FR_NOTIF_02_a_nudge_that_is_not_delivered_writes_a_notification_that_is_never_sent(): void
+    {
+        $this->givenDay($this->bob, '2026-11-17', 3, '2026-11-17 08:00:00');
+
+        $this->sendNudge()->execute($this->anna->id, $this->bob->id);
+
+        // The same work as for a delivered one (one row), so that the time a nudge takes says nothing
+        // about the friend's check-in. The row is too old from the start: the sender deletes it unsent.
+        self::assertSame(
+            [['nudge', $this->bob->id->value, ['friendId' => $this->anna->id->value], self::NOW, self::NOW]],
+            $this->queued(),
+        );
+        self::assertSame(1, $this->transactions->run(fn (): int => $this->notifications->deleteExpired(TestData::time(self::NOW))));
+    }
+
+    public function test_FR_NOTIF_02_a_nudge_to_somebody_without_a_plan_is_not_delivered_and_never_sent_either(): void
+    {
+        $new = $this->givenNamed('New');
+        $this->givenFriends($this->anna, $new);
+
+        $this->sendNudge()->execute($this->anna->id, $new->id);
+
+        self::assertSame([['nudge', $new->id->value, ['friendId' => $this->anna->id->value], self::NOW, self::NOW]], $this->queued());
+    }
+
+    public function test_FR_NOTIF_02_a_nudge_that_is_refused_writes_no_notification(): void
+    {
+        $this->sendNudge()->execute($this->anna->id, $this->bob->id);
+
+        try {
+            $this->sendNudge()->execute($this->anna->id, $this->bob->id);
+            self::fail('Expected the second nudge of the day to be refused.');
+        } catch (AlreadyNudged) {
+            self::assertCount(1, $this->queued());
+        }
+    }
+
+    public function test_FR_NOTIF_02_the_day_of_a_nudge_ends_with_the_day_of_the_one_who_gets_it(): void
+    {
+        // 22:30 UTC is 23:30 in Vienna: half an hour of Bob's 17th is left.
+        $this->clock->travelTo(TestData::time('2026-11-17 22:30:00'));
+
+        $this->sendNudge()->execute($this->anna->id, $this->bob->id);
+
+        self::assertSame('2026-11-17 23:00:00', $this->queued()[0][4]);
+    }
+
     private function sendNudge(?DayRecords $days = null): SendNudge
     {
         return new SendNudge(
@@ -313,6 +371,7 @@ final class NudgeTest extends LeaguesUseCaseTestCase
             new RateLimiter($this->counters, RateLimitKey::hasher()),
             $this->calendars(),
             $days ?? $this->dayRecords,
+            $this->queueNotifications(),
         );
     }
 

@@ -46,6 +46,17 @@ final readonly class PdoNotificationOutbox implements NotificationOutbox
         );
     }
 
+    public function isWaiting(UserId $userId, NotificationType $type): bool
+    {
+        // A plain read, no lock: the steps that award badges lock the account of the user first, so two
+        // of them for one user do not both find nothing. Should the sender delete the row right after
+        // this read, it has sent it: the new badge was in that push.
+        return $this->sql->value(
+            'SELECT 1 FROM notifications_outbox WHERE user_id = ? AND type = ? LIMIT 1',
+            [$userId->value, $type->value],
+        ) !== null;
+    }
+
     public function claimDue(DateTimeImmutable $now, int $limit, DateTimeImmutable $leaseUntil): array
     {
         // Only the types this release knows. After a rollback to an older release the notifications of

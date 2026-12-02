@@ -1301,7 +1301,8 @@ the command `notifications:send` and its step in `cron:run`; the three senders (
 container, and what `GET /health` says about which platforms can send (§4.15 "The senders"). It follows the mail outbox (§4.5 "Mail") where it can, and departs from it where
 said below. Changed after an audit on 2026-12-02: ids only in `params`, the friend checked when it is sent,
 "done once one device took it", errors per row, the sweep of what is too old, rows that cannot be read, and
-the eraser.
+the eraser; and, found by a later audit of 2026-12-02, an invitation to a duel is sent only while its
+proposal is open.
 
 **The outbox (FR-NOTIF-05).** `notifications_outbox`: id (UUIDv7), user_id (`ON DELETE CASCADE`), type, params
 (JSON), created_at, expires_at, not_before, attempts. One row is one notification for one user, not for one
@@ -1346,6 +1347,7 @@ run. For each row taken:
 | Switched off | the user's setting for the type is off now: deleted. The settings count when a notification is sent, not when it was written |
 | Quiet hours | the user's local time (the account's time zone) is in the quiet hours: `not_before` is set to their end, no try is counted. If that is at or past `expires_at`, the row is deleted. The end is the next time the user's clock shows it, found on the user's wall clock, so a change of the clock in the night moves it with the clock. On the night the clock goes forward, an end inside the skipped hour is read as an hour later (02:30 becomes 03:30); on the night it goes back, an end inside the repeated hour is the next time the clock shows it |
 | Friend | for a type about a friend: the friend's account must exist and the two must be friends now (an accepted friendship, not an open request), otherwise the row is deleted without a word in the log. Nobody is told about somebody who removed or blocked them, and no name of a deleted account goes out. The text gets the name the friend has now. Checked after the quiet hours, so that a row that waits for the morning is checked in the morning |
+| Duel proposal | for `duel_invitation` only: the duel it names must exist and be an open proposal now (`Duel::isOpenAt`: still `proposed` and before its `expires_at`), otherwise the row is deleted without a word in the log and counts as dropped. While the row waits (for the cron job, for the end of the quiet hours) the proposal can be taken back, declined, accepted, expire, or be deleted with a friendship that ended (and the two may be friends again): nobody is asked to answer what is gone (found by the audit of 2026-12-02). Checked after the friend, so also after the quiet hours; the duel is read for this type alone. `duel_started` and `duel_result` are sent whatever became of the duel |
 | No device | deleted, also when the user's devices are all of platforms without a sender. What the notification was about is still in the app (nudges, duels, feed) |
 | Text | written now, in the user's language (FR-I18N-01), from the type and the friend's current display name. The texts live in `backend/templates/notifications/<locale>.php`, a short title and one sentence of body per type; the only value one can hold is the friend's display name, put in as it is, and none holds a digit or anything about health (rules in the README there). A text that cannot be written (a release without it, or a text about a friend without the name) is the release's fault: the row is kept as it is, no try counted, looked at again in 15 minutes, and logged as an error |
 | Each device | sent by the sender of its platform, outside any transaction, with the type, the text and the ids of `params`. A device that fails does not keep the others from being tried. "This token is gone" removes the device, but only if it is still registered for that user with that same token (by its hash), in one statement (`Devices::removeWithToken`): while the push service was asked, the app may have registered a new token under the same id, or another account the same device. A find and then a remove would not do, even in one transaction: the find locks nothing, and a registration that commits in between would be removed. If the removal fails, a warning is logged (type, platform, exception class), the token still counts as gone and the notification is not kept for that device; the device stays, and the next notification finds its token gone again |
@@ -1520,6 +1522,57 @@ there, which decides the batch size; a real delivery on each platform, which nee
 **Decided by the owner on 2026-12-02.** (1) The lifetimes in the table above. (2) The settings count when a
 notification is sent: a type switched off after the event sends nothing, one switched on after it sends.
 (3) The export lists waiting notifications (type and time, as `queuedNotifications`).
+
+#### Part 3a: the events that write notifications (built)
+
+`QueueNotifications` writes one row per notification into the outbox, inside the transaction of the use case
+whose event it is: an event that is rolled back (a refused nudge, a refused proposal, a reaction to an entry
+that cannot be seen) writes nothing. Every row is due at once (`not_before` = `created_at` = the moment of the
+event), with no failed tries and an id of the `IdGenerator`.
+
+| Event | Use case | For whom | Names | Worth sending until |
+|---|---|---|---|---|
+| Nudge | `SendNudge` | the friend nudged | the sender (`friendId`) | delivered: the end of the receiver's local day (the instant the receiver's next local day begins, in the calendar of the receiver's plan). Not delivered: the moment of the nudge (below) |
+| New reaction | `React` | the owner of the entry | who reacted | 24 hours. A changed reaction writes nothing |
+| Duel proposed | `DuelInvitations::propose` | the friend challenged | the challenger, the duel | the proposal expires (`Duel::$expiresAt`, 72 hours). Sent only while the proposal is open: one taken back, declined, accepted, expired or deleted before the row is sent is dropped (§4.15 "Sending", found by the audit of 2026-12-02) |
+| Duel accepted | `DuelInvitations::accept` | the challenger (type `duel_started`) | the opponent, the duel | 24 hours. Written when the opponent accepts (decided by the owner on 2026-12-02), although the duel begins on each one's next local day. Declining, taking back and expiring write nothing |
+| Duel decided | `DecideDuels` | each of the two, the challenger's row first | the other, the duel | 24 hours from the decision. Only a duel stored with a decision: an expired or deleted proposal writes nothing |
+| Badge earned | `AwardBadges` | the user | nothing | 24 hours. One at a time (below) |
+
+**The writer reads nothing of the receiver** for the notification: not the settings, not the devices, not the
+quiet hours. Those are read when it is sent (§4.15 "Sending", decision (2) above), so a switch turned on or
+off after the event counts.
+
+**A nudge is one row, delivered or not.** Like the nudge itself (§4.14 "Timing"), its notification must not make
+the work of a nudge depend on whether the friend has checked in: so every nudge writes the same one row, and the
+end of the receiver's day is worked out whether the friend has checked in or not. A nudge that is not delivered
+(the friend checked in, or has no plan) gets `expires_at` = the moment of the nudge: it is too old from the start,
+and the next run of the sender deletes it unsent. Known side effect: for the minute or two until the cron job
+deletes it, the receiver's data export lists a waiting `nudge` notification (`queuedNotifications`, type and
+time) although the nudge is not shown to them. The export already lists the nudge itself with `delivered:
+false` (§4.14 "Known limits"), so it tells the receiver nothing new.
+
+**Badges: one waiting notification at a time.** When a step stores at least one badge that the user did not
+hold, a `badge_earned` row is written, unless one waits for the user already (`NotificationOutbox::isWaiting`:
+any row of that type, whatever its `not_before`, tries or age). Several badges at once, or one after another
+before the push went out, are one push; it names no badge, and the app shows which. A badge earned after the
+row was sent or deleted is a new notification. Every step that awards badges locks the user's account first,
+so two of them do not both find none waiting.
+
+**Known limits.**
+
+- **Two users acting on each other in the same instant can deadlock:** `React` and `SendNudge` hold the acting
+  user's row locked, and their insert into the outbox (or into `nudges`) takes a shared lock on the other
+  user's row through the foreign key. The database then ends one of the two, and that request gets `503` and
+  can be repeated.
+- **"Same work on both paths" holds for a nudge to a friend who has checked in versus one who has not.** A
+  friend without a plan is answered a few queries faster (`Calendars::of` returns early), as before this part,
+  which tells whether a plan exists and nothing about the check-in (§4.14 "Known limits").
+
+**Not built yet (part 3b):** the two reminders, `check_in_reminder` and `streak_at_risk`, which no user action
+causes: a cron step that finds whom to remind at their local time, and a table `reminders_sent` so that a
+reminder goes out once per user and day. And "overtaken in a league" (decided above: it needs the last
+standing per user, friend and period stored).
 
 ---
 

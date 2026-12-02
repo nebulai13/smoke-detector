@@ -18,6 +18,7 @@ use SmokeDetector\Application\Day\XpLedger;
 use SmokeDetector\Application\Feed\PublishToFeed;
 use SmokeDetector\Application\Friends\LockedPair;
 use SmokeDetector\Application\IdGenerator;
+use SmokeDetector\Application\Notification\QueueNotifications;
 use SmokeDetector\Application\Time\LocalDate;
 use SmokeDetector\Application\TransactionRunner;
 use SmokeDetector\Domain\Competition\CompetitionScore;
@@ -60,6 +61,7 @@ final readonly class DecideDuels
         private LoggerInterface $logger,
         private AwardBadges $badges,
         private PublishToFeed $feed,
+        private QueueNotifications $notifications,
     ) {
         $this->sides = new DuelSides($calendars, $records, $progress);
         $this->rewards = new CompetitionRewards($progress, $ledger, $ids, $feed);
@@ -159,13 +161,17 @@ final readonly class DecideDuels
         $opponent = $this->sideOf($opponentId, $duel->opponentStart, $duel->periodDays);
         $winner = DuelWinner::of((new CompetitionScoreComparator())->compare(self::scoreOf($challenger), self::scoreOf($opponent)));
 
-        return $duel->decided(new DuelDecision(
+        $decided = $duel->decided(new DuelDecision(
             $now,
             $winner,
             $this->settle($challengerId, $challenger, $winner->resultFor(true), $now),
             $this->settle($opponentId, $opponent, $winner->resultFor(false), $now),
             $challenger->calendar->rules->version,
         ));
+        // Only a decided duel: an expired or deleted proposal tells nobody (HLD §4.15 "Part 3a").
+        $this->notifications->duelDecided($duel->id, $challengerId, $opponentId, $now);
+
+        return $decided;
     }
 
     private function sideOf(UserId $userId, ?LocalDate $start, int $periodDays): SideDays

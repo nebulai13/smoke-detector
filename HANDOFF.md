@@ -21,16 +21,18 @@ is built; the build plan is HLD §10.
 - **Step 7, part 2 without the senders: done and merged** (pull request #25): the table
   `notifications_outbox`, the rules of sending, the texts in German and English, `notifications:send` as a
   step of the cron job, export and erasure.
-- **Step 7, part 2, the senders: done on this branch, not pushed.** `ApnsSender`, `FcmSender` and
+- **Step 7, part 2, the senders: done and merged** (pull request #27). `ApnsSender`, `FcmSender` and
   `WebPushSender` in `backend/src/Infrastructure/Push/`, tested against a fake network; the Web Push
   encryption (RFC 8291) on PHP's OpenSSL, tested with the example of the standard; the check that a Web Push
   endpoint leads to the public internet; push credentials as an optional section `push` of the settings file
   (documented in `backend/config/settings.example.php`); `GET /health` says which platforms have
-  credentials. **The push waits for the owner:** `ggshield` reports the example value of the standard in
-  `WebPushEncryptionTest.php` as a secret (it is public and protects nothing). See
-  `reports/build-step-7-senders.*.md`.
-- **Nothing writes notifications yet** (part 3), so the cron step runs and finds nothing. **No real
-  delivery was ever tried:** that needs the credentials and the server of the first deployment.
+  credentials. `.gitguardian.yaml` ignores one value by its fingerprint: the published example of the
+  standard in `WebPushEncryptionTest.php` (decided by the owner).
+- **A switch to stay out of the friends' feed: done and merged** (pull request #26, HLD §4.12).
+- **Step 7, part 3a (the events that write notifications): done on the branch `build/step-7-events`.**
+  Nudge, new reaction, duel proposed, accepted and decided, and badge earned write a row into the outbox
+  (`QueueNotifications`, HLD §4.15 "Part 3a"). The two reminders and "overtaken in a league" are part 3b.
+- **No real delivery was ever tried:** that needs the credentials and the server of the first deployment.
 - **Other work of 2 December, all merged into `main`:** #17 (an unknown stored `milestone_sharing` value is
   read as `private`), #18 (two dependency advisories), #19 (two follow-ups in the plan use case), #20, #23,
   #24 (accounts and progress of friends and accounts of blocked users in one query each), #22 (an index on
@@ -49,12 +51,13 @@ In the order they were planned:
    the owner; HLD §4.11 "Known limits". Test first.
 2. (Done, pull request #21.) **Step 7, part 1:** devices (`POST /devices`, `POST /devices/remove`) and notification settings
    (`GET/PUT /me/notification-settings`), as designed in HLD §4.15. Built against fake push services.
-3. **A switch to stay out of friends' feeds** ("show my achievements in my friends' feed", on by default).
+3. (Done, pull request #26.) **A switch to stay out of friends' feeds** ("show my achievements in my friends' feed", on by default).
    Decided by the owner; HLD §4.12 "Known limits". It fits the settings work of step 7, part 1.
-4. (Done; the senders on the branch `build/step-7-senders`.) **Step 7, part 2:** the notifications outbox, the cron step that sends, and the senders for APNs, FCM and
+4. (Done, pull requests #25 and #27.) **Step 7, part 2:** the notifications outbox, the cron step that sends, and the senders for APNs, FCM and
    Web Push (tested against fakes), with quiet hours.
-5. **Step 7, part 3:** the events that write notifications: check-in reminder, streak at risk, duel
-   invitation, start and result, overtaken in a league, reaction or nudge received, badge earned.
+5. **Step 7, part 3:** the events that write notifications. (Done, part 3a, `build/step-7-events`: duel
+   invitation, start and result, reaction or nudge received, badge earned.) Part 3b: check-in reminder,
+   streak at risk (a cron step and a table `reminders_sent`), overtaken in a league.
 6. **Step 8:** the web screens, on the draft in `docs/BRAND.md` (decided by the owner).
 7. **Small follow-ups from audits**, none urgent:
    - (Done, `chore/plan-follow-ups`.) `Plan::changedTo()` takes the named day away when a caller leaves the

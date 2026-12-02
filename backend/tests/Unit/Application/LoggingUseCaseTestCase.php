@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SmokeDetector\Tests\Unit\Application;
 
+use SmokeDetector\Application\Notification\QueuedNotification;
+use SmokeDetector\Application\Notification\QueueNotifications;
 use SmokeDetector\Application\Account\TimeZone;
 use SmokeDetector\Application\Account\User;
 use SmokeDetector\Application\Badge\AwardBadges;
@@ -36,10 +38,12 @@ use SmokeDetector\Domain\Streak\StreakState;
 use SmokeDetector\Tests\Support\InMemory\InMemoryBadgeRecords;
 use SmokeDetector\Tests\Support\InMemory\InMemoryDayRecords;
 use SmokeDetector\Tests\Support\Fake\SequenceFeedIds;
+use SmokeDetector\Tests\Support\Fake\SequentialIdGenerator;
 use SmokeDetector\Tests\Support\InMemory\InMemoryDuels;
 use SmokeDetector\Tests\Support\InMemory\InMemoryFeedEvents;
 use SmokeDetector\Tests\Support\InMemory\InMemoryLeagueResults;
 use SmokeDetector\Tests\Support\InMemory\InMemoryMilestoneRecords;
+use SmokeDetector\Tests\Support\InMemory\InMemoryNotificationOutbox;
 use SmokeDetector\Tests\Support\InMemory\InMemoryNudges;
 use SmokeDetector\Tests\Support\InMemory\InMemoryReactions;
 use SmokeDetector\Tests\Support\InMemory\InMemorySmokeLogs;
@@ -70,6 +74,9 @@ abstract class LoggingUseCaseTestCase extends AccountUseCaseTestCase
     protected InMemoryNudges $nudges;
     /** Here and not with the duel tests: the badges of the duels are awarded from what is stored of them. */
     protected InMemoryDuels $duels;
+    protected InMemoryNotificationOutbox $notifications;
+    /** Of their own: the ids of duels and awards in the tests stay what they were. */
+    protected SequentialIdGenerator $notificationIds;
 
     protected function setUp(): void
     {
@@ -86,6 +93,8 @@ abstract class LoggingUseCaseTestCase extends AccountUseCaseTestCase
         $this->reactions = new InMemoryReactions($this->transactions);
         $this->nudges = new InMemoryNudges($this->transactions);
         $this->duels = new InMemoryDuels($this->progressRecords, $this->transactions);
+        $this->notifications = new InMemoryNotificationOutbox($this->transactions);
+        $this->notificationIds = new SequentialIdGenerator();
     }
 
     protected function syncLogs(): SyncLogs
@@ -145,7 +154,32 @@ abstract class LoggingUseCaseTestCase extends AccountUseCaseTestCase
      */
     protected function awardBadges(): AwardBadges
     {
-        return new AwardBadges($this->badgeRecords, $this->duels, $this->publishToFeed());
+        return new AwardBadges($this->badgeRecords, $this->duels, $this->publishToFeed(), $this->queueNotifications());
+    }
+
+    /**
+     * What writes the notifications of the events into the outbox (HLD §4.15 "Part 3").
+     */
+    protected function queueNotifications(): QueueNotifications
+    {
+        return new QueueNotifications($this->notifications, $this->notificationIds);
+    }
+
+    /**
+     * @return list<array{string, string, array<string, string>, string, string}> Type, receiver, ids, when it was written and until when it is worth sending, of every waiting notification, in the order they were written.
+     */
+    protected function queued(): array
+    {
+        return array_map(
+            static fn (QueuedNotification $notification): array => [
+                $notification->type->value,
+                $notification->userId->value,
+                $notification->params,
+                $notification->createdAt->format('Y-m-d H:i:s'),
+                $notification->expiresAt->format('Y-m-d H:i:s'),
+            ],
+            $this->notifications->all(),
+        );
     }
 
     /**

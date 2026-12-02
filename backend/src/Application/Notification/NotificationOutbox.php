@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmokeDetector\Application\Notification;
 
 use DateTimeImmutable;
+use SmokeDetector\Application\Account\UserId;
 
 /**
  * The notifications that wait to be sent (HLD §4.15 "The outbox", table `notifications_outbox`; SRS
@@ -21,6 +22,12 @@ interface NotificationOutbox
      * notification is about: either both are stored or neither is.
      */
     public function add(QueuedNotification $notification): void;
+
+    /**
+     * Whether a notification of the type waits for the user: any row of it, whatever its not_before, its
+     * attempts or its age (one too old counts until it is deleted). Only inside a transaction.
+     */
+    public function isWaiting(UserId $userId, NotificationType $type): bool;
 
     /**
      * Takes the notifications that are due at $now (not_before <= $now), oldest first (by when they were
