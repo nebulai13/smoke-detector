@@ -81,6 +81,10 @@ final readonly class UserDataTables
                 new RowsOfEitherUser($this->sql, 'nudges', 'from_user_id', 'to_user_id'),
                 ['nudgesReceived' => new NudgesReceivedExporter($this->sql)],
             ),
+            // Devices and notification settings (HLD §4.15). Each row belongs to its user alone. The
+            // export lists a device without its token: that is a credential for pushing to it.
+            new UserDataTable('devices', 'devices', new DevicesExporter($this->sql), new RowsOfUser($this->sql, 'devices')),
+            new UserDataTable('notification_settings', 'notificationSettings', new NotificationSettingsExporter($this->sql), new RowsOfUser($this->sql, 'notification_settings')),
         ]);
     }
 }

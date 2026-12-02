@@ -373,6 +373,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/notification-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The notification settings of the user (SRS FR-NOTIF-03) */
+        get: operations["getMyNotificationSettings"];
+        /**
+         * Change the notification settings (SRS FR-NOTIF-03, FR-ACC-09)
+         * @description Replaces all of them: every member is required. The times are local times of the user. A notification that is due in the quiet hours waits until they end; the reminder time may lie in them. Quiet hours that begin and end at the same time are no quiet hours.
+         */
+        put: operations["saveMyNotificationSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register this device for push notifications (SRS FR-NOTIF-01)
+         * @description Called by the app after the user allowed notifications on the device: the permission of the operating system is the opt-in. Registering the same `deviceId` again replaces platform and token (tokens change). A token that another account registered is moved to this one, so that nobody gets the notifications of the previous user of a phone. A user has at most 10 devices: one more replaces the one that was registered longest ago. The token is never sent back.
+         */
+        post: operations["registerDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/devices/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop push notifications on a device (SRS FR-NOTIF-01)
+         * @description Called by the app at logout and when the user takes the permission back. The id is sent in the body, never in a URL. Removing a device that is not registered, or not by this user, changes nothing and is answered the same.
+         */
+        post: operations["removeDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/badges": {
         parameters: {
             query?: never;
@@ -1178,6 +1239,24 @@ export interface components {
             nudgesSent: components["schemas"]["ExportedNudge"][];
             /** @description The nudges sent to the user, oldest first, also those that were not shown. */
             nudgesReceived: components["schemas"]["ExportedNudge"][];
+            /** @description The devices registered for push notifications, the one registered longest ago first. Without the token: it is a credential for pushing to the device and is never sent to any client. */
+            devices: components["schemas"]["ExportedDevice"][];
+            notificationSettings: components["schemas"]["NotificationSettings"];
+        };
+        ExportedDevice: {
+            /**
+             * Format: uuid
+             * @description The id the app made for its installation.
+             */
+            id: string;
+            platform: components["schemas"]["DevicePlatform"];
+            /** Format: date-time */
+            registeredAt: string;
+            /**
+             * Format: date-time
+             * @description When the app last registered the device again, for example with a new token.
+             */
+            updatedAt: string;
         };
         ExportedProfile: {
             /** Format: uuid */
@@ -1617,6 +1696,71 @@ export interface components {
         MilestoneSharing: "from_two_weeks" | "private" | "all";
         Settings: {
             milestoneSharing: components["schemas"]["MilestoneSharing"];
+        };
+        /**
+         * @description A time of day in the user's time zone, as HH:MM (24 hours).
+         * @example 20:00
+         */
+        LocalTime: string;
+        NotificationSettings: {
+            /** @description The daily reminder to check in. Default on. */
+            checkInReminder: boolean;
+            /**
+             * @description When the reminder comes, local time, in steps of 15 minutes. Default 20:00.
+             * @example 20:00
+             */
+            reminderTime: string;
+            /** @description A warning when the day has no check-in by 21:00 local time. Default on. */
+            streakAtRisk: boolean;
+            /** @description Invitation to a duel, its start and its result. Default on. */
+            duels: boolean;
+            /** @description A friend overtook the user in a league. Default on. */
+            leagues: boolean;
+            /** @description A reaction to an entry of the user. Default on. */
+            reactions: boolean;
+            /** @description A friend nudged the user. Default on. */
+            nudges: boolean;
+            /** @description A badge was earned. Default on. */
+            badges: boolean;
+            quietHours: components["schemas"]["QuietHours"];
+        };
+        /** @description No notification is sent between `from` and `until` (local time; the span may cross midnight). Default 22:00 to 08:00. The same time twice means no quiet hours. */
+        QuietHours: {
+            from: components["schemas"]["LocalTime"];
+            until: components["schemas"]["LocalTime"];
+        };
+        /**
+         * @description `ios`: Apple Push Notification service. `android`: Firebase Cloud Messaging. `web`: Web Push.
+         * @enum {string}
+         */
+        DevicePlatform: "ios" | "android" | "web";
+        /** @description `ios` and `android` send `token` and no `subscription`; `web` sends `subscription` and no `token`. Anything else is a validation error on that field. */
+        DeviceRegistration: {
+            /**
+             * Format: uuid
+             * @description Made by the app once per installation, like the id of a log. It names the installation, not the user.
+             */
+            deviceId: string;
+            platform: components["schemas"]["DevicePlatform"];
+            /** @description `ios`: the APNs device token, 64 to 200 hexadecimal characters. `android`: the FCM registration token, 1 to 4096 characters out of letters, digits, `-`, `_` and `:`. */
+            token?: string;
+            subscription?: components["schemas"]["WebPushSubscription"];
+        };
+        /** @description The subscription the browser's push manager returned. */
+        WebPushSubscription: {
+            /** @description An `https` address of the browser's push service: a public host name (no IP address, no port) and a path. */
+            endpoint: string;
+            keys: {
+                /** @description The public key of the subscription, base64url without padding. */
+                p256dh: string;
+                /** @description The authentication secret of the subscription, base64url without padding. */
+                auth: string;
+            };
+        };
+        /** @description Names a device. The id is sent in the body, never in a URL. */
+        DeviceReference: {
+            /** Format: uuid */
+            deviceId: string;
         };
         ReachedHealthMilestone: {
             key: components["schemas"]["HealthMilestoneKey"];
@@ -2881,6 +3025,118 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Settings"];
                 };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["ValidationFailed"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getMyNotificationSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notification settings. Somebody who never chose has the defaults. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    saveMyNotificationSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationSettings"];
+            };
+        };
+        responses: {
+            /** @description The notification settings as they are now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["ValidationFailed"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    registerDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceRegistration"];
+            };
+        };
+        responses: {
+            /** @description Registered. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["ValidationFailed"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    removeDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceReference"];
+            };
+        };
+        responses: {
+            /** @description The device gets no notifications of this user (any more). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];

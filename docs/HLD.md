@@ -169,7 +169,8 @@ erDiagram
 | `feed_events` | position (the order of writing, never sent), id (a random UUID: what a client gets says nothing about the time), user_id, type (level_up / badge_earned / duel_won / duel_draw / health_milestone), detail (the level, the badge or the milestone; NULL for a duel), other_user_id (the opponent of a duel; set to NULL when that account goes), created_at. Written from final data only (§4.12). Index (user_id, position) |
 | `nudges` | from_user_id, to_user_id, day (the local day of the sender), primary key together: one nudge per friend and day. created_at, delivered (whether the receiver had not checked in that day; never told to the sender). Goes with either account (§4.14). Index (to_user_id, created_at) |
 | `feed_reactions` | event_id (the feed entry), user_id (who reacted), primary key together: a user has one reaction to an entry. reaction (cheer / strong / keep_going), created_at (the first time; a changed reaction keeps it). Goes with its entry and with its user (§4.13) |
-| `devices` | user_id, platform (ios/android/web), push_token / web-push subscription, locale |
+| `devices` | device_id (made by the app, primary key), user_id, platform (ios/android/web), token (the APNs or FCM token, or the Web Push subscription as JSON; never sent back, never logged, not exported), token_hash (unique: a token moves to the account that registers it last), registered_at, updated_at (§4.15) |
+| `notification_settings` | user_id (one row per user, made by the first `PUT`), one column per type of notification, reminder_time, quiet_from, quiet_until. No row means the defaults (§4.15) |
 | `notifications_outbox` | user_id, type, payload, not_before, sent_at, attempts |
 | `mail_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), template (confirm_email / already_registered / reset_password), locale, recipient, sealed_values (the links of the mail, encrypted with `sodium_crypto_secretbox`: random nonce per row, key derived from `jwt.secret` by HKDF-SHA256 with its own label), created_at, not_before (the next try, or the end of a run's 10-minute hold), attempts (failed tries). A row is deleted as soon as the mail server has the mail. Deliberately no index on not_before (two runs could deadlock on it) |
 | `refresh_tokens` | id (the session: one row per login/device), user_id, key_hash and token_hash (SHA-256 of the session key and of the current token), device_label, created_at, generation (0 at login, +1 per refresh; a token's secret is derived from the session key and this number), rotated_at, expires_at, revoked_at. At most 20 live (not revoked) sessions per user; revoked rows are deleted by the cleanup |
@@ -187,7 +188,7 @@ erDiagram
 | Friends | `GET/POST /me/invite`, `GET /friends`, `POST /friends/requests` (by invite code), `POST /friends/requests/{accept,decline,withdraw}`, `POST /friends/{remove,block,unblock}`, `GET /friends/blocked`. The other user's id is in the body (§4.7) |
 | Competition | `GET/POST /duels`, `POST /duels/{show,accept,decline,cancel}` with the duel id in the body (§4.8). `GET /leagues?type&period` and `GET /leagues/xp` (§4.9) |
 | Social | `GET /feed` (§4.12), `POST /feed/reactions` (§4.13), `POST /friends/nudge` and `GET /nudges` (§4.14). The ids are in the body (§4.7) |
-| Devices | `PUT /devices/{id}` (push token), `DELETE /devices/{id}`, `GET/PUT /me/notification-settings` |
+| Devices | `POST /devices` (register or update, the device id in the body), `POST /devices/remove`, `GET/PUT /me/notification-settings` (§4.15) |
 
 ### 4.5 Auth & account design (step 3)
 
@@ -1066,8 +1067,10 @@ may see, the newest first.
 
 - **The feed tells when, roughly.** An entry appears about two days after the day it is about, and somebody
   who reads the feed often sees it appear. That is what a feed is for; what the badges and milestones tell
-  with their day is in §4.10 and §4.11. Nobody has to be in a feed: there is no setting for it yet, except
-  the one for health milestones. To settle with the pilot.
+  with their day is in §4.10 and §4.11. **A switch to stay out of friends' feeds** comes with the next
+  settings (decided by the owner on 2026-11-25): "show my achievements in my friends' feed", on by default;
+  off, no entry about the user is shown to anybody else. The friend list still shows the state (level,
+  badges, milestones as their setting allows).
 - **Entries the user may not see never shorten the feed:** the entries are read 200 at a time until 50 are
   found or none are left (an audit found that friends who all begin in the same week have hundreds of hidden
   health milestones among them).
@@ -1181,6 +1184,156 @@ one per friend and day needs them, and the sender must not be able to tell the t
 **Export and deletion.** `nudges` is registered with exporter and eraser. The export members are `nudgesSent`
 (whom, when) and `nudgesReceived` (who, when, delivered). Deleting an account deletes the nudges it sent and
 received.
+
+### 4.15 Notifications (step 7)
+
+Built in parts: devices and notification settings first (this part), then the outbox and the senders, then
+the events that write to the outbox. Built against fake push services: the real APNs, FCM and Web Push
+credentials come with the first deployment (decided by the owner on 2026-11-24).
+
+**Devices (FR-NOTIF-01).** A device that may receive push is registered by the app after the user allowed
+notifications on it: the operating system's permission is the opt-in. `POST /devices {deviceId, platform,
+token | subscription}`:
+
+| Rule | |
+|---|---|
+| Id | made by the app, a UUID, like the id of a log. It names the installation, not the user; it is in the body (§4.7: no id in a path) |
+| Platform | `ios` (an APNs device token, 64 to 200 hex characters), `android` (an FCM registration token, 1 to 4096 characters of the token alphabet), `web` (a Web Push subscription: an `https` endpoint of at most 1024 characters, and the keys `p256dh` and `auth` in base64url) |
+| Again | registering the same id again replaces token and platform (tokens change). A token or endpoint that another account registered is moved to this one: one phone, one user at a time, so a user never gets the pushes of the previous user of the phone |
+| How many | at most 10 devices per user; the eleventh replaces the one registered longest ago |
+| Removing | `POST /devices/remove {deviceId}` (the app calls it at logout and when the user takes the permission back). Removing an id that is not the user's, or none, changes nothing and answers the same |
+
+A Web Push endpoint must be a public host name with a path: no IP address, no `localhost`, no name of one
+part, no port, no name and password. The server will send requests to it, so it must not be made to call
+into its own network. The senders check again where the name leads before they connect (step 7, part 2).
+`POST /devices/remove` deletes by device and user in one statement, so a device that moved to another
+account a moment ago is not removed by who had it. The device that is being registered is never the one the
+limit of 10 replaces.
+
+**Known limits.** Whoever knows the endpoint of a browser's subscription (without its keys) can register it
+and so take that browser's registration away until its app registers again; for a phone the whole token is
+needed. Accepted: the endpoint is known to the browser and the push service only. The same endpoint written
+in another way (capitals in the host, another percent-encoding) counts as another device.
+
+A push service that answers "this token is gone" (APNs 410, FCM `UNREGISTERED`, Web Push 404/410) deletes the
+device: that comes with the senders.
+
+**What is stored.** `devices`: device_id (primary key), user_id, platform, token (the APNs or FCM token, or the
+whole Web Push subscription as JSON), registered_at, updated_at. A unique key on a hash of the token, so that
+moving it is one statement. The hash is over the platform and what names the device there: the APNs token in
+lower case (hexadecimal digits mean the same in both cases), the FCM token as it is, and for Web Push the
+endpoint alone, so that a browser with renewed keys is still the same browser. `registered_at` is kept when
+the same user registers the same id again, and it decides which device the eleventh replaces; an id that
+comes from another account counts as registered now. The token is a credential for pushing to that phone: it is never sent back to any
+client, never logged, and not in the export (the export lists the device id, the platform and the two times,
+as it lists sessions without their hashes).
+
+**Notification settings (FR-NOTIF-02, FR-NOTIF-03, FR-ACC-09).** `GET/PUT /me/notification-settings`:
+
+| Setting | Default |
+|---|---|
+| `checkInReminder` on/off, `reminderTime` (local, HH:MM, in steps of 15 minutes) | on, 20:00 |
+| `streakAtRisk` (no check-in by 21:00 local) | on |
+| `duels` (invitation, start, result) | on |
+| `leagues` (overtaken in a league) | on |
+| `reactions` (a reaction to an own entry) | on |
+| `nudges` (a friend nudged) | on |
+| `badges` (a badge earned) | on |
+| `quietHours` from, until (local, HH:MM) | 22:00 to 08:00 |
+
+Stored in `notification_settings`, one row per user, made by the first `PUT`: no row means the defaults.
+`PUT` replaces all of them. A notification due in the quiet hours waits until they end (with the senders).
+The reminder time may lie in the quiet hours: then the reminder comes when they end. The quiet hours run from
+their first minute until before their last and may cross midnight; the same time twice means none (the way to
+turn them off).
+
+**Payloads (FR-NOTIF-04).** No counts, no limits, no times of logs, no health milestone: a type, the name of
+a friend where there is one ("Anna sent you a cheer"), and ids the app opens. That comes with the outbox.
+
+**Export and deletion.** `devices` (member `devices`: id, platform, registered, updated; never the token) and
+`notification_settings` (member `notificationSettings`, always present, the defaults when no row) are
+registered with exporter and eraser.
+
+**Decided by the owner on 2026-11-24:**
+
+- **The server writes the text** of a notification in the user's language (German or English, FR-I18N-01):
+  one place for the texts, the same on every platform, and a new text needs no app update. The apps get the
+  text and the ids to open.
+- **"Overtaken in a league" stays in v1** (FR-NOTIF-02). Standings change only when a day becomes final, so it
+  is sent when a friend moves from behind the user to ahead of the user over final days, about two days after
+  the day it is about. It needs the last standing per user, friend and period stored, to compare with. Built
+  with the events of step 7.
+
+#### Part 2: the outbox and the senders (proposal of 2026-12-02, not yet reviewed by the owner)
+
+Nothing of this part is built. It follows the mail outbox (§4.5 "Mail") wherever it can.
+
+**The outbox (FR-NOTIF-05).** `notifications_outbox`: id (UUIDv7), user_id (`ON DELETE CASCADE`), type, params
+(JSON), created_at, expires_at, not_before, attempts. One row is one notification for one user, not for one
+device: the devices are read when it is sent, because they change. A use case writes its row in the
+transaction of what causes it (part 3). `params` holds what the text needs and what the app opens: the id and
+display name of a friend, the id of a duel, the key of a badge. Never a count, a limit, a time of a log or a
+health milestone (FR-NOTIF-04).
+
+**Sending.** `notifications:send` is a step of `cron:run`, after `competitions:finalize`, with 10 seconds of
+the minute. Like `mail:send` it takes due rows oldest first in a short transaction of its own (`SELECT … FOR
+UPDATE SKIP LOCKED`, 20 rows), sets them aside for 10 minutes and talks to the push services outside any
+transaction. For each row:
+
+| Step | Rule |
+|---|---|
+| Too old | past `expires_at`: deleted, not sent |
+| Switched off | the user's setting for the type is off now: deleted. The settings count when a notification is sent, not when it was written |
+| Quiet hours | the user's local time (the account's time zone) is in the quiet hours: `not_before` is set to their end, no try is counted. If that is past `expires_at`, the row is deleted |
+| No device | deleted. What the notification was about is still in the app (nudges, duels, feed) |
+| Text | written now, in the user's language (FR-I18N-01), from the type and `params` |
+| Each device | sent by the sender of its platform. "This token is gone" deletes the device (by device and user). Delivered or gone on every device: the row is deleted |
+| A push service fails | tried again after 1, 5 and 15 minutes, then every 15 minutes until `expires_at`. The log gets the type, the platform and the exception class only: never a token, a name or a text |
+
+A second try sends to every device again. So that nobody sees a notification twice, every message carries the
+row's id as its collapse key (`apns-collapse-id`, FCM `collapse_key`, the Web Push `Topic` header): the later
+one replaces the earlier one on the device.
+
+**How long a notification is worth sending** (`expires_at`, set when the row is written):
+
+| Type | Until |
+|---|---|
+| Check-in reminder, streak at risk, nudge | the end of the user's local day |
+| Duel invitation | the proposal expires (§4.8) |
+| Duel start and result, overtaken in a league, reaction, badge | 24 hours |
+
+Delivery within 15 minutes of the event (FR-NOTIF-05) holds whenever cron runs and the push service answers:
+a row is normally sent by the next run, one or two minutes later. Quiet hours and failures of a push service
+are the exceptions, by design.
+
+**The senders.** One interface, `PushSender::send(PushToken, PushMessage): PushResult` (delivered, token gone,
+failed), and one implementation per platform behind an HTTP client that tests replace by a fake:
+
+| Sender | How | Credentials (settings file, secrets) |
+|---|---|---|
+| `ApnsSender` | HTTP/2 to `api.push.apple.com`, a provider token signed with ES256, renewed every 50 minutes | key id, team id, the `.p8` key, the bundle id |
+| `FcmSender` | the HTTP v1 API, an OAuth access token from the service account, kept until it expires | the service account JSON |
+| `WebPushSender` | `minishlink/web-push`: VAPID, payload encrypted for the subscription's keys | the VAPID key pair and a contact address |
+
+A platform without credentials is "not configured": its devices are skipped, the row is treated as if those
+devices did not exist, and `GET /health` says which platforms can send. So development and the tests need no
+credentials, and a missing key never loses the notifications of the other platforms.
+
+**Where the server connects.** APNs and FCM have fixed hosts. A Web Push endpoint comes from a client: before
+the connection the sender resolves the host and refuses loopback, private, link-local and other reserved
+addresses (IPv4 and IPv6), connects to the address it checked, follows no redirect, and gives up after 5
+seconds to connect and 10 in all. A refused endpoint deletes the device like "token gone".
+
+**Export and deletion.** `notifications_outbox` is registered: the export lists what waits (type and time,
+as `queuedNotifications`, like `queuedMails`), and the eraser deletes the rows.
+
+**To be found out with the first deployment (spikes).** Whether the PHP of the hosting can speak HTTP/2 to
+APNs (curl with nghttp2); whether outgoing connections to the three push services are allowed from the
+webspace; how long one send takes from there, which decides the batch size.
+
+**Questions for the owner.** (1) The lifetimes in the table above. (2) "The settings count when it is sent":
+a type switched off after the event sends nothing, one switched on after it sends. (3) Whether the export
+should list waiting notifications at all, or the rows count as transient like rate-limit counters.
 
 ---
 
