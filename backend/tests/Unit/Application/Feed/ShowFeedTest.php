@@ -16,6 +16,7 @@ use SmokeDetector\Application\Settings\Settings;
 use SmokeDetector\Domain\Badge\Badge;
 use SmokeDetector\Domain\Recovery\HealthMilestone;
 use SmokeDetector\Domain\Recovery\MilestoneSharing;
+use SmokeDetector\Tests\Support\Fake\CountingUserRepository;
 use SmokeDetector\Tests\Support\Fake\SequenceFeedIds;
 use SmokeDetector\Tests\Support\TestData;
 use SmokeDetector\Tests\Unit\Application\FriendsUseCaseTestCase;
@@ -59,6 +60,26 @@ final class ShowFeedTest extends FriendsUseCaseTestCase
             array_map(self::entry(...), $entries),
         );
         self::assertSame([$this->bob->id->value, 'Bob', 'avatar-07'], self::profile($entries[0]->user));
+    }
+
+    public function test_NFR_01_the_accounts_of_the_friends_are_not_read_one_by_one(): void
+    {
+        $counting = new CountingUserRepository($this->users);
+        $feed = new ShowFeed($this->transactions, $counting, $this->friendLinks, $this->feedEvents, $this->userSettings, $this->reactions);
+        $anna = $this->givenNamed('Anna');
+        $this->givenFriendsMore($anna, 2);
+
+        $before = $counting->reads();
+        $feed->show($anna->id);
+        $readsWithTwo = $counting->reads() - $before;
+
+        $this->givenFriendsMore($anna, 30);
+        $before = $counting->reads();
+        $feed->show($anna->id);
+
+        // Against the database every read is a query: thirty friends more must not cost a single one more.
+        self::assertSame($readsWithTwo, $counting->reads() - $before);
+        self::assertLessThanOrEqual(2, $readsWithTwo);
     }
 
     public function test_FR_FRND_03_an_entry_has_no_time(): void

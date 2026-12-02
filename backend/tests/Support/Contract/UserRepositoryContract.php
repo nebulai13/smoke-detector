@@ -51,6 +51,25 @@ trait UserRepositoryContract
         self::assertFalse($found?->isVerified());
     }
 
+    public function test_several_accounts_are_read_at_once_by_id_and_who_does_not_exist_is_left_out(): void
+    {
+        $anna = TestData::user(1, 'anna@example.org');
+        $bob = TestData::user(2, 'bob@example.org', verifiedAt: null, locale: Locale::En);
+        $carol = TestData::user(3, 'carol@example.org');
+        foreach ([$carol, $anna, $bob] as $user) {
+            $this->users()->add($user);
+        }
+
+        // By id, in the order of the ids, whatever the order they were asked for and however often.
+        $found = $this->users()->findAll([$bob->id, TestData::userId(9), $anna->id, $bob->id]);
+        self::assertEquals([TestData::uuid(1) => $anna, TestData::uuid(2) => $bob], $found);
+        self::assertSame([TestData::uuid(1), TestData::uuid(2)], array_keys($found));
+
+        self::assertEquals([TestData::uuid(3) => $carol], $this->users()->findAll([$carol->id]));
+        self::assertSame([], $this->users()->findAll([TestData::userId(9)]));
+        self::assertSame([], $this->users()->findAll([]));
+    }
+
     public function test_an_unknown_account_is_not_found(): void
     {
         $this->users()->add(TestData::user(1));

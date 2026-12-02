@@ -41,6 +41,19 @@ final class InMemoryUserRepository implements UserRepository, InMemoryState
         return $this->users[$id->value] ?? null;
     }
 
+    public function findAll(array $ids): array
+    {
+        $found = [];
+        foreach ($ids as $id) {
+            if (isset($this->users[$id->value])) {
+                $found[$id->value] = $this->users[$id->value];
+            }
+        }
+        ksort($found);
+
+        return $found;
+    }
+
     public function findByEmail(EmailAddress $email): ?User
     {
         foreach ($this->users as $user) {
