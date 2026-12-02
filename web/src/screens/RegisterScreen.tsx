@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
@@ -10,7 +10,7 @@ import { explain, isOutdatedConsent, without, type FieldErrors } from '@/app/pro
 import type { Language } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { Checkbox } from '@/ui/Checkbox';
-import { Alert, Status } from '@/ui/Notice';
+import { Alert, LiveStatus, Status } from '@/ui/Notice';
 import { Page } from '@/ui/Page';
 import { TextField } from '@/ui/TextField';
 
@@ -77,7 +77,8 @@ export function RegisterScreen() {
       ) : null}
       {versions.state === 'failed' ? (
         <>
-          <Alert>
+          {/* Not the answer to something the user did: the focus stays at the heading. */}
+          <Alert takesFocus={false}>
             <p>{explain(versions.error, t).message}</p>
           </Alert>
           <Button
@@ -278,12 +279,20 @@ function RegisterForm({ language, onSent, onOutdated }: RegisterFormProps) {
   );
 }
 
+/**
+ * After the registration: a mail is on its way (queued, it goes out a minute or two later; the contract's note
+ * "Mails take a minute or two"). Whether or not the address had an account already: the same words (the server's
+ * rule). Sending again is not the first thing offered about an empty inbox: it is behind "Nothing arrived?", which
+ * first says what a new link costs.
+ */
 function Inbox({ email }: { email: string }) {
   const { t } = useTranslation();
   const { api } = useServices();
+  const [open, setOpen] = useState(false);
   const [resent, setResent] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const resend = useBusy();
+  const panel = useId();
 
   async function resendLink() {
     await resend.run(async () => {
@@ -298,25 +307,39 @@ function Inbox({ email }: { email: string }) {
     });
   }
 
-  // Whether or not the address had an account already: the same words (the server's rule).
   return (
     <Page title={t('inbox.title')}>
       <p className="lead">{t('inbox.sentTo', { email })}</p>
       <p>{t('inbox.validity')}</p>
-      <p className="muted">{t('inbox.spam')}</p>
-      {resent ? (
-        <Status>
-          <p>{t('inbox.resent')}</p>
-        </Status>
-      ) : null}
+      <p>{t('inbox.password')}</p>
+      {/* In the page from the start, so that the words put into it later are read out. */}
+      <LiveStatus>{resent ? <p>{t('inbox.resent')}</p> : null}</LiveStatus>
       {message === null ? null : (
         <Alert>
           <p>{message}</p>
         </Alert>
       )}
-      <Button variant="secondary" busy={resend.busy} onClick={() => void resendLink()}>
-        {t('inbox.resend')}
+      <Button
+        variant="quiet"
+        aria-expanded={open}
+        aria-controls={panel}
+        onClick={() => {
+          setOpen((before) => !before);
+        }}
+      >
+        {t('mail.nothingArrived')}
       </Button>
+      <div id={panel} className="stack">
+        {open ? (
+          <>
+            <p className="muted">{t('mail.spam')}</p>
+            <p className="muted">{t('mail.newLinkCost')}</p>
+            <Button variant="secondary" busy={resend.busy} onClick={() => void resendLink()}>
+              {t('inbox.resend')}
+            </Button>
+          </>
+        ) : null}
+      </div>
     </Page>
   );
 }

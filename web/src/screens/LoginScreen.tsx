@@ -4,14 +4,21 @@ import { Link } from 'react-router';
 
 import { useServices } from '@/app/context';
 import { useBusy, useFocusFirstInvalid } from '@/app/hooks';
-import { explain, isProblem, without, type FieldErrors } from '@/app/problems';
+import { explain, isAddressLocked, isProblem, minutesToWait, without, type FieldErrors } from '@/app/problems';
 import { Button } from '@/ui/Button';
-import { Alert, Status } from '@/ui/Notice';
+import { Alert, LiveStatus } from '@/ui/Notice';
 import { Page } from '@/ui/Page';
 import { TextField } from '@/ui/TextField';
 
 // Login (FR-ACC-03, FR-ACC-04). A refusal says the same for every reason (the server's rule), and offers the
 // confirmation link again next to it. Success changes the session; the shell then leads to the home screen.
+// A wait of more than a quarter of an hour means the address is locked for everybody: then the password reset,
+// which clears that count, is offered with it (the contract's note "Login limits").
+
+interface Problem {
+  text: string;
+  offerReset: boolean;
+}
 
 export function LoginScreen() {
   const { t } = useTranslation();
@@ -19,7 +26,7 @@ export function LoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fields, setFields] = useState<FieldErrors>({});
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<Problem | null>(null);
   const [offerResend, setOfferResend] = useState(false);
   const [resent, setResent] = useState(false);
   const [checked, setChecked] = useState(0);
@@ -52,7 +59,11 @@ export function LoginScreen() {
       } catch (error) {
         const explained = explain(error, t, ['email', 'password']);
         setFields(explained.fields);
-        setMessage(explained.message);
+        if (isAddressLocked(error)) {
+          setMessage({ text: t('login.lockedForEverybody', { minutes: minutesToWait(error.retryAfterSeconds) }), offerReset: true });
+        } else {
+          setMessage(explained.message === null ? null : { text: explained.message, offerReset: false });
+        }
         setOfferResend(isProblem(error, 'invalid_credentials'));
         setChecked((count) => count + 1);
       }
@@ -61,11 +72,13 @@ export function LoginScreen() {
 
   async function resendLink() {
     await resend.run(async () => {
+      setMessage(null);
+      setResent(false);
       try {
         await api.POST('/auth/resend-verification', { body: { email } });
         setResent(true);
       } catch (error) {
-        setMessage(explain(error, t).message);
+        setMessage({ text: explain(error, t).message ?? t('problem.unexpected'), offerReset: false });
       }
     });
   }
@@ -75,20 +88,20 @@ export function LoginScreen() {
       <p className="lead">{t('login.intro')}</p>
       {message === null ? null : (
         <Alert>
-          <p>{message}</p>
+          <p>{message.text}</p>
+          {message.offerReset ? (
+            <p>
+              <Link to="/forgot-password">{t('login.setNewPassword')}</Link>
+            </p>
+          ) : null}
         </Alert>
       )}
+      {/* In the page from the start, so that the words put into it later are read out. */}
+      <LiveStatus>{resent ? <p>{t('login.resent')}</p> : null}</LiveStatus>
       {offerResend ? (
-        <div className="stack">
-          {resent ? (
-            <Status>
-              <p>{t('login.resent')}</p>
-            </Status>
-          ) : null}
-          <Button variant="secondary" busy={resend.busy} onClick={() => void resendLink()}>
-            {t('login.resend')}
-          </Button>
-        </div>
+        <Button variant="secondary" busy={resend.busy} onClick={() => void resendLink()}>
+          {t('login.resend')}
+        </Button>
       ) : null}
       <form ref={form} className="form" noValidate onSubmit={(event) => void submit(event)}>
         <TextField

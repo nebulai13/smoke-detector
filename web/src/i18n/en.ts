@@ -10,7 +10,6 @@ export const en = {
     tryAgain: 'Try again',
     email: 'E-mail address',
     password: 'Password',
-    required: 'Please fill this in.',
     passwordHint: 'At least 10 characters.',
     passwordTooShort: 'Too short: a password must have at least 10 characters.',
     passwordTooLong: 'Too long: a password can have at most 200 characters.',
@@ -66,7 +65,10 @@ export const en = {
     newHere: 'New here?',
     register: 'Create an account',
     resend: 'Send the confirmation link again',
-    resent: 'If a registration is waiting for this address, a new link is on its way.',
+    resent: 'If a registration is waiting for this address, a new link is on its way. It can take a minute or two.',
+    // More than a quarter of an hour: the address was guessed at from many places, and is locked for everybody.
+    lockedForEverybody: 'Too many attempts. Try again in {{minutes}} minutes, or set a new password.',
+    setNewPassword: 'Set a new password',
   },
   register: {
     title: 'Create an account',
@@ -81,22 +83,30 @@ export const en = {
     outdated: 'This page is out of date. Load it again to register.',
     reload: 'Load the page again',
   },
-  // DRAFT (step 8, slice 1): the consent texts must be reviewed by the owner and a lawyer before any
+  // DRAFT (version draft-2): the consent texts must be reviewed by the owner and a lawyer before any
   // release (SRS FR-ACC-02, LEG-03, C-3; HLD §6.2). A change of wording needs a new version in
-  // src/app/consents.ts and on the server.
+  // src/app/consents.ts and on the server (src/app/consents.test.ts holds a fingerprint of each text).
   consent: {
     age18: 'I am 18 or older.',
     art9:
-      'I explicitly agree that Smoke Detector processes my smoking data: what I log, my plan and my progress. This is health data (GDPR Art. 9). It is used only to run the app for me. My friends see only results worked out from it (reduction in percent, streaks, level, badges), never single entries, counts or my limits. I can withdraw this consent at any time by deleting my account.',
+      'I explicitly agree that Smoke Detector processes my smoking data: what I log, my plan and my progress. This is health data (GDPR Art. 9). It is used only to run the app for me. My friends see only results worked out from it (reduction in percent, streaks, level, XP, badges and, as far as my own setting allows, health milestones), never single entries, counts, my limits or my baseline. I can withdraw this consent at any time by deleting my account.',
     privacy: 'I have read the privacy policy and I accept it.',
+  },
+  // A mail is queued, never "sent": it goes out a minute or two later, and the answer never says whether there is
+  // one (the contract's note "Mails take a minute or two").
+  mail: {
+    nothingArrived: 'Nothing arrived?',
+    spam: 'Have a look in the spam folder. A mail can also take a few minutes.',
+    newLinkCost:
+      'You can ask for a new link, but every new link makes the earlier one stop working, and only a few mails can be sent per hour. If the new one does not arrive either, try again later.',
   },
   inbox: {
     title: 'Look into your inbox',
-    sentTo: 'We have sent a mail to {{email}}.',
+    sentTo: 'A mail to {{email}} is on its way. It can take a minute or two.',
     validity: 'Open the link in it to confirm your address. The link is valid for 24 hours.',
-    spam: 'Nothing there after a few minutes? Have a look in the spam folder, or ask for a new link.',
+    password: 'The page it opens asks for the password you just chose.',
     resend: 'Send the link again',
-    resent: 'A new link is on its way. The older one does not work any more.',
+    resent: 'A new link is on its way. It can take a minute or two. The earlier one does not work any more.',
   },
   verify: {
     title: 'Confirm your e-mail address',
@@ -104,14 +114,20 @@ export const en = {
     passwordHint: 'The one you chose when you signed up.',
     submit: 'Confirm and log in',
     wrongPassword: 'This is not the password you chose when you signed up.',
+    replaced: 'Forgot it, or was this address signed up again since then? Then only a new sign-up helps.',
     expired: 'This link does not work any more. A link works once and for 24 hours, and only the newest one.',
+    used: 'Maybe it was used already, by a second click: then your address is confirmed and you can log in. If not, ask for a new link.',
+    toLogin: 'To the login',
     signUpAgain: 'Sign up again',
   },
   forgot: {
     title: 'Reset your password',
     intro: 'Tell us your e-mail address and we will send you a link to set a new password.',
     submit: 'Send the link',
-    sent: 'If this address has an account, a link to set a new password is on its way. It is valid for one hour.',
+    sent: 'If this address has an account, a mail with a link to set a new password is on its way. It can take a minute or two. The link is valid for one hour.',
+    // A registration that is not confirmed yet gets no reset mail (the reset must not confirm an account).
+    notConfirmed: 'Not confirmed your address yet? Then no mail comes for a new password: ask for the confirmation link instead.',
+    askAgain: 'Ask again',
     backToLogin: 'Back to the login',
   },
   reset: {
@@ -122,9 +138,6 @@ export const en = {
     toLogin: 'To the login',
     expired: 'This link does not work any more. A link works once and for one hour.',
     askAgain: 'Ask for a new link',
-  },
-  dex: {
-    placeholder: 'Dex, the friendly smoke detector',
   },
 };
 

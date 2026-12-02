@@ -11,7 +11,6 @@ export const de: Messages = {
     tryAgain: 'Nochmal versuchen',
     email: 'E-Mail-Adresse',
     password: 'Passwort',
-    required: 'Bitte füll das aus.',
     passwordHint: 'Mindestens 10 Zeichen.',
     passwordTooShort: 'Zu kurz: Ein Passwort braucht mindestens 10 Zeichen.',
     passwordTooLong: 'Zu lang: Ein Passwort darf höchstens 200 Zeichen haben.',
@@ -67,7 +66,9 @@ export const de: Messages = {
     newHere: 'Neu hier?',
     register: 'Konto anlegen',
     resend: 'Bestätigungslink nochmal schicken',
-    resent: 'Falls für diese Adresse eine Anmeldung wartet, ist ein neuer Link unterwegs.',
+    resent: 'Falls für diese Adresse eine Registrierung wartet, ist ein neuer Link unterwegs. Das kann ein, zwei Minuten dauern.',
+    lockedForEverybody: 'Zu viele Versuche. Versuch es in {{minutes}} Minuten nochmal oder leg ein neues Passwort fest.',
+    setNewPassword: 'Neues Passwort festlegen',
   },
   register: {
     title: 'Konto anlegen',
@@ -82,36 +83,47 @@ export const de: Messages = {
     outdated: 'Diese Seite ist nicht mehr aktuell. Lade sie neu, um dich zu registrieren.',
     reload: 'Seite neu laden',
   },
-  // ENTWURF (Schritt 8, Teil 1): Die Einwilligungstexte müssen vor jeder Veröffentlichung vom Owner und
+  // ENTWURF (Version draft-2): Die Einwilligungstexte müssen vor jeder Veröffentlichung vom Owner und
   // von einer Anwältin oder einem Anwalt geprüft werden (SRS FR-ACC-02, LEG-03, C-3; HLD §6.2).
   consent: {
     age18: 'Ich bin mindestens 18 Jahre alt.',
     art9:
-      'Ich willige ausdrücklich ein, dass Smoke Detector meine Rauchdaten verarbeitet: meine Einträge, meinen Plan und meine Fortschritte. Das sind Gesundheitsdaten (Art. 9 DSGVO). Sie werden nur genutzt, um die App für mich zu betreiben. Meine Freunde sehen nur Ergebnisse, die daraus berechnet sind (Reduktion in Prozent, Serien, Level, Abzeichen), nie einzelne Einträge, Anzahlen oder meine Limits. Ich kann diese Einwilligung jederzeit widerrufen, indem ich mein Konto lösche.',
+      'Ich willige ausdrücklich ein, dass Smoke Detector meine Rauchdaten verarbeitet: meine Einträge, meinen Plan und meine Fortschritte. Das sind Gesundheitsdaten (Art. 9 DSGVO). Sie werden nur genutzt, um die App für mich zu betreiben. Meine Freunde sehen nur Ergebnisse, die daraus berechnet sind (Reduktion in Prozent, Serien, Level, XP, Abzeichen und, soweit meine eigene Einstellung es erlaubt, Gesundheits-Meilensteine), nie einzelne Einträge, Anzahlen, meine Limits oder meinen Normalwert. Ich kann diese Einwilligung jederzeit widerrufen, indem ich mein Konto lösche.',
     privacy: 'Ich habe die Datenschutzerklärung gelesen und akzeptiere sie.',
+  },
+  mail: {
+    nothingArrived: 'Nichts angekommen?',
+    spam: 'Schau im Spam-Ordner nach. Eine Mail kann auch ein paar Minuten brauchen.',
+    newLinkCost:
+      'Du kannst einen neuen Link anfordern, aber jeder neue Link legt den früheren still, und pro Stunde gehen nur wenige Mails raus. Kommt auch der neue nicht an, versuch es später nochmal.',
   },
   inbox: {
     title: 'Schau in dein Postfach',
-    sentTo: 'Wir haben eine Mail an {{email}} geschickt.',
+    sentTo: 'Eine Mail an {{email}} ist unterwegs. Das kann ein, zwei Minuten dauern.',
     validity: 'Öffne den Link darin, um deine Adresse zu bestätigen. Der Link gilt 24 Stunden.',
-    spam: 'Nach ein paar Minuten noch nichts da? Schau im Spam-Ordner nach oder hol dir einen neuen Link.',
+    password: 'Die Seite, die er öffnet, fragt nach dem Passwort, das du gerade gewählt hast.',
     resend: 'Link nochmal schicken',
-    resent: 'Ein neuer Link ist unterwegs. Der ältere funktioniert nicht mehr.',
+    resent: 'Ein neuer Link ist unterwegs. Das kann ein, zwei Minuten dauern. Der frühere funktioniert nicht mehr.',
   },
   verify: {
     title: 'Bestätige deine E-Mail-Adresse',
     intro: 'Ein letzter Schritt: Gib dein Passwort ein, damit wir wissen, dass du es bist.',
-    passwordHint: 'Das, das du bei der Registrierung gewählt hast.',
+    passwordHint: 'Das Passwort, das du bei der Registrierung gewählt hast.',
     submit: 'Bestätigen und anmelden',
     wrongPassword: 'Das ist nicht das Passwort, das du bei der Registrierung gewählt hast.',
+    replaced: 'Vergessen, oder wurde die Adresse seitdem nochmal registriert? Dann hilft nur eine neue Registrierung.',
     expired: 'Dieser Link funktioniert nicht mehr. Ein Link gilt einmal und 24 Stunden lang, und nur der neueste.',
+    used: 'Vielleicht wurde er schon benutzt, durch einen zweiten Klick: Dann ist deine Adresse bestätigt, und du kannst dich anmelden. Wenn nicht, fordere einen neuen Link an.',
+    toLogin: 'Zur Anmeldung',
     signUpAgain: 'Nochmal registrieren',
   },
   forgot: {
     title: 'Passwort zurücksetzen',
     intro: 'Gib deine E-Mail-Adresse ein, und wir schicken dir einen Link für ein neues Passwort.',
     submit: 'Link schicken',
-    sent: 'Falls diese Adresse ein Konto hat, ist ein Link für ein neues Passwort unterwegs. Er gilt eine Stunde.',
+    sent: 'Falls diese Adresse ein Konto hat, ist eine Mail mit einem Link für ein neues Passwort unterwegs. Das kann ein, zwei Minuten dauern. Der Link gilt eine Stunde.',
+    notConfirmed: 'Deine Adresse ist noch nicht bestätigt? Dann kommt keine Mail für ein neues Passwort: Fordere stattdessen den Bestätigungslink an.',
+    askAgain: 'Nochmal anfordern',
     backToLogin: 'Zurück zur Anmeldung',
   },
   reset: {
@@ -122,8 +134,5 @@ export const de: Messages = {
     toLogin: 'Zur Anmeldung',
     expired: 'Dieser Link funktioniert nicht mehr. Ein Link gilt einmal und eine Stunde lang.',
     askAgain: 'Neuen Link anfordern',
-  },
-  dex: {
-    placeholder: 'Dex, der freundliche Rauchmelder',
   },
 };

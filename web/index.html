@@ -1,8 +1,14 @@
 <!doctype html>
-<html lang="de">
+<!-- "en": until the script has run, the only words of the page are its title, "Smoke Detector", which is English
+     (the name is the same in both languages). AppShell then sets the language of the app (German or English, from
+     the browser's languages). -->
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- The pages behind the mail links have a token in their address: no request of this page names it
+         (the contract's note "Mail links"; HLD §6.2). -->
+    <meta name="referrer" content="no-referrer" />
     <title>Smoke Detector</title>
   </head>
   <body>

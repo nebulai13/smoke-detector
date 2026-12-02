@@ -1,28 +1,42 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { DexPlaceholder } from './DexPlaceholder';
 
 export interface PageProps {
-  /** The one `h1` of the screen. */
+  /** The one `h1` of the screen, and the first part of the title of the document. */
   title: string;
   children?: ReactNode;
 }
 
 /**
- * The frame of every screen: a phone-width column with Dex and the one `h1`. The heading takes the focus when the
- * screen opens, so a screen reader starts there after a change of the route.
+ * The frame of every screen: a phone-width column with Dex and the one `h1` (NFR-09).
+ *
+ * - The document is titled "<heading> · Smoke Detector", so that a tab, the history and a screen reader name the
+ *   screen.
+ * - The heading takes the focus when the screen opens (also after a change of the route, when the focus was on a
+ *   link of the screen before, which is gone now), so that a screen reader starts there. It does not when
+ *   something in the screen has the focus already: an alert that opened with it takes the focus itself.
  */
 export function Page({ title, children }: PageProps) {
+  const { t } = useTranslation();
+  const frame = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const appName = t('app.name');
 
   useEffect(() => {
-    if (document.activeElement === document.body || document.activeElement === null) {
+    document.title = title === appName ? appName : `${title} · ${appName}`;
+  }, [title, appName]);
+
+  useEffect(() => {
+    const focused = document.activeElement;
+    if (focused === null || focused === document.body || !(frame.current?.contains(focused) ?? false)) {
       heading.current?.focus({ preventScroll: true });
     }
   }, [title]);
 
   return (
-    <main className="page">
+    <main ref={frame} className="page">
       <div className="page__card">
         <header className="page__header">
           <DexPlaceholder />

@@ -353,7 +353,9 @@ racing the deletion of the account, run as real processes too: every login ends 
 **Mail:** `Mailer` interface, SMTP implementation (IONOS) and an in-memory one for tests. Templates in German
 and English, chosen by the user's locale. Links point to the web app (`APP_URL/verify-email?token=…`,
 `APP_URL/reset-password?token=…`). The confirmation link opens a page of the web app that asks for the
-sign-up password; the mail says so. The web app removes the token from the address bar and sends no referrer.
+sign-up password; the mail says so. The web app takes the token out of the address bar (a history replace)
+before it sends any request, keeps it in memory for that page, and sends no referrer (§6.2 "Mail links"). The
+request that loads the page still carries the token in its URL, so it can appear in the web server's access log.
 **No web request sends mail.** The web PHP on the server cannot keep working after it has answered (§8), so a
 mail sent inside a request would show in the response time whether an address has an account, and a slow
 mail server would slow every sign-up. Instead:
@@ -1548,20 +1550,24 @@ in slices, each with its tests first:
 
 **The shell.** `AppShell` takes the services (session and API, `createServices`) and the language. It lives
 under a router of `react-router`: `BrowserRouter` in the browser (`App.tsx`), `MemoryRouter` in the tests.
-Before anything else it restores the session from the refresh cookie. Meanwhile it shows only "Loading".
-Without a connection (or with a 5xx) it says so and offers "Try again". Then it shows the routes and follows
-`session.onChange`: a session that ends while the app is open (logout, a refused renewal, another tab) leads
-to the login. It sets `document.documentElement.lang`. The browser's language is German when a German locale
-comes before an English one in `navigator.languages`, English otherwise.
+First it takes the token of a mail link out of the address bar ("Mail links" below). Then it restores the
+session from the refresh cookie. Meanwhile it shows only "Loading". Without a connection (or with a 5xx) it
+says so and offers "Try again". Then it shows the routes and follows `session.onChange`: a session that ends
+in this tab (logout, a refused renewal) leads to the login at once. A session that ends in another tab or on
+another device is noticed here at the next request that needs it (its renewal is refused). The exception is
+a logout that is still owed to the server (§6.1): the flag in `localStorage` signs the other tabs out at
+once. It sets `document.documentElement.lang`. The browser's language is German when a German locale comes
+before an English one in `navigator.languages`, English otherwise. Until the script has run, `index.html`
+says `lang="en"`: its only words then are the title "Smoke Detector", which is English in both languages.
 
 **Routes and guards.**
 
 | Route | Screen | Who |
 |---|---|---|
 | `/` | Home (for now the name and "Log out"; the dashboard comes with slice 2) | Signed in; otherwise to `/login` |
-| `/login` | Login, with "Send the confirmation link again" after a refusal | Signed out; otherwise to `/` |
-| `/register` | Registration, then "Look into your inbox" with "Send the link again" | Signed out; otherwise to `/` |
-| `/verify-email?token=…` | Asks for the password of the sign-up, confirms and signs in | Everybody (another person's link opened in a signed-in browser is not dropped silently, and the open session is not used for it) |
+| `/login` | Login, with "Send the confirmation link again" after a refusal, and "Set a new password" after a wait of more than 15 minutes | Signed out; otherwise to `/` |
+| `/register` | Registration, then "Look into your inbox", with "Send the link again" behind "Nothing arrived?" | Signed out; otherwise to `/` |
+| `/verify-email?token=…` | Asks for the password of the sign-up, confirms and signs in. After a wrong password: "Sign up again" next to the message. After `invalid_token`: the login, a new confirmation link for an address the user types, and "Sign up again" | Everybody (another person's link opened in a signed-in browser is not dropped silently, and the open session is not used for it) |
 | `/forgot-password` | Asks for a reset link | Everybody |
 | `/reset-password?token=…` | Sets the new password; then leads to the login | Everybody |
 | anything else | "Page not found" with a link to the start | Everybody |
@@ -1585,21 +1591,60 @@ do: a logout still owed to the server would end the new session.
   (`app/problems.ts`): by status, `type` and the `code` of each field, never by `title`, `message` or
   `detail`. A field error is shown at its field. A wait (`rate_limited`) is said in whole minutes, rounded
   up from `Retry-After`.
-- **Tokens leave the address bar.** The page behind a mail link reads `token` once and replaces the address
-  without it (replace, not push): it is not in the history, in a screenshot or in what the browser offers to
-  complete.
+- **Mail links** (NFR-05; the contract's note "Mail links"). The shell (`LinkTokenGate` in `AppShell.tsx`)
+  reads `token` from the address and replaces the address without it (a history replace, not a push) before
+  it renders anything that could send a request, and whether or not the start of the session then succeeds.
+  It keeps the token in memory for the page it came with, so a second try after a wrong password sends it
+  again. `index.html` sets `<meta name="referrer" content="no-referrer">`, so no request of the app names the
+  page it came from. What this protects: the token is not in the history (the back button does not bring it
+  back), not in the address bar for a screenshot or for what the browser offers to complete, and not in a
+  referrer. What it does not: the request that loaded the page reached the server with the token in its URL
+  (the web server's access log can hold it), and a reload of the cleaned page has no token any more, so the
+  user has to open the link from the mail again.
+- **Mails** (the contract's notes "Mails take a minute or two" and "Mail limits"). A 202 means a mail is
+  queued, never that it was sent: the screens say "… is on its way. It can take a minute or two." The answer
+  never says whether an address has an account, so neither do the words. Sending again is never the first
+  thing offered about an empty inbox: it is behind "Nothing arrived?", which first says to look in the spam
+  folder and what a new link costs (every new link makes the earlier one stop working, and only a few mails
+  go out per hour). On "Reset your password" that leads back to the form with the address kept, and also
+  offers the confirmation link (a registration that is not confirmed yet gets no reset mail).
+- **Login limits** (the contract's note "Login limits"). A 429 with a wait of up to 15 minutes means this
+  device tried too often: the message says how long to wait, nothing else. A longer wait comes from the limit
+  per address over all devices, which locks the owner out too: then the message offers "Set a new password"
+  (a reset clears that count).
 - **No request to another origin.** No fonts, scripts or images from elsewhere (GDPR). The font is a
   rounded system stack (`ui-rounded`, "SF Pro Rounded", "Nunito" if installed, `system-ui`, …).
 - **One request at a time.** While a request is on its way its button is disabled; a second click sends
   nothing. Passwords are sent exactly as typed.
-- **Accessibility** (NFR-09). One `h1` per screen, which takes the focus when the screen opens. Every field
-  has a label; its hint and its error are tied to it with `aria-describedby`, and an error sets
-  `aria-invalid`. Errors are `role="alert"`, neutral notices `role="status"`. Fields carry `autocomplete`
-  and `required`. Forms have `noValidate`, so the browser's own messages do not hide the app's. Focus rings
-  are visible, touch targets are at least 44 px (48 px used), animations stop under
-  `prefers-reduced-motion`. The layout is one phone-width column.
-- **Never red** (BRAND.md). Problems use the neutral grey of `--neutral-over`. White text on `--air` is
-  only 3.3:1, so in light mode filled buttons and links use `--air-deep` (5.3:1 and 5.1:1).
+- **Accessibility** (NFR-09). One `h1` per screen. The document title is "<heading> · Smoke Detector". The
+  `h1` takes the focus when the screen opens, also after a change of the route, unless something in the
+  screen took it already. Every field has a label; its hint and its error are tied to it with
+  `aria-describedby`, and an error sets `aria-invalid`. Errors are `role="alert"`. A problem that belongs
+  to no field moves the focus to its alert (the button that sent the request was disabled meanwhile and lost
+  the focus); a problem of a field moves it to the first invalid field. An alert about something that failed
+  to load, not about something the user did, leaves the focus at the heading. A neutral notice that appears
+  after something the user did is a live region that is in the page from the start, empty, and is filled
+  later (`LiveStatus`): several screen readers miss a `role="status"` that arrives already filled. Fields
+  carry `autocomplete` and `required`. Forms have `noValidate`, so the browser's own messages do not hide
+  the app's. Focus rings are visible. Buttons, links of the navigation and fields are at least 44 px high
+  (48 px used). A checkbox itself is 24 px; its label belongs to it, so the whole row of at least 44 px
+  ticks it. Animations stop under `prefers-reduced-motion`. The layout is one phone-width column.
+- **Colours** (BRAND.md; WCAG 1.4.3 and 1.4.11, checked by `ui/tokens.test.ts` from `tokens.css` in both
+  modes). Every colour is a token in `tokens.css`; `ui.css` has none of its own. Text has at least 4.5:1
+  against its background. The edge of a field (`--line`), the focus ring (`--focus`) and the mark of a field
+  with a problem (`--problem`) have at least 3:1 against `--surface` and `--cloud`. Where a brand colour is
+  too weak for that, the token keeps its hue and only its lightness moves, as little as reaches the number:
+
+  | Token | Light | Dark | From |
+  |---|---|---|---|
+  | `--line` | `#82929d` (3.2:1 / 3.1:1) | `#606f78` (3.1:1 / 3.4:1) | `--neutral-over`, a little darker in both modes (it was `#c9d6d2` and `#2c4149`, 1.4:1 to 1.7:1) |
+  | `--focus` | `#1c97dc` (3.2:1 / 3.1:1) | `--sky` as it is (8.2:1 / 9.2:1) | `--sky`, darker in light mode (`#3ba9e6` is 2.5:1) |
+  | `--problem` | `#64747f` (4.8:1 / 4.6:1) | `--neutral-over` as it is (4.47:1 / 5.0:1) | `--neutral-over`, darker in light mode, so it stands out from `--line` |
+
+  (Ratios against `--surface` / `--cloud`.) White text on `--air` is only 3.3:1, so in light mode filled
+  buttons and links use `--air-deep` (5.3:1 and 5.1:1).
+- **Never red** (BRAND.md). A problem is drawn in `--problem`, a neutral grey, with a dashed edge and words
+  under the field.
 
 **The registration and the consent texts** (FR-ACC-02, LEG-03). The page asks `GET /legal/consents` first.
 When the versions in force differ from the ones of this build (`CONSENT_TEXT_VERSIONS` in
@@ -1609,10 +1654,16 @@ of its text. The registration also sends the language of the app as `locale` and
 
 **Open points.**
 
-- **The consent texts are drafts** (version `draft-1` for all three). They were written for the build and
-  must be reviewed by the owner and a lawyer before any release. The privacy policy cannot be linked until
-  the legal pages exist (step 11); until then the page says that it will be linked there. A change of
-  wording needs a new version in `app/consents.ts`, in both languages, and on the server.
+- **The consent texts are drafts** (version `draft-2` for all three; `draft-2` made the Art. 9 text name
+  everything friends see per FR-FRND-03: XP, and health milestones as far as the user's own setting allows).
+  They were written for the build and must be reviewed by the owner and a lawyer before any release. The
+  privacy policy cannot be linked until the legal pages exist (step 11); until then the page says that it
+  will be linked there. A change of wording needs a new version in `app/consents.ts`, in both languages, and
+  on the server (`consents` in the server's settings): until the server has `draft-2` in force, the
+  registration offers "Load the page again" instead of the form. `app/consents.test.ts` holds a fingerprint
+  of each text, so a wording cannot change without its version.
+- **No Content Security Policy yet.** There is no `.htaccess` for the web app yet; a CSP (and a
+  `Referrer-Policy: no-referrer` header next to the meta element) belongs there.
 - **The avatar** is a fixed preset (`avatar-01`) at registration until the profile screen lets the user
   choose one.
 - **Nunito is not self-hosted.** `BRAND.md` names Nunito from Google Fonts; loading it from there is a

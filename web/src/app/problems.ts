@@ -37,6 +37,18 @@ export function minutesToWait(retryAfterSeconds: number): number {
   return Math.max(1, Math.ceil(retryAfterSeconds / 60));
 }
 
+/**
+ * The longest wait the limits of one device can ask for (the contract's note "Login limits"): 15 minutes. A longer
+ * `Retry-After` on a login comes from the limit per address over all devices, which only somebody guessing from many
+ * places at once can reach. The owner of the address is locked out then too, and a password reset clears it.
+ */
+export const DEVICE_LIMIT_SECONDS = 15 * 60;
+
+/** Whether a refused login means "this address is locked for everybody for now" (see `DEVICE_LIMIT_SECONDS`). */
+export function isAddressLocked(error: unknown): error is ApiProblem & { retryAfterSeconds: number } {
+  return error instanceof ApiProblem && error.status === 429 && error.retryAfterSeconds !== undefined && error.retryAfterSeconds > DEVICE_LIMIT_SECONDS;
+}
+
 function fieldWords(t: T, field: FieldName, code: string): string {
   switch (field) {
     case 'email':

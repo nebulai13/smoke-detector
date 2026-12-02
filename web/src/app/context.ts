@@ -13,3 +13,11 @@ export function useServices(): Services {
 
   return services;
 }
+
+/** The token of a mail link, held in memory for the page it came with (see `LinkTokenGate` in AppShell.tsx). */
+export interface HeldLinkToken {
+  pathname: string;
+  token: string;
+}
+
+export const LinkTokenContext = createContext<HeldLinkToken | null>(null);

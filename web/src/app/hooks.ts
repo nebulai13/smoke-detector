@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react';
+import { useLocation } from 'react-router';
+
+import { LinkTokenContext } from './context';
 
 /**
  * One request at a time: `run` does nothing while the one before is on its way (a second click sends nothing).
@@ -27,29 +29,17 @@ export function useBusy(): { busy: boolean; run: (task: () => Promise<void>) => 
 }
 
 /**
- * The `token` of a mail link, read once when the page opens. It leaves the address bar at once (replace, not
- * push): not in the history, not in a screenshot, not in what the browser offers to complete (NFR-05).
- * `null` when the address has none.
+ * The `token` of the mail link this page was opened with, or `null` when it came without one.
+ *
+ * The address bar no longer holds it: the shell took it out before the first request (`LinkTokenGate` in
+ * AppShell.tsx, NFR-05) and keeps it in memory for the page it came with, so that a second try (after a wrong
+ * password, say) can send it again.
  */
 export function useLinkToken(): string | null {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const [token] = useState(() => {
-    const value = new URLSearchParams(location.search).get('token');
+  const held = useContext(LinkTokenContext);
+  const { pathname } = useLocation();
 
-    return value === null || value === '' ? null : value;
-  });
-
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    if (params.has('token')) {
-      params.delete('token');
-      const search = params.toString();
-      void navigate({ pathname: location.pathname, search: search === '' ? '' : `?${search}`, hash: location.hash }, { replace: true });
-    }
-  }, [location, navigate]);
-
-  return token;
+  return held !== null && held.pathname === pathname ? held.token : null;
 }
 
 /** Moves the focus to the first field marked invalid whenever `version` changes (after a submit). */

@@ -6,7 +6,7 @@ import { useServices } from '@/app/context';
 import { codePoints, PASSWORD_MAX, PASSWORD_MIN, useBusy, useFocusFirstInvalid, useLinkToken } from '@/app/hooks';
 import { explain, isProblem, type FieldErrors } from '@/app/problems';
 import { Button } from '@/ui/Button';
-import { Alert, Status } from '@/ui/Notice';
+import { Alert, LiveStatus } from '@/ui/Notice';
 import { Page } from '@/ui/Page';
 import { TextField } from '@/ui/TextField';
 
@@ -41,19 +41,6 @@ export function ResetPasswordScreen() {
     );
   }
   const linkToken = token;
-
-  if (state === 'done') {
-    return (
-      <Page title={t('reset.title')}>
-        <Status>
-          <p>{t('reset.done')}</p>
-        </Status>
-        <nav className="links">
-          <Link to="/login">{t('reset.toLogin')}</Link>
-        </nav>
-      </Page>
-    );
-  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -90,32 +77,42 @@ export function ResetPasswordScreen() {
     });
   }
 
+  // One frame for the form and for "done": the live region is in the page before its words arrive, so that they
+  // are read out.
   return (
     <Page title={t('reset.title')}>
-      {message === null ? null : (
+      <LiveStatus>{state === 'done' ? <p>{t('reset.done')}</p> : null}</LiveStatus>
+      {state === 'done' ? (
+        <nav className="links">
+          <Link to="/login">{t('reset.toLogin')}</Link>
+        </nav>
+      ) : null}
+      {state === 'done' || message === null ? null : (
         <Alert>
           <p>{message}</p>
         </Alert>
       )}
-      <form ref={form} className="form" noValidate onSubmit={(event) => void submit(event)}>
-        <TextField
-          label={t('reset.password')}
-          type="password"
-          name="password"
-          autoComplete="new-password"
-          required
-          hint={t('common.passwordHint')}
-          value={password}
-          error={fields.password}
-          onChange={(event) => {
-            setPassword(event.target.value);
-            setFields({});
-          }}
-        />
-        <Button type="submit" busy={reset.busy}>
-          {t('reset.submit')}
-        </Button>
-      </form>
+      {state === 'done' ? null : (
+        <form ref={form} className="form" noValidate onSubmit={(event) => void submit(event)}>
+          <TextField
+            label={t('reset.password')}
+            type="password"
+            name="password"
+            autoComplete="new-password"
+            required
+            hint={t('common.passwordHint')}
+            value={password}
+            error={fields.password}
+            onChange={(event) => {
+              setPassword(event.target.value);
+              setFields({});
+            }}
+          />
+          <Button type="submit" busy={reset.busy}>
+            {t('reset.submit')}
+          </Button>
+        </form>
+      )}
     </Page>
   );
 }

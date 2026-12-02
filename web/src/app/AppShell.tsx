@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { I18nextProvider, useTranslation } from 'react-i18next';
-import { Navigate, Route, Routes } from 'react-router';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 
 import { createI18n, type Language } from '@/i18n';
 import { ForgotPasswordScreen } from '@/screens/ForgotPasswordScreen';
@@ -14,12 +14,13 @@ import { Button } from '@/ui/Button';
 import { Alert, Status } from '@/ui/Notice';
 import { Page } from '@/ui/Page';
 
-import { ServicesContext, useServices } from './context';
+import { LinkTokenContext, ServicesContext, useServices, type HeldLinkToken } from './context';
 import { explain } from './problems';
 import type { Services } from './services';
 
-// The shell of the web app (HLD §6.2): the words of a language, then who is signed in (restored from the refresh
-// cookie before anything else is shown), then the routes with their guards. It lives under a router of
+// The shell of the web app (HLD §6.2): the words of a language, then the token of a mail link out of the address
+// bar, then who is signed in (restored from the refresh cookie before anything else is shown), then the routes with
+// their guards. It lives under a router of
 // react-router, which the caller provides (BrowserRouter in the browser, MemoryRouter in the tests).
 
 export interface AppShellProps {
@@ -37,9 +38,60 @@ export function AppShell({ services, language }: AppShellProps) {
   return (
     <I18nextProvider i18n={i18n}>
       <ServicesContext.Provider value={services}>
-        <Start />
+        <LinkTokenGate>
+          <Start />
+        </LinkTokenGate>
       </ServicesContext.Provider>
     </I18nextProvider>
+  );
+}
+
+function withoutToken(search: string): string {
+  const params = new URLSearchParams(search);
+  params.delete('token');
+  const rest = params.toString();
+
+  return rest === '' ? '' : `?${rest}`;
+}
+
+/**
+ * Takes the `token` of a mail link out of the address bar before the app sends anything (NFR-05; the contract's
+ * note "Mail links"), and holds it in memory for the page it came with (`useLinkToken`).
+ *
+ * As long as the address has a token, nothing below this is rendered, so no request can go out while the token is
+ * in the address bar (a request carries that address as its referrer wherever the `no-referrer` policy of
+ * index.html is not honoured). It does not wait for the start of the session either: whether that succeeds or
+ * fails, the token is gone. The address is replaced, not pushed, so the back button does not bring the token back.
+ * What this cannot undo: the request that loaded the page had the token in its URL (HLD §6.2).
+ */
+function LinkTokenGate({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [held, setHeld] = useState<HeldLinkToken | null>(null);
+  const token = new URLSearchParams(location.search).get('token');
+
+  useEffect(() => {
+    if (token !== null) {
+      setHeld(token === '' ? null : { pathname: location.pathname, token });
+      void navigate({ pathname: location.pathname, search: withoutToken(location.search), hash: location.hash }, { replace: true, state: location.state as unknown });
+    }
+  }, [token, location, navigate]);
+
+  if (token !== null) {
+    return <Loading text={t('common.loading')} />;
+  }
+
+  return <LinkTokenContext.Provider value={held}>{children}</LinkTokenContext.Provider>;
+}
+
+function Loading({ text }: { text: string }) {
+  return (
+    <main className="page page--loading">
+      <Status>
+        <p>{text}</p>
+      </Status>
+    </main>
   );
 }
 
@@ -77,13 +129,7 @@ function Start() {
   }, [session, attempt]);
 
   if (start.state === 'restoring') {
-    return (
-      <main className="page page--loading">
-        <Status>
-          <p>{t('common.loading')}</p>
-        </Status>
-      </main>
-    );
+    return <Loading text={t('common.loading')} />;
   }
   if (start.state === 'failed') {
     return (
