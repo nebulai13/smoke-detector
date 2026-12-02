@@ -100,8 +100,12 @@ final class ReactTest extends LeaguesUseCaseTestCase
         $this->givenRequest($asker, $this->anna);
         $carol = $this->givenPlayer('Carol');
         $this->givenFriends($this->anna, $carol);
-        $this->userSettings->save($carol->id, new Settings(MilestoneSharing::Private));
+        $this->userSettings->save($carol->id, new Settings(MilestoneSharing::Private, true));
+        $dora = $this->givenPlayer('Dora');
+        $this->givenFriends($this->anna, $dora);
+        $this->userSettings->save($dora->id, new Settings(MilestoneSharing::All, false));
         $hidden = [
+            'of a friend who stays out of the feed' => $this->givenEntry($dora, FeedEventType::LevelUp, '1'),
             'of a stranger' => $this->givenEntry($stranger, FeedEventType::LevelUp, '1'),
             'of somebody with an open request' => $this->givenEntry($asker, FeedEventType::LevelUp, '1'),
             'a health milestone its owner keeps private' => $this->givenEntry($carol, FeedEventType::HealthMilestone, 'circulation'),

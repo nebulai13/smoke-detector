@@ -16,6 +16,6 @@ final readonly class SettingsResponder
      */
     public function settings(Settings $settings): array
     {
-        return ['milestoneSharing' => $settings->milestoneSharing->value];
+        return ['milestoneSharing' => $settings->milestoneSharing->value, 'showInFriendsFeed' => $settings->showInFriendsFeed];
     }
 }

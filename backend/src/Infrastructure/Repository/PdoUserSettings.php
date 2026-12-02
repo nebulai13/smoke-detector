@@ -33,13 +33,17 @@ final readonly class PdoUserSettings implements UserSettings
         }
         $stored = [];
         $rows = $this->sql->rows(
-            'SELECT user_id, milestone_sharing FROM user_settings WHERE user_id IN (' . implode(', ', array_fill(0, count($userIds), '?')) . ')',
+            'SELECT user_id, milestone_sharing, show_in_friends_feed FROM user_settings WHERE user_id IN (' . implode(', ', array_fill(0, count($userIds), '?')) . ')',
             array_map(static fn (UserId $userId): string => $userId->value, $userIds),
         );
         foreach ($rows as $columns) {
             $row = new Row($columns);
             // A value the code does not know counts as private: no error, and no more than was chosen.
-            $stored[$row->string('user_id')] = new Settings(MilestoneSharing::stored($row->string('milestone_sharing')));
+            // The same for the switch: only 1 is "in the feed".
+            $stored[$row->string('user_id')] = new Settings(
+                MilestoneSharing::stored($row->string('milestone_sharing')),
+                $row->int('show_in_friends_feed') === 1,
+            );
         }
 
         $found = [];
@@ -55,9 +59,9 @@ final readonly class PdoUserSettings implements UserSettings
     public function save(UserId $userId, Settings $settings): void
     {
         $this->sql->execute(
-            'INSERT INTO user_settings (user_id, milestone_sharing) VALUES (?, ?) '
-            . 'ON DUPLICATE KEY UPDATE milestone_sharing = VALUES(milestone_sharing)',
-            [$userId->value, $settings->milestoneSharing->value],
+            'INSERT INTO user_settings (user_id, milestone_sharing, show_in_friends_feed) VALUES (?, ?, ?) '
+            . 'ON DUPLICATE KEY UPDATE milestone_sharing = VALUES(milestone_sharing), show_in_friends_feed = VALUES(show_in_friends_feed)',
+            [$userId->value, $settings->milestoneSharing->value, $settings->showInFriendsFeed ? 1 : 0],
         );
     }
 }

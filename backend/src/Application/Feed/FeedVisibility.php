@@ -19,6 +19,9 @@ use SmokeDetector\Domain\Recovery\HealthMilestone;
  *
  * - Friends only: an open request, a removed friend and a blocked user are not in it. An entry whose
  *   account is gone is left out.
+ * - A friend who switched "show my achievements in my friends' feed" off (Settings::$showInFriendsFeed)
+ *   is in nobody's feed but their own: no entry about that friend, and a duel names that friend as the
+ *   opponent only to that friend and to the user whose entry it is.
  * - A health milestone of a friend is shown as far as that friend's setting allows now; the own ones
  *   always.
  * - The opponent of a duel is named only to that user and to friends of that user.
@@ -29,7 +32,8 @@ final readonly class FeedVisibility
     /**
      * @param list<UserId>                 $subjects The viewer and the accepted friends.
      * @param array<string, PublicProfile> $profiles Of those whose account exists, by id.
-     * @param array<string, Settings>      $settings Of every friend, by id.
+     * @param array<string, Settings>      $settings Of every friend, by id: what of the milestones the
+     *                                               viewer sees, and whether the friend is in the feed.
      */
     private function __construct(
         public UserId $viewer,
@@ -54,7 +58,8 @@ final readonly class FeedVisibility
         // the viewer may see named, are among them.
         $profiles = array_map(PublicProfile::of(...), $users->findAll([$viewer, ...$friendIds]));
 
-        // Each friend's own setting decides what of the milestones the viewer sees.
+        // Each friend's own settings decide whether the viewer sees the friend in the feed at all, and
+        // what of the milestones.
         return new self($viewer, [$viewer, ...$friendIds], $profiles, $settings->findAll($friendIds));
     }
 
@@ -86,6 +91,10 @@ final readonly class FeedVisibility
             return null;
         }
         $mine = $event->userId->equals($this->viewer);
+        // The own entries always; a friend's only while the friend is in the friends' feeds.
+        if (!$mine && !$this->inFeed($event->userId)) {
+            return null;
+        }
         $detail = (string) $event->detail;
         $level = null;
         $badge = null;
@@ -109,11 +118,24 @@ final readonly class FeedVisibility
         }
         // Only a duel has an opponent: another user on a damaged row of any other type is not shown.
         // Named only to the opponent and to friends of the opponent: the viewer and the friends are
-        // the profiles there are.
+        // the profiles there are. A friend who stays out of the feed is named only to the user whose
+        // entry it is, who played the duel, and to that friend: to anybody else the entry is shown as
+        // "won a duel".
         $duel = $event->type === FeedEventType::DuelWon || $event->type === FeedEventType::DuelDraw;
         $opponent = !$duel || $event->otherUserId === null ? null : $this->profiles[$event->otherUserId->value] ?? null;
+        if ($opponent !== null && !$mine && !$opponent->userId->equals($this->viewer) && !$this->inFeed($opponent->userId)) {
+            $opponent = null;
+        }
 
         return new FeedEntry($event->id, $event->type, $user, $mine, $level, $badge, $milestone, $opponent, null, []);
+    }
+
+    /**
+     * Whether a friend of the viewer shows their achievements in the friends' feeds.
+     */
+    private function inFeed(UserId $friend): bool
+    {
+        return $this->settings[$friend->value]->showInFriendsFeed;
     }
 
     /**
