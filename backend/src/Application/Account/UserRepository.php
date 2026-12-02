@@ -13,6 +13,16 @@ interface UserRepository
 {
     public function find(UserId $id): ?User;
 
+    /**
+     * Several accounts in one read. An empty list is answered without asking the database.
+     *
+     * @param list<UserId> $ids
+     *
+     * @return array<string, User> By user id, in the order of the ids: only the accounts that exist,
+     *                             each once however often it was asked for.
+     */
+    public function findAll(array $ids): array;
+
     public function findByEmail(EmailAddress $email): ?User;
 
     /**
