@@ -1,6 +1,7 @@
 # Handoff
 
-Written on 1 December 2026, on the branch `build/step-7-devices`. It describes the state of the work so that
+Written on 1 December 2026 and brought up to date on 2 December 2026 (early morning, Vienna time), on the
+branch `build/step-7-devices`. It describes the state of the work so that
 somebody else (or a later session) can continue. `docs/SRS.md` says what the app must do, `docs/HLD.md` how it
 is built; the build plan is HLD §10.
 
@@ -17,8 +18,22 @@ is built; the build plan is HLD §10.
   mutation testing passes its 99 % gate, the web client's 70 tests pass and its API types match the contract.
   47 of 53 must-have requirements are named by a test; the six without one are FR-GAME-07 (a client setting)
   and FR-NOTIF-01 to -05 (step 7).
-- **Step 7 (notifications): design only.** This branch holds HLD §4.15 for its first part (devices and
-  notification settings) and three decisions of the owner. There is no contract, test or code for it yet.
+- **Step 7, part 1 (devices and notification settings): built on this branch, local commits only, not
+  pushed, and red in one place on purpose.** Contract, web types, domain rules, use cases, one migration
+  (tables `devices` and `notification_settings`), repositories, the four endpoints and all tests are there.
+  **Missing: the registration of the two tables for data export and account deletion**
+  (`Infrastructure\Privacy\UserDataTables`, two exporters). It is a hot zone and waits for the owner's yes;
+  its tests are written and fail until then (33 failing tests, all export or guard tests). See
+  `reports/build-step-7-devices.*.md`.
+- **Step 7, part 2 (outbox and senders): a proposal in HLD §4.15, not reviewed by the owner.** No code.
+- **Other branches of 2 December:**
+  - `fix/unknown-milestone-sharing`: open task 1 below, done. Pull request #17, open, not merged. Its CI is
+    red only because the dependency audits reject two locked packages.
+  - `chore/dependency-advisories` (local): `symfony/mailer` and `cross-spawn` updated; makes CI green again.
+    Should be merged before #17.
+  - `chore/plan-follow-ups` (local): the first two of the small follow-ups below, done.
+  - `perf/friend-accounts-in-one-read` (local): the third of the small follow-ups below, done.
+  - Each has its report in `reports/` and a Sonnet audit without a high-severity finding.
 - **Web client:** the core without screens exists (`web/src/core`, HLD §6.1). No screens yet.
 - **iOS and Android clients:** not started.
 - **Nothing is deployed.** Every migration has run on local and CI databases only.
@@ -29,10 +44,10 @@ is built; the build plan is HLD §10.
 
 In the order they were planned:
 
-1. **A stored `milestone_sharing` value the code does not know** must be treated as `private`. Today it stops
+1. (Done, pull request #17.) **A stored `milestone_sharing` value the code does not know** must be treated as `private`. Today it stops
    the friend lists that include that user with a server error (it shows nothing it should not). Decided by
    the owner; HLD §4.11 "Known limits". Test first.
-2. **Step 7, part 1:** devices (`POST /devices`, `POST /devices/remove`) and notification settings
+2. (Built, see "Status": the export and erasure registration is missing.) **Step 7, part 1:** devices (`POST /devices`, `POST /devices/remove`) and notification settings
    (`GET/PUT /me/notification-settings`), as designed in HLD §4.15. Built against fake push services.
 3. **A switch to stay out of friends' feeds** ("show my achievements in my friends' feed", on by default).
    Decided by the owner; HLD §4.12 "Known limits". It fits the settings work of step 7, part 1.
@@ -42,14 +57,24 @@ In the order they were planned:
    invitation, start and result, overtaken in a league, reaction or nudge received, badge earned.
 6. **Step 8:** the web screens, on the draft in `docs/BRAND.md` (decided by the owner).
 7. **Small follow-ups from audits**, none urgent:
-   - `Plan::changedTo()` takes the named day away when a caller leaves the argument out; make it required.
-   - `SavePlan` checks two errors in a different order on the onboarding and on a later change.
-   - The account rows of friends are read one by one in the friend list and the feed (about 55 queries for a
-     user with 50 friends).
+   - (Done, `chore/plan-follow-ups`.) `Plan::changedTo()` takes the named day away when a caller leaves the
+     argument out; make it required.
+   - (Done, `chore/plan-follow-ups`.) `SavePlan` checks two errors in a different order on the onboarding and
+     on a later change.
+   - (Done, `perf/friend-accounts-in-one-read`.) The account rows of friends are read one by one in the friend
+     list and the feed. Still one by one: the progress of each friend in the friend list, and the accounts in
+     the list of blocked users.
    - The log queries of the health milestones read all logs of a user; an index by time would need a
      migration of `smoke_logs`.
 
 Waiting for the owner, not for code:
+
+- **Decisions of 2 December, most blocking first:** (1) register `devices` and `notification_settings` for
+  export and erasure; (2) push `chore/dependency-advisories`, `chore/plan-follow-ups` and
+  `perf/friend-accounts-in-one-read` and open their pull requests; (3) the design choices of step 7, part 1
+  (listed in its report); (4) review of the part 2 proposal in HLD §4.15 and its three questions; (5) a second
+  audit tool: the only model of GitHub Copilot here that is not a Claude model (`gpt-4.1`) invents files;
+  (6) whether the index on `smoke_logs` may be written as a migration of an existing table.
 
 - **The first deployment:** a mailbox for sending mail, the settings file on the server, the cron job in the
   hosting panel, push credentials (an APNs key, a Firebase project, VAPID keys), and an explicit go-ahead for
@@ -97,5 +122,11 @@ For whoever continues:
 - **Mutation testing has ten known survivors** in code that was not touched since (`LevelCalculator`,
   `DayFinalizer`, `DuelSides`, `Projection`, `Reduction`); HLD §9 explains the documented ones. The gate
   still passes at 99 %.
+- **The owner lifted the ask-first rule for migrations for 24 hours** on 2 December at about 01:50 Vienna
+  time, for local and CI databases only. One migration was written under it (the two new tables).
+- **A made-up value in a test can look like a secret to `ggshield`** (long base64-like strings, `token=`).
+  Scan before committing: a finding in a local commit means rewriting that commit before any push.
+- **Usage limits are read from `~/.claude/usage.json`** on this machine (the path in
+  `instructions/meta.instructions` is the Mac's).
 - **Push services are not connected.** Step 7 is built against fakes; real delivery can only be checked with
   the credentials of the first deployment.
