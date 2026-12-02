@@ -486,7 +486,8 @@ describe('friends', () => {
     );
     const app = renderApp('/invite#K7M2QX9RTB');
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Your request to Erin is on its way. Erin has to accept it.');
+    // By its words: while the session is restored, "Loading" is a status too.
+    expect(await screen.findByText('Your request to Erin is on its way. Erin has to accept it.')).toBeInTheDocument();
     expect(sent.bodies).toEqual([{ code: 'K7M2QX9RTB' }]);
     // The screen it ends on is the friends screen, and a reload asks nobody a second time.
     await waitFor(() => {
@@ -521,6 +522,27 @@ describe('friends', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Friends' })).toBeInTheDocument();
     expect(await screen.findByText('Your request to Erin is on its way. Erin has to accept it.')).toBeInTheDocument();
     expect(sent.bodies).toEqual([{ code: 'K7M2QX9RTB' }]);
+  });
+
+  it('FR-FRND-01: the address no longer holds the code once the link was read, and the back button asks nobody again', async () => {
+    givenSomebodyIsSignedIn();
+    givenFriends();
+    let requests = 0;
+    server.use(
+      http.post(`${BASE}/friends/requests`, () => {
+        requests += 1;
+
+        return HttpResponse.json({ status: 'pending', user: ERIN });
+      }),
+    );
+    const app = renderApp('/invite#K7M2QX9RTB');
+    await screen.findByText('Your request to Erin is on its way. Erin has to accept it.');
+
+    await app.back();
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(requests).toBe(1);
+    expect(app.where()).not.toContain('invite');
   });
 
   it('FR-FRND-01: an invite link without a usable code says so and sends nothing', async () => {
