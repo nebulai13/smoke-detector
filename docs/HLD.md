@@ -1262,16 +1262,20 @@ registered with exporter and eraser.
   the day it is about. It needs the last standing per user, friend and period stored, to compare with. Built
   with the events of step 7.
 
-#### Part 2: the outbox and the senders (proposal of 2026-12-02, not yet reviewed by the owner)
+#### Part 2: the outbox and the senders (proposal of 2026-12-02, confirmed by the owner on 2026-12-02 with its three questions)
 
-Nothing of this part is built. It follows the mail outbox (§4.5 "Mail") wherever it can.
+Built so far: the application layer (`SendNotifications`, the outbox interface, the types and the allow-list of
+values), tested against in-memory stores and fake senders. Not built yet: the table, the real senders, the
+command and its place in `cron:run`, the export. It follows the mail outbox (§4.5 "Mail") wherever it can.
 
 **The outbox (FR-NOTIF-05).** `notifications_outbox`: id (UUIDv7), user_id (`ON DELETE CASCADE`), type, params
 (JSON), created_at, expires_at, not_before, attempts. One row is one notification for one user, not for one
 device: the devices are read when it is sent, because they change. A use case writes its row in the
 transaction of what causes it (part 3). `params` holds what the text needs and what the app opens: the id and
 display name of a friend, the id of a duel, the key of a badge. Never a count, a limit, a time of a log or a
-health milestone (FR-NOTIF-04).
+health milestone (FR-NOTIF-04). This is an allow-list: the names `friendId`, `friendName`, `duelId` and
+`badge` (`QueuedNotification::PARAMS`), each with a text that is not empty. Anything else is refused when the
+row is made, so a use case cannot store it by mistake.
 
 **Sending.** `notifications:send` is a step of `cron:run`, after `competitions:finalize`, with 10 seconds of
 the minute. Like `mail:send` it takes due rows oldest first in a short transaction of its own (`SELECT … FOR
@@ -1280,13 +1284,22 @@ transaction. For each row:
 
 | Step | Rule |
 |---|---|
-| Too old | past `expires_at`: deleted, not sent |
+| Too old | at or past `expires_at`: deleted, not sent |
+| Account gone | deleted (the row goes with the account anyway) |
 | Switched off | the user's setting for the type is off now: deleted. The settings count when a notification is sent, not when it was written |
-| Quiet hours | the user's local time (the account's time zone) is in the quiet hours: `not_before` is set to their end, no try is counted. If that is past `expires_at`, the row is deleted |
-| No device | deleted. What the notification was about is still in the app (nudges, duels, feed) |
-| Text | written now, in the user's language (FR-I18N-01), from the type and `params` |
-| Each device | sent by the sender of its platform. "This token is gone" deletes the device (by device and user). Delivered or gone on every device: the row is deleted |
-| A push service fails | tried again after 1, 5 and 15 minutes, then every 15 minutes until `expires_at`. The log gets the type, the platform and the exception class only: never a token, a name or a text |
+| Quiet hours | the user's local time (the account's time zone) is in the quiet hours: `not_before` is set to their end, no try is counted. If that is at or past `expires_at`, the row is deleted. The end is the next time the user's clock shows it, found on the user's wall clock, so a change of the clock in the night moves it with the clock. On the night the clock goes forward, an end inside the skipped hour is read as an hour later (02:30 becomes 03:30); on the night it goes back, an end inside the repeated hour is the next time the clock shows it |
+| No device | deleted, also when the user's devices are all of platforms without a sender. What the notification was about is still in the app (nudges, duels, feed) |
+| Text | written now, in the user's language (FR-I18N-01), from the type and `params`. A text that cannot be written (a release without it) is the release's fault: the row is kept as it is, no try counted, looked at again in 15 minutes, and logged as an error |
+| Each device | sent by the sender of its platform, outside any transaction. "This token is gone" removes the device, but only if, in a transaction of its own, it is still registered for that user with that same token: while the push service was asked, the app may have registered a new token under the same id, or another account the same device |
+| Afterwards | any device failed: the row is tried again (below), on every device. Otherwise the row is deleted: sent when one device took it, dropped when the token was gone on every one |
+| A push service fails | the answer "failed" and an exception of the sender are the same. Tried again after 1, 5 and 15 minutes (counted from when the push service answered), then every 15 minutes, as long as the next try comes before `expires_at`; otherwise the row is deleted with one error line. Each failing device logs a warning with the type, the platform and the exception class only: never a token, a name, a text, an id of a user or a device, or the message of an exception |
+
+A run takes 20 rows at a time, sets them aside for 10 minutes, and starts no row after 10 seconds: what it took
+and did not start goes back unchanged. A row that was sent but cannot be deleted counts as sent and is logged;
+it goes out again when its lease ends, and the collapse key below makes it replace the first. The run reports,
+per row, not per device: sent, retried, dropped (deleted unsent on purpose: too old, account gone, switched
+off, too old by the end of the quiet hours, no device, every token gone, given up), deferred (quiet hours) and
+not made (no text).
 
 A second try sends to every device again. So that nobody sees a notification twice, every message carries the
 row's id as its collapse key (`apns-collapse-id`, FCM `collapse_key`, the Web Push `Topic` header): the later
@@ -1329,9 +1342,9 @@ as `queuedNotifications`, like `queuedMails`), and the eraser deletes the rows.
 APNs (curl with nghttp2); whether outgoing connections to the three push services are allowed from the
 webspace; how long one send takes from there, which decides the batch size.
 
-**Questions for the owner.** (1) The lifetimes in the table above. (2) "The settings count when it is sent":
-a type switched off after the event sends nothing, one switched on after it sends. (3) Whether the export
-should list waiting notifications at all, or the rows count as transient like rate-limit counters.
+**Decided by the owner on 2026-12-02.** (1) The lifetimes in the table above. (2) The settings count when a
+notification is sent: a type switched off after the event sends nothing, one switched on after it sends.
+(3) The export lists waiting notifications (type and time, as `queuedNotifications`).
 
 ---
 
