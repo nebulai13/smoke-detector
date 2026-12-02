@@ -26,7 +26,7 @@ describe('the start of the app', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('Loading');
     expect(screen.queryByRole('heading')).not.toBeInTheDocument();
-    expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
@@ -45,7 +45,7 @@ describe('the start of the app', () => {
     for (const path of ['/', '/login', '/register']) {
       const app = renderApp(path);
 
-      expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
       expect(app.where()).toBe('/');
       expect(screen.getByRole('button', { name: 'Log out' })).toBeInTheDocument();
       document.body.innerHTML = '';
@@ -95,7 +95,7 @@ describe('the start of the app', () => {
     givenSomebodyIsSignedIn();
     await userClick('Try again');
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
   });
 
   it('an address that does not exist says so and leads back', async () => {

@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { BASE, givenNobodyIsSignedIn, invalid, problem, recorded, renderApp, SESSION } from '@/test/app';
+import { BASE, givenAnAccount, givenNobodyIsSignedIn, invalid, problem, recorded, renderApp, SESSION } from '@/test/app';
 import { server } from '@/test/server';
 
 // The login screen (HLD §6.2; FR-ACC-04, NFR-05).
@@ -11,6 +11,8 @@ describe('the login screen', () => {
   beforeEach(() => {
     localStorage.clear();
     givenNobodyIsSignedIn();
+    // Whoever gets a session in these tests has an account with a plan and lands on the dashboard.
+    givenAnAccount();
   });
 
   async function fillIn(app: ReturnType<typeof renderApp>, email = 'anna@example.org', password = 'correct horse battery') {
@@ -32,7 +34,7 @@ describe('the login screen', () => {
     await fillIn(app);
     await app.user.click(screen.getByRole('button', { name: 'Log in' }));
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
     expect(app.where()).toBe('/');
     // The password as it was typed, nothing trimmed.
     expect(login.bodies).toEqual([expect.objectContaining({ email: 'anna@example.org', password: 'correct horse battery', refreshIn: 'cookie' })]);
@@ -154,7 +156,7 @@ describe('the login screen', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/no connection/i);
 
     await app.user.click(screen.getByRole('button', { name: 'Log in' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
   });
 
   it('a server that is down says so without any detail', async () => {
@@ -204,7 +206,7 @@ describe('the login screen', () => {
     expect(button).toBeDisabled();
     await app.user.click(button);
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
     expect(attempts).toBe(1);
   });
 
