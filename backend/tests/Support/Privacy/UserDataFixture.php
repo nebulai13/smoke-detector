@@ -15,6 +15,8 @@ use SmokeDetector\Application\Auth\RefreshToken;
 use SmokeDetector\Application\Auth\TokenPurpose;
 use SmokeDetector\Application\Mail\MailKind;
 use SmokeDetector\Application\Mail\QueuedMail;
+use SmokeDetector\Application\Notification\NotificationType;
+use SmokeDetector\Application\Notification\QueuedNotification;
 use SmokeDetector\Application\Plan\BaselineEntry;
 use SmokeDetector\Application\Plan\Plan;
 use SmokeDetector\Application\Plan\ProductType;
@@ -27,6 +29,7 @@ use SmokeDetector\Infrastructure\Database\Sql;
 use SmokeDetector\Infrastructure\Repository\PdoBaselineHistory;
 use SmokeDetector\Infrastructure\Repository\PdoConsentRepository;
 use SmokeDetector\Infrastructure\Repository\PdoMailOutbox;
+use SmokeDetector\Infrastructure\Repository\PdoNotificationOutbox;
 use SmokeDetector\Infrastructure\Repository\PdoOneTimeTokenRepository;
 use SmokeDetector\Infrastructure\Repository\PdoPlanRepository;
 use SmokeDetector\Infrastructure\Repository\PdoRefreshTokenRepository;
@@ -177,6 +180,18 @@ final readonly class UserDataFixture
             '2026-11-02 08:00:00', '2026-11-17 06:00:00',
         ]);
         $this->insert('notification_settings', [$user, 1, sprintf('07:%02d', 15 * $number), 0, 1, 1, 1, 0, 1, '21:30', '06:05']);
+
+        // Two notifications that wait to be sent, the newer one stored first and with the earlier id: a
+        // nudge that a push service has refused once, and a badge that waits for the end of the quiet hours.
+        $outbox = new PdoNotificationOutbox($this->sql);
+        $outbox->add(new QueuedNotification(
+            TestData::uuid($number * 1000 + 60), UserId::fromString($user), NotificationType::Nudge, ['friendId' => TestData::uuid($number * 1000 + 990)],
+            TestData::time('2026-11-17 11:57:00'), TestData::time('2026-11-17 22:59:59'), TestData::time('2026-11-17 12:03:00'), 1,
+        ));
+        $outbox->add(new QueuedNotification(
+            TestData::uuid($number * 1000 + 61), UserId::fromString($user), NotificationType::BadgeEarned, [],
+            TestData::time('2026-11-17 11:40:00'), TestData::time('2026-11-18 11:40:00'), TestData::time('2026-11-18 05:05:00'), 0,
+        ));
     }
 
     /**
@@ -270,6 +285,8 @@ final readonly class UserDataFixture
         foreach (["push-of-{$number}", "push-key-of-{$number}", "push-auth-of-{$number}"] as $token) {
             $secrets[] = $token;
         }
+        // Whom a waiting notification is about: somebody else.
+        $secrets[] = TestData::uuid($number * 1000 + 990);
         $secrets[] = hash('sha256', "androidpush-of-{$number}");
         $secrets[] = hash('sha256', 'webhttps://push.example.net/send/push-of-' . $number);
 

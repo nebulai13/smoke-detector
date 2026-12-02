@@ -6,12 +6,15 @@ namespace SmokeDetector\Tests\Integration\Privacy;
 
 use Psr\Clock\ClockInterface;
 use Psr\Container\ContainerInterface;
+use SmokeDetector\Application\Notification\NotificationType;
+use SmokeDetector\Application\Notification\QueuedNotification;
 use SmokeDetector\Application\Privacy\ExportAccount;
 use SmokeDetector\Application\Privacy\UserDataRegistry;
 use SmokeDetector\Application\TransactionRunner;
 use SmokeDetector\Bootstrap\ContainerFactory;
 use SmokeDetector\Infrastructure\Clock\FrozenClock;
 use SmokeDetector\Infrastructure\Database\Sql;
+use SmokeDetector\Infrastructure\Repository\PdoNotificationOutbox;
 use SmokeDetector\Tests\Support\IntegrationTestCase;
 use SmokeDetector\Tests\Support\Privacy\DatabaseContents;
 use SmokeDetector\Tests\Support\Privacy\UserDataFixture;
@@ -195,6 +198,8 @@ final class UserDataTablesTest extends IntegrationTestCase
         'notification_settings.badges' => 'notificationSettings.badges',
         'notification_settings.quiet_from' => 'notificationSettings.quietHours.from',
         'notification_settings.quiet_until' => 'notificationSettings.quietHours.until',
+        'notifications_outbox.type' => 'queuedNotifications.*.type',
+        'notifications_outbox.created_at' => 'queuedNotifications.*.createdAt',
     ];
 
     /** Stored columns that are deliberately not in the export, and why. */
@@ -242,6 +247,12 @@ final class UserDataTablesTest extends IntegrationTestCase
         'devices.token' => 'A credential for pushing to that device (HLD §4.15): it is never sent to any client. The export says that the device is registered, as it lists sessions without their secrets.',
         'devices.token_hash' => 'Worked out from the token, to keep a token to one device.',
         'notification_settings.user_id' => 'The user\'s own id, which is profile.id.',
+        'notifications_outbox.id' => 'An internal row number without meaning outside the database.',
+        'notifications_outbox.user_id' => 'The user\'s own id, which is profile.id.',
+        'notifications_outbox.params' => 'Whom and what the notification is about: the id of another user, the id of a duel. What it tells is in the app and in this document (friends, duels, nudges).',
+        'notifications_outbox.expires_at' => 'Until when the sender tries: the schedule of the cron job, which says nothing about the user.',
+        'notifications_outbox.not_before' => 'When the sender tries next: the schedule of the cron job, which says nothing about the user.',
+        'notifications_outbox.attempts' => 'How often a push service failed: the state of the sender, which says nothing about the user.',
         'nudges.day' => 'The local day of the sender: the date of createdAt in the zone of the sender\'s account. It only keeps a nudge to one per friend and day and says nothing more.',
     ];
 
@@ -430,6 +441,11 @@ final class UserDataTablesTest extends IntegrationTestCase
                     'checkInReminder' => true, 'reminderTime' => '07:15', 'streakAtRisk' => false, 'duels' => true, 'leagues' => true,
                     'reactions' => true, 'nudges' => false, 'badges' => true, 'quietHours' => ['from' => '21:30', 'until' => '06:05'],
                 ],
+                // Which notifications wait to be sent, and since when, the oldest first. Not whom they are about.
+                'queuedNotifications' => [
+                    ['type' => 'badge_earned', 'createdAt' => '2026-11-17T11:40:00Z'],
+                    ['type' => 'nudge', 'createdAt' => '2026-11-17T11:57:00Z'],
+                ],
             ],
             $export,
         );
@@ -458,6 +474,7 @@ final class UserDataTablesTest extends IntegrationTestCase
                     'checkInReminder' => true, 'reminderTime' => '20:00', 'streakAtRisk' => true, 'duels' => true, 'leagues' => true,
                     'reactions' => true, 'nudges' => true, 'badges' => true, 'quietHours' => ['from' => '22:00', 'until' => '08:00'],
                 ],
+                'queuedNotifications' => [],
             ],
             $export,
         );
@@ -541,6 +558,30 @@ final class UserDataTablesTest extends IntegrationTestCase
         );
 
         self::assertSame(['users' => 1], DatabaseContents::rowsMentioning($this->sql(), [TestData::uuid(1)]));
+    }
+
+    public function test_FR_ACC_08_a_notification_that_waits_for_somebody_else_and_is_about_the_erased_user_goes_too(): void
+    {
+        $outbox = new PdoNotificationOutbox($this->sql());
+        $at = TestData::time('2026-11-17 11:50:00');
+        // The second user waits for a nudge and a duel result that are about the first, and for one of a third.
+        $outbox->add(new QueuedNotification(TestData::uuid(5001), TestData::userId(2), NotificationType::Nudge, ['friendId' => TestData::uuid(1)], $at, $at->modify('+1 day'), $at, 0));
+        $outbox->add(new QueuedNotification(TestData::uuid(5002), TestData::userId(2), NotificationType::DuelResult, ['friendId' => TestData::uuid(1), 'duelId' => TestData::uuid(5700)], $at, $at->modify('+1 day'), $at->modify('+1 hour'), 2));
+        $outbox->add(new QueuedNotification(TestData::uuid(5003), TestData::userId(2), NotificationType::Reaction, ['friendId' => TestData::uuid(5900)], $at, $at->modify('+1 day'), $at, 0));
+        $ofTheSecond = $this->sql()->column('SELECT id FROM notifications_outbox WHERE user_id = ? ORDER BY id', [TestData::uuid(2)]);
+
+        $this->service(TransactionRunner::class)->run(
+            fn () => $this->service(UserDataRegistry::class)->erase(TestData::userId(1)),
+        );
+
+        // The sender would not send them any more (the friendship is gone). They do not wait for it: the
+        // id of an account that was deleted is not kept in somebody else's rows.
+        self::assertSame(['users' => 1], DatabaseContents::rowsMentioning($this->sql(), [TestData::uuid(1)]));
+        self::assertContains(TestData::uuid(5003), $ofTheSecond);
+        self::assertSame(
+            array_values(array_filter($ofTheSecond, static fn (mixed $id): bool => !in_array($id, [TestData::uuid(5001), TestData::uuid(5002)], true))),
+            $this->sql()->column('SELECT id FROM notifications_outbox WHERE user_id = ? ORDER BY id', [TestData::uuid(2)]),
+        );
     }
 
     public function test_FR_ACC_08_of_a_duel_the_side_of_the_erased_user_goes_and_the_other_side_stays(): void

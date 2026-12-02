@@ -2287,6 +2287,7 @@ components:
         - nudgesReceived
         - devices
         - notificationSettings
+        - queuedNotifications
         - sessions
         - mailLinks
         - queuedMails
@@ -2430,6 +2431,38 @@ components:
             $ref: "#/components/schemas/ExportedDevice"
         notificationSettings:
           $ref: "#/components/schemas/NotificationSettings"
+        queuedNotifications:
+          type: array
+          description: >
+            The push notifications to the user that wait to be sent, oldest first. Usually empty: a
+            notification goes out within a minute or two and is deleted from the server then. One can wait
+            longer for the end of the quiet hours.
+          items:
+            $ref: "#/components/schemas/ExportedQueuedNotification"
+    ExportedQueuedNotification:
+      type: object
+      additionalProperties: false
+      required: [type, createdAt]
+      properties:
+        type:
+          type: string
+          enum:
+            - check_in_reminder
+            - streak_at_risk
+            - duel_invitation
+            - duel_started
+            - duel_result
+            - league_overtaken
+            - reaction
+            - nudge
+            - badge_earned
+          description: >
+            Which notification it is. Whom or what it is about is not exported here: that is in the
+            friends, duels, badges and nudges of this document.
+        createdAt:
+          type: string
+          format: date-time
+          description: When the notification was queued, which is the time of what caused it.
     ExportedDevice:
       type: object
       additionalProperties: false

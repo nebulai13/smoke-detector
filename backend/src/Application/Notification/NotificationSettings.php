@@ -52,4 +52,21 @@ final readonly class NotificationSettings
             quietHours: QuietHours::default(),
         );
     }
+
+    /**
+     * Whether the switch of that type is on (FR-NOTIF-03). The sender asks when it sends, not when the
+     * notification was written: a type switched off after the event sends nothing.
+     */
+    public function wants(NotificationType $type): bool
+    {
+        return match ($type) {
+            NotificationType::CheckInReminder => $this->checkInReminder,
+            NotificationType::StreakAtRisk => $this->streakAtRisk,
+            NotificationType::DuelInvitation, NotificationType::DuelStarted, NotificationType::DuelResult => $this->duels,
+            NotificationType::LeagueOvertaken => $this->leagues,
+            NotificationType::Reaction => $this->reactions,
+            NotificationType::Nudge => $this->nudges,
+            NotificationType::BadgeEarned => $this->badges,
+        };
+    }
 }

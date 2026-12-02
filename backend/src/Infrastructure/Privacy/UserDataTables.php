@@ -85,6 +85,11 @@ final readonly class UserDataTables
             // export lists a device without its token: that is a credential for pushing to it.
             new UserDataTable('devices', 'devices', new DevicesExporter($this->sql), new RowsOfUser($this->sql, 'devices')),
             new UserDataTable('notification_settings', 'notificationSettings', new NotificationSettingsExporter($this->sql), new RowsOfUser($this->sql, 'notification_settings')),
+            // The notifications that wait to be sent (HLD §4.15 "The outbox"): each row is for one user.
+            // The eraser also deletes those of other users that are about the user (the id in params).
+            // Last, so that its scan of the table holds its locks for the shortest time. The export lists
+            // type and time, never the params, which name other users.
+            new UserDataTable('notifications_outbox', 'queuedNotifications', new QueuedNotificationsExporter($this->sql), new NotificationsOfUser($this->sql)),
         ]);
     }
 }

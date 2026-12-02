@@ -35,6 +35,8 @@ use SmokeDetector\Application\Friends\Friendship;
 use SmokeDetector\Application\Logging\SmokeLog;
 use SmokeDetector\Application\Mail\MailKind;
 use SmokeDetector\Application\Mail\QueuedMail;
+use SmokeDetector\Application\Notification\NotificationType;
+use SmokeDetector\Application\Notification\QueuedNotification;
 use SmokeDetector\Application\Plan\BaselineEntry;
 use SmokeDetector\Application\Plan\Plan;
 use SmokeDetector\Application\Plan\PlanTerms;
@@ -145,6 +147,44 @@ final class TestData
             self::time($notBefore ?? $createdAt),
             $attempts,
         );
+    }
+
+    /**
+     * A notification in the outbox of user $userNumber: by default a nudge from user 9, queued at
+     * 12:00:00 on 2026-11-17, due at once, worth sending for 24 hours, without a failed attempt.
+     *
+     * @param array<string, string>|null $params Null: what the type needs, about user 9 and duel 700.
+     */
+    public static function queuedNotification(
+        int $number,
+        int $userNumber = 1,
+        NotificationType $type = NotificationType::Nudge,
+        ?array $params = null,
+        string $createdAt = '2026-11-17 12:00:00',
+        ?string $expiresAt = null,
+        ?string $notBefore = null,
+        int $attempts = 0,
+    ): QueuedNotification {
+        return new QueuedNotification(
+            self::uuid($number),
+            self::userId($userNumber),
+            $type,
+            $params ?? self::notificationParams($type),
+            self::time($createdAt),
+            $expiresAt === null ? self::time($createdAt)->modify('+24 hours') : self::time($expiresAt),
+            self::time($notBefore ?? $createdAt),
+            $attempts,
+        );
+    }
+
+    /**
+     * What a notification of the type names: user 9 as the friend, duel 700 as the duel.
+     *
+     * @return array<string, string>
+     */
+    public static function notificationParams(NotificationType $type, int $friendNumber = 9, int $duelNumber = 700): array
+    {
+        return array_intersect_key(['friendId' => self::uuid($friendNumber), 'duelId' => self::uuid($duelNumber)], array_flip($type->params()));
     }
 
     /**

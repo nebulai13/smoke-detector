@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace SmokeDetector\Tests\Integration\Schema;
 
+use SmokeDetector\Application\Notification\NotificationType;
+use SmokeDetector\Application\Notification\QueuedNotification;
 use SmokeDetector\Domain\Notification\DevicePlatform;
 use SmokeDetector\Tests\Support\IntegrationTestCase;
+use SmokeDetector\Tests\Support\TestData;
 
 /**
  * The tables of the devices and of the notification settings as their migrations build them (HLD
@@ -66,9 +69,38 @@ final class NotificationSchemaTest extends IntegrationTestCase
         self::assertSame(['PRIMARY' => ['user_id']], $this->indexes('notification_settings'));
     }
 
-    public function test_FR_ACC_08_the_rows_of_both_tables_go_with_their_account(): void
+    public function test_FR_NOTIF_05_the_notifications_outbox_has_the_columns_and_the_keys_of_the_design(): void
     {
-        foreach (['devices', 'notification_settings'] as $table) {
+        self::assertSame(
+            [
+                'id' => ['uuid', 'NO', null],
+                // Every notification is for one account, and goes when the account goes.
+                'user_id' => ['uuid', 'NO', null],
+                'type' => ['varchar(32)', 'NO', self::BIN],
+                // Whom and what it is about, as JSON: at most the id of a friend and the id of a duel (FR-NOTIF-04).
+                'params' => ['varchar(255)', 'NO', self::BIN],
+                'created_at' => ['datetime', 'NO', null],
+                'expires_at' => ['datetime', 'NO', null],
+                'not_before' => ['datetime', 'NO', null],
+                // An invitation to a duel can wait for days, at four tries an hour: more than a TINYINT holds.
+                'attempts' => ['smallint(5) unsigned', 'NO', null],
+            ],
+            $this->columns('notifications_outbox'),
+        );
+        self::assertSame(
+            [
+                'PRIMARY' => ['id'],
+                // For the foreign key only. As for the mail outbox, no index on not_before: see the migration.
+                'notifications_outbox_user' => ['user_id'],
+            ],
+            $this->indexes('notifications_outbox'),
+        );
+        self::assertSame(['PRIMARY'], $this->uniqueIndexes('notifications_outbox'));
+    }
+
+    public function test_FR_ACC_08_the_rows_of_the_tables_go_with_their_account(): void
+    {
+        foreach (['devices', 'notification_settings', 'notifications_outbox'] as $table) {
             self::assertSame(
                 [['column' => 'user_id', 'refers_to' => 'users', 'on_delete' => 'CASCADE']],
                 $this->sql()->rows(
@@ -89,6 +121,13 @@ final class NotificationSchemaTest extends IntegrationTestCase
         foreach (DevicePlatform::cases() as $platform) {
             self::assertLessThanOrEqual(8, strlen($platform->value));
         }
+        foreach (NotificationType::cases() as $type) {
+            self::assertLessThanOrEqual(32, strlen($type->value));
+        }
+        // The longest params there can be: every name with an id.
+        $longest = ['friendId' => TestData::uuid(1), 'duelId' => TestData::uuid(2)];
+        self::assertSame(array_keys($longest), QueuedNotification::PARAMS);
+        self::assertLessThanOrEqual(255, strlen((string) json_encode($longest)));
     }
 
     /**
