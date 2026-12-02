@@ -51,7 +51,8 @@ use Throwable;
  * 4. Sent to each device by the sender of its platform, outside any transaction, every message with the
  *    row's id as its collapse key. For each device the push service answers:
  *    - delivered;
- *    - token gone: the device is removed, but only if it still has that token (see forget());
+ *    - token gone: the device is removed, but only if it still has that token (see forget()); a removal
+ *      that fails is logged as a warning, and the token still counts as gone;
  *    - failed, or the sender threw: the same thing, one warning in the log.
  *    A device that fails does not keep the others from being tried.
  * 5. Then: if any device took it, it is done and deleted (sent), also when another device failed. If none
@@ -337,7 +338,7 @@ final readonly class SendNotifications
         }
 
         if ($result === PushResult::TokenGone) {
-            $this->forget($device);
+            $this->forget($notification, $device);
         }
         if ($result === PushResult::Failed) {
             // The type, the platform and the class of the failure, nothing else: its message may hold the
@@ -361,10 +362,23 @@ final readonly class SendNotifications
      * device, the user and the token in one statement (Devices::removeWithToken()): a find and a remove,
      * even in one transaction, would not lock the row, and a registration that commits between the two
      * would be removed.
+     *
+     * A removal that fails is logged and the token still counts as gone: thrown on, it would reach
+     * handle(), which keeps the notification for a later run, and a device that has it already would show
+     * it a second time. The device stays; the next notification finds its token gone again.
      */
-    private function forget(Device $device): void
+    private function forget(QueuedNotification $notification, Device $device): void
     {
-        $this->devices->removeWithToken($device->id, $device->userId, $device->token);
+        try {
+            $this->devices->removeWithToken($device->id, $device->userId, $device->token);
+        } catch (Throwable $failure) {
+            // The type, the platform and the class only: the message may hold the device's id or the token.
+            $this->logger->warning('A device whose token is gone could not be removed.', [
+                'type' => $notification->type->value,
+                'platform' => $device->token->platform->value,
+                'exception' => $failure::class,
+            ]);
+        }
     }
 
     private function failed(QueuedNotification $notification): NotificationSendReport

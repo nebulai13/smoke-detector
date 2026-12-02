@@ -134,8 +134,13 @@ final readonly class PdoNotificationOutbox implements NotificationOutbox
     /**
      * The notification in the row, or null when this release cannot read it: a type it does not know,
      * params that are not a JSON object of texts, or params QueuedNotification refuses (a name it does not
-     * allow for the type, one that is missing, a value that is not an id). Only these are caught: a failure
-     * of the database is not reading a row and reaches the caller.
+     * allow for the type, one that is missing, a value that is not an id).
+     *
+     * Only what depends on the stored content of params is caught, and only around the two calls that read
+     * it. The columns are read first, outside any catch: a column missing from the SELECT, a driver that
+     * returns a wrong type or a user_id that is no UUID is a bug or a broken setup, not a row of a newer
+     * release, and must reach the caller. Caught, it would skip every row: a silent, total outage with a
+     * green cron run. A failure of the database reaches the caller too.
      */
     private static function read(Row $row): ?QueuedNotification
     {
@@ -144,18 +149,26 @@ final readonly class PdoNotificationOutbox implements NotificationOutbox
             return null;
         }
 
+        $id = $row->string('id');
+        $userId = UserId::fromString($row->string('user_id'));
+        $json = $row->string('params');
+        $createdAt = $row->time('created_at');
+        $expiresAt = $row->time('expires_at');
+        $notBefore = $row->time('not_before');
+        $attempts = $row->int('attempts');
+
         try {
-            return new QueuedNotification(
-                $row->string('id'),
-                UserId::fromString($row->string('user_id')),
-                $type,
-                self::params($row->string('params')),
-                $row->time('created_at'),
-                $row->time('expires_at'),
-                $row->time('not_before'),
-                $row->int('attempts'),
-            );
-        } catch (JsonException | UnexpectedValueException | LogicException) {
+            // JsonException, UnexpectedValueException: params is not a JSON object of texts.
+            $params = self::params($json);
+        } catch (JsonException | UnexpectedValueException) {
+            return null;
+        }
+
+        try {
+            // LogicException: the guard of QueuedNotification refuses the params. Everything else in the
+            // constructor was read above.
+            return new QueuedNotification($id, $userId, $type, $params, $createdAt, $expiresAt, $notBefore, $attempts);
+        } catch (LogicException) {
             return null;
         }
     }

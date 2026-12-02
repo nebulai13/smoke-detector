@@ -1249,7 +1249,9 @@ their first minute until before their last and may cross midnight; the same time
 turn them off).
 
 **Payloads (FR-NOTIF-04).** No counts, no limits, no times of logs, no health milestone: a type, the name of
-a friend where there is one ("Anna sent you a cheer"), and ids the app opens. That comes with the outbox.
+a friend where there is one ("Anna sent you a cheer"), and ids the app opens. That comes with the outbox. A
+push message carries the type, the text, and the ids of the friend and the duel it is about, so that the app
+can open the right screen; the push services can see those ids. No health data and no id of the recipient.
 
 **Export and deletion.** `devices` (member `devices`: id, platform, registered, updated; never the token) and
 `notification_settings` (member `notificationSettings`, always present, the defaults when no row) are
@@ -1309,7 +1311,10 @@ created_at LIMIT 20` would lock every row it reads (there is no index to read in
 run would find nothing. A row this release cannot read (a type it does not know, `params` that are not JSON,
 `params` the allow-list refuses: after a rollback, a restored backup, a change by hand) is skipped: not set
 aside, not deleted, and the rows after it are taken. It waits for a release that can read it, until it is too
-old. For each row taken:
+old. Such a row is neither logged nor counted (the repository has no logger): it shows only as a row that stays
+until it is too old. Only the content of `params` and the type make a row unreadable; a column that cannot be
+read (missing from the query, a wrong type from the driver, a `user_id` that is no UUID) is a bug and ends the
+run. For each row taken:
 
 | Step | Rule |
 |---|---|
@@ -1320,7 +1325,7 @@ old. For each row taken:
 | Friend | for a type about a friend: the friend's account must exist and the two must be friends now (an accepted friendship, not an open request), otherwise the row is deleted without a word in the log. Nobody is told about somebody who removed or blocked them, and no name of a deleted account goes out. The text gets the name the friend has now. Checked after the quiet hours, so that a row that waits for the morning is checked in the morning |
 | No device | deleted, also when the user's devices are all of platforms without a sender. What the notification was about is still in the app (nudges, duels, feed) |
 | Text | written now, in the user's language (FR-I18N-01), from the type and the friend's current display name. The texts live in `backend/templates/notifications/<locale>.php`, a short title and one sentence of body per type; the only value one can hold is the friend's display name, put in as it is, and none holds a digit or anything about health (rules in the README there). A text that cannot be written (a release without it, or a text about a friend without the name) is the release's fault: the row is kept as it is, no try counted, looked at again in 15 minutes, and logged as an error |
-| Each device | sent by the sender of its platform, outside any transaction, with the type, the text and the ids of `params`. A device that fails does not keep the others from being tried. "This token is gone" removes the device, but only if it is still registered for that user with that same token (by its hash), in one statement (`Devices::removeWithToken`): while the push service was asked, the app may have registered a new token under the same id, or another account the same device. A find and then a remove would not do, even in one transaction: the find locks nothing, and a registration that commits in between would be removed |
+| Each device | sent by the sender of its platform, outside any transaction, with the type, the text and the ids of `params`. A device that fails does not keep the others from being tried. "This token is gone" removes the device, but only if it is still registered for that user with that same token (by its hash), in one statement (`Devices::removeWithToken`): while the push service was asked, the app may have registered a new token under the same id, or another account the same device. A find and then a remove would not do, even in one transaction: the find locks nothing, and a registration that commits in between would be removed. If the removal fails, a warning is logged (type, platform, exception class), the token still counts as gone and the notification is not kept for that device; the device stays, and the next notification finds its token gone again |
 | Afterwards | at least one device took it: done, the row is deleted and counts as sent, also when another device failed (that failure is still logged). None took it and at least one failed: tried again (below), on every device. None took it and the token was gone on every one: deleted, dropped |
 | A push service fails | the answer "failed" and an exception of the sender are the same. Tried again after 1, 5 and 15 minutes (counted from when the push service answered), then every 15 minutes, as long as the next try comes before `expires_at`; otherwise the row is deleted with one error line. Each failing device logs a warning with the type, the platform and the exception class only: never a token, a name, a text, an id of a user or a device, or the message of an exception |
 
@@ -1329,7 +1334,9 @@ and did not start goes back unchanged. A row that was sent but cannot be deleted
 as a warning; it goes out again when its lease ends. One row cannot stop the rest: anything thrown while one
 row is handled (the database, a time zone that cannot be built, a bug) is caught for that row, logged as an
 error with the type and the class of the exception only, and the run goes on with the next row. That row stays
-as the run took it: set aside for the lease, no try counted, taken again afterwards. The run reports, per row,
+as the run took it: set aside for the lease, no try counted, taken again afterwards. This holds for the work on
+one row only: a failure of the sweep, of taking a batch or of putting a row back ends the run, and `cron:run`
+reports it. Nothing is lost: rows stay set aside for the lease at most. The run reports, per row,
 not per device: sent, retried, dropped (deleted unsent on purpose: too old, account gone, switched off, too old
 by the end of the quiet hours, no friend any more, no device, every token gone, given up), deferred (quiet
 hours), not made (no text) and errors. With "not made" or errors, `notifications:send` prints a line for each
