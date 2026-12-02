@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace SmokeDetector\Infrastructure\Repository;
 
 use DateTimeImmutable;
+use JsonException;
+use LogicException;
 use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Notification\NotificationOutbox;
 use SmokeDetector\Application\Notification\NotificationType;
@@ -15,7 +17,8 @@ use UnexpectedValueException;
 
 /**
  * The notifications outbox in the `notifications_outbox` table (HLD §4.15 "The outbox"; SRS FR-NOTIF-05).
- * `params` is stored as a JSON object, `{}` when there are none.
+ * `params` is stored as a JSON object of ids, in the order of QueuedNotification::PARAMS, `{}` when there
+ * are none.
  */
 final readonly class PdoNotificationOutbox implements NotificationOutbox
 {
@@ -46,7 +49,8 @@ final readonly class PdoNotificationOutbox implements NotificationOutbox
     public function claimDue(DateTimeImmutable $now, int $limit, DateTimeImmutable $leaseUntil): array
     {
         // Only the types this release knows. After a rollback to an older release the notifications of
-        // the newer one stay where they are: they neither stop the sender nor get lost.
+        // the newer one stay where they are: they neither stop the sender nor get lost. The same holds for
+        // a row of a known type that this release cannot read (see read()).
         $types = array_map(static fn (NotificationType $type): string => $type->value, NotificationType::cases());
 
         // In two steps. One locking `SELECT … ORDER BY created_at LIMIT n FOR UPDATE SKIP LOCKED` would lock
@@ -84,17 +88,13 @@ final readonly class PdoNotificationOutbox implements NotificationOutbox
             if ($columns === null) {
                 continue;
             }
-            $row = new Row($columns);
-            $notifications[] = new QueuedNotification(
-                $row->string('id'),
-                UserId::fromString($row->string('user_id')),
-                NotificationType::from($row->string('type')),
-                self::params($row->string('params')),
-                $row->time('created_at'),
-                $row->time('expires_at'),
-                $row->time('not_before'),
-                $row->int('attempts'),
-            );
+            $notification = self::read(new Row($columns));
+            if ($notification === null) {
+                // Not set aside and not deleted: it stays locked until this transaction ends, and waits for a
+                // release that can read it, until deleteExpired() removes it.
+                continue;
+            }
+            $notifications[] = $notification;
         }
 
         // One statement per notification, by primary key equality: it touches only the row locked above.
@@ -121,6 +121,43 @@ final readonly class PdoNotificationOutbox implements NotificationOutbox
     {
         // By primary key: a row that exists is locked alone, nothing around it.
         $this->sql->execute('DELETE FROM notifications_outbox WHERE id = ?', [$id]);
+    }
+
+    public function deleteExpired(DateTimeImmutable $now): int
+    {
+        // Every row whose time is over, whatever its type or state: also those set aside by a run that
+        // died and those this release cannot read. The table is small and read whole (no index on
+        // expires_at, for the reason given in the migration for not_before).
+        return $this->sql->execute('DELETE FROM notifications_outbox WHERE expires_at <= ?', [Row::sqlTime($now)]);
+    }
+
+    /**
+     * The notification in the row, or null when this release cannot read it: a type it does not know,
+     * params that are not a JSON object of texts, or params QueuedNotification refuses (a name it does not
+     * allow for the type, one that is missing, a value that is not an id). Only these are caught: a failure
+     * of the database is not reading a row and reaches the caller.
+     */
+    private static function read(Row $row): ?QueuedNotification
+    {
+        $type = NotificationType::tryFrom($row->string('type'));
+        if ($type === null) {
+            return null;
+        }
+
+        try {
+            return new QueuedNotification(
+                $row->string('id'),
+                UserId::fromString($row->string('user_id')),
+                $type,
+                self::params($row->string('params')),
+                $row->time('created_at'),
+                $row->time('expires_at'),
+                $row->time('not_before'),
+                $row->int('attempts'),
+            );
+        } catch (JsonException | UnexpectedValueException | LogicException) {
+            return null;
+        }
     }
 
     /**

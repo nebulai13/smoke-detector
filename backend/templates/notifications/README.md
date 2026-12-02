@@ -23,9 +23,10 @@ Rules (checked by `FileNotificationTextsTest`):
 - Every type has a title and a body in both languages. Title and body are one line each. A lock screen
   shows a short title (at most 50 characters) and one sentence of body (at most 150), also with a name of
   30 characters, the longest a display name can be.
-- `{friendName}` is the only value a text can hold: the display name of the friend it is about. It is put in
-  as it is, never read as a placeholder or a pattern again. Any other `{…}` is refused. Ids and the key of
-  a badge are for the app, never for the text.
+- `{friendName}` is the only value a text can hold: the display name of the friend it is about, as the
+  friend is called when the notification is sent (the outbox holds the id only, and the sender sends only
+  while the two are friends). It is put in as it is, never read as a placeholder or a pattern again. Any
+  other `{…}` is refused. Ids are for the app, never for the text.
 - The six texts about a friend (`duel_invitation`, `duel_started`, `duel_result`, `league_overtaken`,
   `reaction`, `nudge`) name the friend; the others name nobody. Without the name such a text is not
   written: the sender keeps the notification and logs an error.

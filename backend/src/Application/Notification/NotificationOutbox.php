@@ -31,6 +31,11 @@ interface NotificationOutbox
      * transaction is committed the taken ones are not due for anybody. So two runs at the same time never
      * get the same notification. One that is too old is taken like any other: the sender deletes it.
      *
+     * A row this release cannot read (a type it does not know, params it would refuse: after a rollback
+     * to an older release, a restored backup, a change by hand) is skipped: neither taken, nor set aside,
+     * nor deleted, and the rows after it are taken. It waits for a release that can read it, until
+     * deleteExpired() removes it.
+     *
      * @return list<QueuedNotification> As they were before they were set aside: with their own not_before.
      */
     public function claimDue(DateTimeImmutable $now, int $limit, DateTimeImmutable $leaseUntil): array;
@@ -46,4 +51,13 @@ interface NotificationOutbox
      * transaction. A notification that is gone already is no error.
      */
     public function delete(string $id): void;
+
+    /**
+     * Deletes every notification that is not worth sending any more at $now (expires_at <= $now), whatever
+     * its type and state: also one set aside by a run that died, one that waits for the quiet hours, and
+     * one this release cannot read. Only inside a transaction.
+     *
+     * @return int How many were deleted.
+     */
+    public function deleteExpired(DateTimeImmutable $now): int;
 }

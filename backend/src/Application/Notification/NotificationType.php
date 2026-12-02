@@ -29,4 +29,28 @@ enum NotificationType: string
     case Nudge = 'nudge';
     /** A badge was earned. */
     case BadgeEarned = 'badge_earned';
+
+    /**
+     * Which ids a notification of this type names (QueuedNotification::PARAMS), in the order of that list:
+     * the friend it is about, and the duel. Each of them is required, and nothing else is allowed.
+     *
+     * @return list<string>
+     */
+    public function params(): array
+    {
+        return match ($this) {
+            self::CheckInReminder, self::StreakAtRisk, self::BadgeEarned => [],
+            self::DuelInvitation, self::DuelStarted, self::DuelResult => ['friendId', 'duelId'],
+            self::LeagueOvertaken, self::Reaction, self::Nudge => ['friendId'],
+        };
+    }
+
+    /**
+     * Whether a notification of this type is about a friend: the sender then checks, when it sends, that
+     * the two are still friends, and puts the friend's current display name in the text.
+     */
+    public function namesAFriend(): bool
+    {
+        return \in_array('friendId', $this->params(), true);
+    }
 }

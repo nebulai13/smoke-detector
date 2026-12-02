@@ -13,8 +13,9 @@ use SmokeDetector\Application\Notification\SendNotifications;
  *
  * It can run as often as wanted, also twice at the same time. A push service that did not take a
  * notification is not a failure of the command: the notification is kept and tried again by a later run.
- * A text that could not be written is: the release is broken, so the command exits with 1, and cron:run
- * says FAILED and writes no heartbeat.
+ * A text that could not be written is: the release is broken. So is a notification that could not be
+ * handled at all (the database, a bug): it is kept for a later run, and the others are still sent. In
+ * both cases the command exits with 1, and cron:run says FAILED and writes no heartbeat.
  */
 final readonly class NotificationsSendCommand implements Command
 {
@@ -52,14 +53,15 @@ final readonly class NotificationsSendCommand implements Command
             $report->deferred,
         ));
 
+        // Which type and why is in the log, without a name (SendNotifications).
         if ($report->notMade > 0) {
-            // Which type and why is in the log, without a name (SendNotifications).
             $output->error('Could not write ' . self::count($report->notMade) . ': see the log.');
-
-            return 1;
+        }
+        if ($report->errors > 0) {
+            $output->error('Could not handle ' . self::count($report->errors) . ': see the log.');
         }
 
-        return 0;
+        return $report->notMade > 0 || $report->errors > 0 ? 1 : 0;
     }
 
     private static function count(int $number): string

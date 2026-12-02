@@ -15,8 +15,8 @@ use SmokeDetector\Infrastructure\Database\Sql;
  * which push notifications to the user wait to be sent, and since when, the oldest first. Usually none:
  * a notification goes out within a minute or two.
  *
- * `params` is not selected at all, so it cannot get into the document: it names other users (the id and
- * display name of a friend), and what it tells is in the friends, duels, badges and nudges of the export.
+ * `params` is not selected at all, so it cannot get into the document: it names other users (the id of a
+ * friend), and what it tells is in the friends, duels and nudges of the export.
  */
 final readonly class QueuedNotificationsExporter implements UserDataExporter
 {

@@ -14,11 +14,12 @@ use SmokeDetector\Application\Notification\NotificationType;
  * The texts of the push notifications as PHP files: <directory>/<locale>.php, one per language, each with
  * a title and a body for every type (see templates/notifications/README.md).
  *
- * The only value a text can hold is the display name of a friend, written `{friendName}` in the file. It is
- * put in as it is, in one pass (strtr), so a name that looks like a placeholder or a pattern stays what it
- * is. Every other value of a notification (ids, the key of a badge) is for the app, never for the text, and
- * no text can ask for one: a file with any other `{…}` is refused. So is a text that needs the name when the
- * notification has none: better an error in the log than "{friendName} sent you a cheer" on a lock screen.
+ * The only value a text can hold is the display name of a friend, written `{friendName}` in the file: the
+ * name the friend has when the notification is sent, which the sender reads. It is put in as it is, in one
+ * pass (strtr), so a name that looks like a placeholder or a pattern stays what it is. The ids of a
+ * notification are for the app, never for the text, and no text can ask for one: a file with any other
+ * `{…}` is refused. So is a text that needs the name when there is none: better an error in the log than
+ * "{friendName} sent you a cheer" on a lock screen.
  *
  * Failures are RuntimeExceptions whose messages name the type and the language only, never a value.
  */
@@ -33,12 +34,12 @@ final readonly class FileNotificationTexts implements NotificationTexts
     ) {
     }
 
-    public function of(NotificationType $type, Locale $locale, array $params): NotificationText
+    public function of(NotificationType $type, Locale $locale, ?string $friendName): NotificationText
     {
         [$title, $body] = $this->load($type, $locale);
 
         $needsName = str_contains($title . $body, self::FRIEND_NAME);
-        $name = $params['friendName'] ?? '';
+        $name = $friendName ?? '';
         if ($needsName && $name === '') {
             throw new RuntimeException("The notification text \"{$type->value}\" [{$locale->value}] needs the name of a friend.");
         }

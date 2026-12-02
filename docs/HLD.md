@@ -172,7 +172,7 @@ erDiagram
 | `feed_reactions` | event_id (the feed entry), user_id (who reacted), primary key together: a user has one reaction to an entry. reaction (cheer / strong / keep_going), created_at (the first time; a changed reaction keeps it). Goes with its entry and with its user (§4.13) |
 | `devices` | device_id (made by the app, primary key), user_id, platform (ios/android/web), token (the APNs or FCM token, or the Web Push subscription as JSON; never sent back, never logged, not exported), token_hash (unique: a token moves to the account that registers it last), registered_at, updated_at (§4.15) |
 | `notification_settings` | user_id (one row per user, made by the first `PUT`), one column per type of notification, reminder_time, quiet_from, quiet_until. No row means the defaults (§4.15) |
-| `notifications_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), type (the `NotificationType`), params (JSON text, `{}` when empty: only the names of the allow-list `QueuedNotification::PARAMS`, never a count, a limit, a time of a log or a health milestone), created_at, expires_at (when it stops being worth sending), not_before (the next try, the end of the quiet hours, or the end of a run's 10-minute hold), attempts (failed tries, SMALLINT). A row is deleted once sent or dropped. Deliberately no index on not_before, as for `mail_outbox` (§4.15) |
+| `notifications_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), type (the `NotificationType`), params (JSON text, `{}` when empty, VARCHAR(255): ids only, `friendId` and `duelId` from the allow-list `QueuedNotification::PARAMS`, as many as the type names; never a name, the key of a badge, a count, a limit, a time of a log or a health milestone), created_at, expires_at (when it stops being worth sending), not_before (the next try, the end of the quiet hours, or the end of a run's 10-minute hold), attempts (failed tries, SMALLINT). A row is deleted once sent or dropped, and by every run once it is too old. Goes with its account, and with the account its `friendId` names (§4.15). Deliberately no index on not_before, as for `mail_outbox` (§4.15) |
 | `mail_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), template (confirm_email / already_registered / reset_password), locale, recipient, sealed_values (the links of the mail, encrypted with `sodium_crypto_secretbox`: random nonce per row, key derived from `jwt.secret` by HKDF-SHA256 with its own label), created_at, not_before (the next try, or the end of a run's 10-minute hold), attempts (failed tries). A row is deleted as soon as the mail server has the mail. Deliberately no index on not_before (two runs could deadlock on it) |
 | `refresh_tokens` | id (the session: one row per login/device), user_id, key_hash and token_hash (SHA-256 of the session key and of the current token), device_label, created_at, generation (0 at login, +1 per refresh; a token's secret is derived from the session key and this number), rotated_at, expires_at, revoked_at. At most 20 live (not revoked) sessions per user; revoked rows are deleted by the cleanup |
 | `one_time_tokens` | id, user_id, purpose (verify_email / reset_password), token_hash (SHA-256), expires_at, used_at, failed_attempts (wrong passwords entered with a confirmation link; the fifth deletes the token). Unique (user_id, purpose): a new token replaces the old one in one statement |
@@ -1271,44 +1271,76 @@ values), tested against in-memory stores and fake senders; the table `notificati
 the command `notifications:send` and its step in `cron:run`; the wiring in the container, with no sender yet
 (no platform has credentials, so every device counts as if it did not exist and what waits is dropped). Not
 built yet: the three senders (`ApnsSender`, `FcmSender`, `WebPushSender`) and what `GET /health` says about
-which platforms can send. It follows the mail outbox (§4.5 "Mail") wherever it can.
+which platforms can send. It follows the mail outbox (§4.5 "Mail") where it can, and departs from it where
+said below. Changed after an audit on 2026-12-02: ids only in `params`, the friend checked when it is sent,
+"done once one device took it", errors per row, the sweep of what is too old, rows that cannot be read, and
+the eraser.
 
 **The outbox (FR-NOTIF-05).** `notifications_outbox`: id (UUIDv7), user_id (`ON DELETE CASCADE`), type, params
 (JSON), created_at, expires_at, not_before, attempts. One row is one notification for one user, not for one
 device: the devices are read when it is sent, because they change. A use case writes its row in the
-transaction of what causes it (part 3). `params` holds what the text needs and what the app opens: the id and
-display name of a friend, the id of a duel, the key of a badge. Never a count, a limit, a time of a log or a
-health milestone (FR-NOTIF-04). This is an allow-list: the names `friendId`, `friendName`, `duelId` and
-`badge` (`QueuedNotification::PARAMS`), each with a text that is not empty. Anything else is refused when the
-row is made, so a use case cannot store it by mistake.
+transaction of what causes it (part 3). `params` holds ids only: the id of the friend the notification is
+about and the id of the duel, which the app opens. Each type says which it names (`NotificationType::params()`):
+the duel types both, "overtaken in a league", reaction and nudge the friend, the others none. This is an
+allow-list (`QueuedNotification::PARAMS`): exactly the names of the type, each a UUID in lower case, stored in
+the order of the list. Anything else is refused when the row is made, with a message that names the
+parameter and never a value, so a use case cannot store it by mistake. Why ids only:
+
+- No display name. A name in the row would stay there after the friend renamed, after the friendship ended
+  and after the friend's account was deleted, and would go out in a text. The sender reads the name when it
+  sends, and only while the two are still friends (below).
+- No key of a badge. Some keys say how long a streak is, which a lock screen must not show (FR-NOTIF-04). The
+  text of a badge does not say which one; the app shows it.
+- Never a count, a limit, a time of a log or a health milestone (FR-NOTIF-04).
+
+So the longest `params` is 99 characters, and the column is VARCHAR(255).
 
 **Sending.** `notifications:send` is a step of `cron:run`, after `competitions:finalize`, with 10 seconds of
-the minute. Like `mail:send` it takes due rows oldest first in a short transaction of its own (`SELECT … FOR
-UPDATE SKIP LOCKED`, 20 rows), sets them aside for 10 minutes and talks to the push services outside any
-transaction. For each row:
+the minute. First it deletes every row that is too old (`expires_at` at or before now), whatever its type or
+state, in a short transaction of its own (`NotificationOutbox::deleteExpired`), and counts them as dropped:
+also a row that a run which died had set aside, one that waits for the quiet hours, and one this release
+cannot read, which would otherwise never go. Then it takes due rows oldest first, 20 at a time, in a short
+transaction of its own, sets them aside for 10 minutes and talks to the push services outside any
+transaction. Taking is two steps, unlike `mail:send`: first the ids of the due rows in order, without a lock;
+then each one by primary key with `FOR UPDATE SKIP LOCKED`, until there are 20. One locking `SELECT … ORDER BY
+created_at LIMIT 20` would lock every row it reads (there is no index to read in that order), and a second
+run would find nothing. A row this release cannot read (a type it does not know, `params` that are not JSON,
+`params` the allow-list refuses: after a rollback, a restored backup, a change by hand) is skipped: not set
+aside, not deleted, and the rows after it are taken. It waits for a release that can read it, until it is too
+old. For each row taken:
 
 | Step | Rule |
 |---|---|
-| Too old | at or past `expires_at`: deleted, not sent |
+| Too old | at or past `expires_at` (it became so while the run was busy): deleted, not sent |
 | Account gone | deleted (the row goes with the account anyway) |
 | Switched off | the user's setting for the type is off now: deleted. The settings count when a notification is sent, not when it was written |
 | Quiet hours | the user's local time (the account's time zone) is in the quiet hours: `not_before` is set to their end, no try is counted. If that is at or past `expires_at`, the row is deleted. The end is the next time the user's clock shows it, found on the user's wall clock, so a change of the clock in the night moves it with the clock. On the night the clock goes forward, an end inside the skipped hour is read as an hour later (02:30 becomes 03:30); on the night it goes back, an end inside the repeated hour is the next time the clock shows it |
+| Friend | for a type about a friend: the friend's account must exist and the two must be friends now (an accepted friendship, not an open request), otherwise the row is deleted without a word in the log. Nobody is told about somebody who removed or blocked them, and no name of a deleted account goes out. The text gets the name the friend has now. Checked after the quiet hours, so that a row that waits for the morning is checked in the morning |
 | No device | deleted, also when the user's devices are all of platforms without a sender. What the notification was about is still in the app (nudges, duels, feed) |
-| Text | written now, in the user's language (FR-I18N-01), from the type and `params`. The texts live in `backend/templates/notifications/<locale>.php`, a short title and one sentence of body per type; the only value one can hold is the friend's display name, put in as it is, and none holds a digit or anything about health (rules in the README there). A text that cannot be written (a release without it, or a text about a friend without the name) is the release's fault: the row is kept as it is, no try counted, looked at again in 15 minutes, and logged as an error |
-| Each device | sent by the sender of its platform, outside any transaction. "This token is gone" removes the device, but only if it is still registered for that user with that same token (by its hash), in one statement (`Devices::removeWithToken`): while the push service was asked, the app may have registered a new token under the same id, or another account the same device. A find and then a remove would not do, even in one transaction: the find locks nothing, and a registration that commits in between would be removed |
-| Afterwards | any device failed: the row is tried again (below), on every device. Otherwise the row is deleted: sent when one device took it, dropped when the token was gone on every one |
+| Text | written now, in the user's language (FR-I18N-01), from the type and the friend's current display name. The texts live in `backend/templates/notifications/<locale>.php`, a short title and one sentence of body per type; the only value one can hold is the friend's display name, put in as it is, and none holds a digit or anything about health (rules in the README there). A text that cannot be written (a release without it, or a text about a friend without the name) is the release's fault: the row is kept as it is, no try counted, looked at again in 15 minutes, and logged as an error |
+| Each device | sent by the sender of its platform, outside any transaction, with the type, the text and the ids of `params`. A device that fails does not keep the others from being tried. "This token is gone" removes the device, but only if it is still registered for that user with that same token (by its hash), in one statement (`Devices::removeWithToken`): while the push service was asked, the app may have registered a new token under the same id, or another account the same device. A find and then a remove would not do, even in one transaction: the find locks nothing, and a registration that commits in between would be removed |
+| Afterwards | at least one device took it: done, the row is deleted and counts as sent, also when another device failed (that failure is still logged). None took it and at least one failed: tried again (below), on every device. None took it and the token was gone on every one: deleted, dropped |
 | A push service fails | the answer "failed" and an exception of the sender are the same. Tried again after 1, 5 and 15 minutes (counted from when the push service answered), then every 15 minutes, as long as the next try comes before `expires_at`; otherwise the row is deleted with one error line. Each failing device logs a warning with the type, the platform and the exception class only: never a token, a name, a text, an id of a user or a device, or the message of an exception |
 
 A run takes 20 rows at a time, sets them aside for 10 minutes, and starts no row after 10 seconds: what it took
-and did not start goes back unchanged. A row that was sent but cannot be deleted counts as sent and is logged;
-it goes out again when its lease ends, and the collapse key below makes it replace the first. The run reports,
-per row, not per device: sent, retried, dropped (deleted unsent on purpose: too old, account gone, switched
-off, too old by the end of the quiet hours, no device, every token gone, given up), deferred (quiet hours) and
-not made (no text).
+and did not start goes back unchanged. A row that was sent but cannot be deleted counts as sent and is logged
+as a warning; it goes out again when its lease ends. One row cannot stop the rest: anything thrown while one
+row is handled (the database, a time zone that cannot be built, a bug) is caught for that row, logged as an
+error with the type and the class of the exception only, and the run goes on with the next row. That row stays
+as the run took it: set aside for the lease, no try counted, taken again afterwards. The run reports, per row,
+not per device: sent, retried, dropped (deleted unsent on purpose: too old, account gone, switched off, too old
+by the end of the quiet hours, no friend any more, no device, every token gone, given up), deferred (quiet
+hours), not made (no text) and errors. With "not made" or errors, `notifications:send` prints a line for each
+(`Could not write …`, `Could not handle …: see the log.`) and exits with 1, so `cron:run` says FAILED.
 
-A second try sends to every device again. So that nobody sees a notification twice, every message carries the
-row's id as its collapse key (`apns-collapse-id`, FCM `collapse_key`, the Web Push `Topic` header): the later
-one replaces the earlier one on the device.
+**Done once one device took it** (a change to the confirmed proposal, made on 2026-12-02 after an audit; to be
+confirmed by the owner). The proposal tried a row again on every device whenever any device failed, and relied
+on the collapse key (the row's id as `apns-collapse-id`, FCM `collapse_key`, the Web Push `Topic` header) to
+keep the second message from showing twice. That is not enough: FCM and Web Push replace only a message they
+have not delivered yet, so a device that took the first try would show the second as a notification of its
+own. So a row is done once any device took it, and a device that failed then misses that one notification:
+the smaller harm, since what it was about is in the app. The collapse key stays: it still keeps two tries from
+piling up while a phone is offline, and a row that goes out again after its deletion failed or a run died.
 
 **How long a notification is worth sending** (`expires_at`, set when the row is written):
 
@@ -1341,7 +1373,14 @@ addresses (IPv4 and IPv6), connects to the address it checked, follows no redire
 seconds to connect and 10 in all. A refused endpoint deletes the device like "token gone".
 
 **Export and deletion.** `notifications_outbox` is registered: the export lists what waits (type and time,
-as `queuedNotifications`, like `queuedMails`), and the eraser deletes the rows.
+as `queuedNotifications`, like `queuedMails`; never `params`, which names other users). Its eraser
+(`NotificationsOfUser`) deletes the rows for the user and the rows of other users whose `params` names the
+user as `friendId`: the sender would not send them any more, but the id of a deleted account is not kept in
+somebody else's rows. `friendId` is matched exactly, as the JSON value at the top level of `params`
+(`JSON_VALUE`, only for rows that `JSON_VALID` accepts), against the id bound as a parameter. It is one
+statement that reads the whole table in the order of the primary key, so two deletions at the same moment
+wait for each other instead of locking in opposite orders; the sender takes rows with `SKIP LOCKED` and does
+not wait for it. It runs last of the erasers, so its locks are held for the shortest time.
 
 **To be found out with the first deployment (spikes).** Whether the PHP of the hosting can speak HTTP/2 to
 APNs (curl with nghttp2); whether outgoing connections to the three push services are allowed from the

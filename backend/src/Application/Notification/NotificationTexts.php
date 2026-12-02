@@ -14,10 +14,11 @@ use SmokeDetector\Application\Account\Locale;
 interface NotificationTexts
 {
     /**
-     * @param array<string, string> $params The notification's values (QueuedNotification::PARAMS).
+     * @param string|null $friendName The current display name of the friend the notification is about,
+     *                                null for a type that is about no friend.
      *
-     * @throws \Throwable When there is no text for the type, or the text needs a value that is missing: the
-     *                    release is to blame. The message may hold the values: it is never logged.
+     * @throws \Throwable When there is no text for the type, or the text needs the name and has none: the
+     *                    release is to blame. The message may hold the name: it is never logged.
      */
-    public function of(NotificationType $type, Locale $locale, array $params): NotificationText;
+    public function of(NotificationType $type, Locale $locale, ?string $friendName): NotificationText;
 }
