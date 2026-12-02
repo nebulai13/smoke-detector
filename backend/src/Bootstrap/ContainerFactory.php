@@ -47,6 +47,8 @@ use SmokeDetector\Application\Notification\Devices;
 use SmokeDetector\Application\Notification\NotificationOutbox;
 use SmokeDetector\Application\Notification\NotificationTexts;
 use SmokeDetector\Application\Notification\PushSenders;
+use SmokeDetector\Application\Notification\ReminderCandidates;
+use SmokeDetector\Application\Notification\RemindersSent;
 use SmokeDetector\Application\Notification\UserNotificationSettings;
 use SmokeDetector\Application\Nudge\Nudges;
 use SmokeDetector\Application\Plan\BaselineHistory;
@@ -71,6 +73,7 @@ use SmokeDetector\Console\FinalizeCompetitionsCommand;
 use SmokeDetector\Console\FinalizeDaysCommand;
 use SmokeDetector\Console\MailSendCommand;
 use SmokeDetector\Console\MigrateCommand;
+use SmokeDetector\Console\NotificationsRemindCommand;
 use SmokeDetector\Console\NotificationsSendCommand;
 use SmokeDetector\Console\PurgeCommand;
 use SmokeDetector\Domain\Notification\DevicePlatform;
@@ -129,6 +132,8 @@ use SmokeDetector\Infrastructure\Repository\PdoInviteCodes;
 use SmokeDetector\Infrastructure\Repository\PdoMailOutbox;
 use SmokeDetector\Infrastructure\Repository\PdoMilestoneRecords;
 use SmokeDetector\Infrastructure\Repository\PdoNotificationOutbox;
+use SmokeDetector\Infrastructure\Repository\PdoReminderCandidates;
+use SmokeDetector\Infrastructure\Repository\PdoRemindersSent;
 use SmokeDetector\Infrastructure\Repository\PdoOneTimeTokenRepository;
 use SmokeDetector\Infrastructure\Repository\PdoPlanHistory;
 use SmokeDetector\Infrastructure\Repository\PdoPlanRepository;
@@ -283,6 +288,10 @@ final readonly class ContainerFactory
             UserNotificationSettings::class => autowire(PdoUserNotificationSettings::class),
             // The outbox, sent by the cron job with `notifications:send` (SendNotifications).
             NotificationOutbox::class => autowire(PdoNotificationOutbox::class),
+            // The reminders, queued by the cron job with `notifications:remind` (QueueReminders): whom they
+            // may be for, and which of a day are dealt with.
+            ReminderCandidates::class => autowire(PdoReminderCandidates::class),
+            RemindersSent::class => autowire(PdoRemindersSent::class),
             NotificationTexts::class => autowire(FileNotificationTexts::class)
                 // backend/templates/notifications in the repository, app/templates/notifications in a release.
                 ->constructorParameter('directory', dirname(__DIR__, 2) . '/templates/notifications'),
@@ -327,6 +336,7 @@ final readonly class ContainerFactory
                 $mailSend = self::command($container, MailSendCommand::class);
                 $finalizeDays = self::command($container, FinalizeDaysCommand::class);
                 $finalizeCompetitions = self::command($container, FinalizeCompetitionsCommand::class);
+                $notificationsRemind = self::command($container, NotificationsRemindCommand::class);
                 $notificationsSend = self::command($container, NotificationsSendCommand::class);
                 $purge = self::command($container, PurgeCommand::class);
 
@@ -335,6 +345,7 @@ final readonly class ContainerFactory
                     $mailSend,
                     $finalizeDays,
                     $finalizeCompetitions,
+                    $notificationsRemind,
                     $notificationsSend,
                     $purge,
                     // What the cron job runs every minute, in this order (HLD §5.2, §8).
@@ -344,6 +355,8 @@ final readonly class ContainerFactory
                         $mailSend,
                         $finalizeDays,
                         $finalizeCompetitions,
+                        // The reminders directly before the sender, so they go out in the run that queues them.
+                        $notificationsRemind,
                         // After what causes notifications, so they go out in the same run.
                         $notificationsSend,
                         $purge,
