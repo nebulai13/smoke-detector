@@ -175,7 +175,7 @@ erDiagram
 | `feed_reactions` | event_id (the feed entry), user_id (who reacted), primary key together: a user has one reaction to an entry. reaction (cheer / strong / keep_going), created_at (the first time; a changed reaction keeps it). Goes with its entry and with its user (§4.13) |
 | `devices` | device_id (made by the app, primary key), user_id, platform (ios/android/web), token (the APNs or FCM token, or the Web Push subscription as JSON; never sent back, never logged, not exported), token_hash (unique: a token moves to the account that registers it last), registered_at, updated_at (§4.15) |
 | `notification_settings` | user_id (one row per user, made by the first `PUT`), one column per type of notification, reminder_time, quiet_from, quiet_until. No row means the defaults (§4.15) |
-| `reminders_sent` | user_id (`ON DELETE CASCADE`), type (`check_in_reminder` / `streak_at_risk`), local_date (the user's own day, the plan calendar's today), primary key all three, no other index. A row says the reminder of that day is dealt with (queued, or not needed because the user had checked in or had no streak), so it goes out once a day; written by `notifications:remind`, which deletes rows more than two days before the UTC date (§4.15 "Part 3b") |
+| `reminders_sent` | user_id (`ON DELETE CASCADE`), type (`check_in_reminder` / `streak_at_risk`), local_date (the user's own day, the plan calendar's today), primary key all three, index `reminders_sent_date` (local_date) for the cleanup and the read of three days of every run. A row says the reminder of that day is dealt with (queued, or not needed because the user had checked in or had no streak), so it goes out once a day; written by `notifications:remind`, which deletes rows more than two days before the UTC date (§4.15 "Part 3b") |
 | `notifications_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), type (the `NotificationType`), params (JSON text, `{}` when empty, VARCHAR(255): ids only, `friendId` and `duelId` from the allow-list `QueuedNotification::PARAMS`, as many as the type names; never a name, the key of a badge, a count, a limit, a time of a log or a health milestone), created_at, expires_at (when it stops being worth sending), not_before (the next try, the end of the quiet hours, or the end of a run's 10-minute hold), attempts (failed tries, SMALLINT). A row is deleted once sent or dropped, and by every run once it is too old. Goes with its account, and with the account its `friendId` names (§4.15). Deliberately no index on not_before, as for `mail_outbox` (§4.15) |
 | `mail_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), template (confirm_email / already_registered / reset_password), locale, recipient, sealed_values (the links of the mail, encrypted with `sodium_crypto_secretbox`: random nonce per row, key derived from `jwt.secret` by HKDF-SHA256 with its own label), created_at, not_before (the next try, or the end of a run's 10-minute hold), attempts (failed tries). A row is deleted as soon as the mail server has the mail. Deliberately no index on not_before (two runs could deadlock on it) |
 | `refresh_tokens` | id (the session: one row per login/device), user_id, key_hash and token_hash (SHA-256 of the session key and of the current token), device_label, created_at, generation (0 at login, +1 per refresh; a token's secret is derived from the session key and this number), rotated_at, expires_at, revoked_at. At most 20 live (not revoked) sessions per user; revoked rows are deleted by the cleanup |
@@ -1593,10 +1593,16 @@ and say nothing of how long a streak is.
 **Whom the step looks at** (`ReminderCandidates`, `PdoReminderCandidates`): one query for every user who has
 a plan and at least one device, each once, in the order of their ids, with the account's time zone and the
 reminder time of the settings (the default of `NotificationSettings::defaults()` without a settings row).
-Without a plan there is no day to check in on; without a device the reminder could not go out.
+Without a plan there is no day to check in on; without a device the reminder could not go out. A row that
+cannot be read (a stored time zone the server does not know, or no longer knows; a reminder time that is none)
+is passed over and the others are returned: the value objects `TimeZone` and `TimeOfDay` refuse it
+(`InvalidValue`, the only exception caught), and one damaged row must not make the step fail for everybody,
+every minute (an audit of 2026-12-02). Such a user gets no reminder until the row is repaired.
 
 **The table `reminders_sent`** (user_id, type, local_date; primary key all three, its first column serving
-the foreign key, no other index; `ON DELETE CASCADE`). A row says: this reminder of this local day is *dealt
+the foreign key; `ON DELETE CASCADE`; index `reminders_sent_date` on `local_date`). Every run deletes the old
+rows and reads the rows of three days, both by `local_date` alone: without the index each run, every minute,
+would read the whole table and, for the delete, lock every row it visits (an audit of 2026-12-02). A row says: this reminder of this local day is *dealt
 with*. It is written whether a notification was queued or not: a user who has checked in, or has no streak to
 lose, is dealt with for the day all the same, so no later run reads their day again. The insert itself
 decides whether the row was there (`ON DUPLICATE KEY UPDATE` that changes nothing, as for `nudges`): of two
@@ -1644,6 +1650,12 @@ for the end of the quiet hours, and is dropped when that is at or past the end o
 - **The settings switch is read when the push is sent.** A user who switched the check-in reminder off still
   gets a dealt-with row each day and a row in the outbox that the sender deletes; neither is shown to anybody
   but in the user's own export.
+- **A queued reminder can arrive after the check-in.** Whether the user has checked in is looked at when the
+  reminder is queued, not when it is sent. A reminder whose push fails is tried again by the sender until the
+  end of the local day, so it can still arrive after the user has checked in meanwhile.
+- **A user for whom the step fails every time** (damaged data that the candidate query still reads) is tried
+  again every minute and logged each time, and keeps the exit code of `notifications:remind` at 1, which keeps
+  the cron heartbeat from being written, as for the other cron steps, until the data is repaired.
 
 **Export and deletion.** `reminders_sent` is registered: the export lists the rows as `remindersSent` (`type`,
 `date`, the oldest day first; at most the last few days), the eraser is `RowsOfUser`.

@@ -15,8 +15,10 @@ use Phinx\Migration\AbstractMigration;
  *
  * The primary key is what keeps two runs at the same moment from reminding twice: the step inserts the row
  * in the transaction that queues the notification, and the second insert finds it. Its first column serves
- * the foreign key, so there is no other index. Rows older than two days before the UTC date are deleted by
- * every run of the step: no zone of the world is still on that day.
+ * the foreign key. Rows older than two days before the UTC date are deleted by every run of the step (every
+ * minute): no zone of the world is still on that day. That run also reads the rows of three days around the
+ * UTC date; both filter by `local_date` alone, so `reminders_sent_date` serves them. Without it, each run
+ * would read the whole table and, for the delete, lock every row it visits.
  */
 final class CreateRemindersSent extends AbstractMigration
 {
@@ -28,6 +30,7 @@ final class CreateRemindersSent extends AbstractMigration
                 `type` VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
                 `local_date` DATE NOT NULL,
                 PRIMARY KEY (`user_id`, `type`, `local_date`),
+                KEY `reminders_sent_date` (`local_date`),
                 CONSTRAINT `reminders_sent_user_fk` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL);
