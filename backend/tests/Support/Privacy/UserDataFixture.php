@@ -158,7 +158,7 @@ final readonly class UserDataFixture
     {
         $this->insert('user_milestones', [$user, 'circulation', '2026-11-15 08:00:00']);
         $this->insert('user_milestones', [$user, 'heart_rate', '2026-11-01 08:20:00']);
-        $this->insert('user_settings', [$user, 'all']);
+        $this->insert('user_settings', [$user, 'all', 0]);
     }
 
     /**

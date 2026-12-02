@@ -165,7 +165,7 @@ erDiagram
 | `duels` | id, challenger_id, opponent_id (each NULL once that account is deleted), period_days, status (proposed / active / declined / expired / cancelled / completed / forfeited), created_at, expires_at, answered_at, challenger_start, opponent_start (the first day of the duel in each user's own calendar), and what the decision writes, NULL before it: decided_at, winner (challenger / opponent / draw), and per side b0_tenths, actual_tenths, expected_tenths (exact totals), smoke_free_days, check_ins, xp; rules_version. Columns and not JSON, so that the side of a deleted user can be emptied by name |
 | `league_results` | user_id, period_type (week / month / quarter / half_year), period_key (e.g. 2026-W47), primary key together. b0_tenths, actual_tenths, expected_tenths (exact totals, not a rounded percentage), smoke_free_days, check_ins, counted_days, rules_version, scored_at. For the ranking: check_at (when the cron step looks next), and NULL until ranked: rank, participants, xp, ranked_at |
 | `user_milestones` | user_id, milestone_key (the domain's `HealthMilestone`), primary key together. reached_at (UTC): the moment the milestone was first reached. Written when a day becomes final, never changed (§4.11) |
-| `user_settings` | user_id (one row per user, made by the first choice), milestone_sharing (from_two_weeks / private / all). No row means the defaults |
+| `user_settings` | user_id (one row per user, made by the first choice), milestone_sharing (from_two_weeks / private / all), show_in_friends_feed (TINYINT(1), default 1: whether the user's entries appear in the friends' feeds, §4.12; a stored value other than 1 counts as off). No row means the defaults |
 | `user_badges` | user_id, badge_key (the domain's `Badge`), primary key together: a user holds a badge once. awarded_at (UTC): when it was stored, which is when the day, the duel or the rank became final. The first award stays; a row is never changed |
 | `feed_events` | position (the order of writing, never sent), id (a random UUID: what a client gets says nothing about the time), user_id, type (level_up / badge_earned / duel_won / duel_draw / health_milestone), detail (the level, the badge or the milestone; NULL for a duel), other_user_id (the opponent of a duel; set to NULL when that account goes), created_at. Written from final data only (§4.12). Index (user_id, position) |
 | `nudges` | from_user_id, to_user_id, day (the local day of the sender), primary key together: one nudge per friend and day. created_at, delivered (whether the receiver had not checked in that day; never told to the sender). Goes with either account (§4.14). Index (to_user_id, created_at) |
@@ -980,6 +980,11 @@ health milestones: `from_two_weeks` (the default: the milestones from two weeks 
 Stored in `user_settings`, one row per user, made by the first choice: no row means the defaults. The
 notification settings of step 7 will join it.
 
+**The switch for the feed (FR-SOC-01, decided by the owner on 2026-11-25).** The settings have a second
+member, `showInFriendsFeed` ("show my achievements in my friends' feed"), `true` by default. What it does is
+in §4.12. A `PUT /me/settings` needs both members: a client that does not know the switch must not turn it
+off by leaving it out. A value that is not `true` or `false` is `wrong_type`.
+
 **Milestones for friends are reached for good.** A friend does not see where the user stands now (that is
 `GET /me/health-milestones`, for the user alone, §4.10). A friend sees which milestones the user has reached
 at some time:
@@ -1032,7 +1037,8 @@ at some time:
 - The last session up to a day is read from all logs of the user (§4.10 "Known limits").
 
 **Export and deletion.** `user_milestones` and `user_settings` are registered with exporter and eraser. The
-export members are `healthMilestones` (key and the moment it was first reached) and `settings`.
+export members are `healthMilestones` (key and the moment it was first reached) and `settings` (`milestoneSharing`
+and `showInFriendsFeed`, the defaults when the user never chose).
 
 ### 4.12 Activity feed (step 6, second part)
 
@@ -1057,10 +1063,21 @@ may see, the newest first.
 - **No time (decided by the owner on 2026-11-23: badges without dates).** An entry has no time, and its id is
   random: the ids of users and logs begin with their time, a feed id must not. The order is by a counter
   that is never sent.
+- **Staying out of the friends' feeds (decided by the owner on 2026-11-25).** The setting
+  `showInFriendsFeed` (§4.11), "show my achievements in my friends' feed", is on by default. Off, no entry
+  about the user is shown to anybody else, from the moment of the change; nothing is deleted, and switched on
+  again the entries are back, with those written meanwhile. The user's own feed does not change. The friend
+  list still shows the state (level, badges, milestones as their setting allows): the switch is about the
+  feed only.
 - **Health milestones of a friend** are shown as far as that friend's setting allows at the moment of the
   request (§4.11). The own ones always.
 - **The opponent of a duel** is named to the opponent and to friends of the opponent (decided by the owner
-  on 2026-11-23). Everybody else reads "won a duel".
+  on 2026-11-23). Everybody else reads "won a duel". An opponent who stays out of the feed is named only
+  to themselves and to the user whose entry it is (who played the duel): to everybody else a friend's entry
+  about a duel against them is shown, since it is the friend's, but reads "won a duel".
+- **Reactions** follow the feed (§4.13): an entry hidden by the switch cannot be reacted to
+  (`feed_entry_not_found`, as for an entry that does not exist), and a reaction sent to it before stays
+  stored but is shown to nobody but the owner of the entry, who sees who reacted as before.
 - An entry with a value this version of the code does not know (after a roll-back) is left out. Only a duel
   entry has an opponent, whatever a row says.
 
@@ -1068,10 +1085,11 @@ may see, the newest first.
 
 - **The feed tells when, roughly.** An entry appears about two days after the day it is about, and somebody
   who reads the feed often sees it appear. That is what a feed is for; what the badges and milestones tell
-  with their day is in §4.10 and §4.11. **A switch to stay out of friends' feeds** comes with the next
-  settings (decided by the owner on 2026-11-25): "show my achievements in my friends' feed", on by default;
-  off, no entry about the user is shown to anybody else. The friend list still shows the state (level,
-  badges, milestones as their setting allows).
+  with their day is in §4.10 and §4.11. A user who does not want that can stay out of the friends' feeds
+  (above).
+- **What the switch itself tells.** A friend who sees a user's entries vanish, or reads "won a duel" where
+  the opponent was named before, can tell that the user switched off. The friend list still shows the level
+  and the badges, so a friend can also see that something was reached without an entry.
 - **Entries the user may not see never shorten the feed:** the entries are read 200 at a time until 50 are
   found or none are left (an audit found that friends who all begin in the same week have hundreds of hidden
   health milestones among them).

@@ -145,7 +145,7 @@ final class DeleteAccountTest extends HttpTestCase
             'GET /feed' => null,
             'POST /feed/reactions' => ['entryId' => TestData::uuid(3), 'reaction' => 'cheer'],
             'GET /me/settings' => null,
-            'PUT /me/settings' => ['milestoneSharing' => 'all'],
+            'PUT /me/settings' => ['milestoneSharing' => 'all', 'showInFriendsFeed' => true],
             'GET /me/notification-settings' => null,
             'PUT /me/notification-settings' => [
                 'checkInReminder' => true, 'reminderTime' => '20:00', 'streakAtRisk' => true, 'duels' => true, 'leagues' => true,

@@ -299,7 +299,7 @@ final class FriendRequestsTest extends FriendsUseCaseTestCase
     {
         $this->givenRequest($this->bob, $this->anna);
         $this->milestoneRecords->add(new ReachedMilestone($this->bob->id, HealthMilestone::Circulation, TestData::time('2026-11-15 08:00:00')));
-        $this->userSettings->save($this->bob->id, new Settings(MilestoneSharing::Private));
+        $this->userSettings->save($this->bob->id, new Settings(MilestoneSharing::Private, true));
 
         self::assertSame([], $this->friendRequests()->accept($this->anna->id, $this->bob->id)->healthMilestones);
     }

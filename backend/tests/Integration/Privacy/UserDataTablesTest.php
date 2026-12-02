@@ -167,6 +167,7 @@ final class UserDataTablesTest extends IntegrationTestCase
         'user_milestones.milestone_key' => 'healthMilestones.*.key',
         'user_milestones.reached_at' => 'healthMilestones.*.reachedAt',
         'user_settings.milestone_sharing' => 'settings.milestoneSharing',
+        'user_settings.show_in_friends_feed' => 'settings.showInFriendsFeed',
         'feed_events.type' => 'feedEvents.*.type',
         'feed_events.detail' => 'feedEvents.*.detail',
         // The opponent of a duel in an entry about the user. Being the opponent in somebody else's
@@ -408,7 +409,7 @@ final class UserDataTablesTest extends IntegrationTestCase
                     ['key' => 'heart_rate', 'reachedAt' => '2026-11-01T08:20:00Z'],
                     ['key' => 'circulation', 'reachedAt' => '2026-11-15T08:00:00Z'],
                 ],
-                'settings' => ['milestoneSharing' => 'all'],
+                'settings' => ['milestoneSharing' => 'all', 'showInFriendsFeed' => false],
                 // The reaction the user sent, with whose entry it was. Not that user 11's entry has it.
                 'reactionsSent' => [
                     ['userId' => TestData::uuid(11), 'reaction' => 'cheer', 'createdAt' => '2026-10-31T08:00:00Z'],
@@ -467,7 +468,7 @@ final class UserDataTablesTest extends IntegrationTestCase
             [
                 'consents' => [], 'planHistory' => [], 'baselineHistory' => [], 'timeZoneHistory' => [], 'smokeLogs' => [], 'days' => [], 'xpEvents' => [],
                 'sessions' => [], 'mailLinks' => [], 'queuedMails' => [], 'friends' => [], 'blockedUsers' => [], 'duels' => [], 'leagueResults' => [], 'badges' => [],
-                'healthMilestones' => [], 'settings' => ['milestoneSharing' => 'from_two_weeks'], 'reactionsSent' => [], 'feedEvents' => [],
+                'healthMilestones' => [], 'settings' => ['milestoneSharing' => 'from_two_weeks', 'showInFriendsFeed' => true], 'reactionsSent' => [], 'feedEvents' => [],
                 'nudgesSent' => [], 'nudgesReceived' => [], 'devices' => [],
                 // Always there, like the settings: who never chose has the defaults.
                 'notificationSettings' => [

@@ -43,16 +43,27 @@ final class PdoMilestoneAndSettingsTest extends IntegrationTestCase
         $this->givenUsers(TestData::userId(1));
 
         $this->milestoneRecords()->add(new ReachedMilestone(TestData::userId(1), HealthMilestone::HeartDiseaseHalved, TestData::time('2027-11-01 08:00:41')));
-        $this->userSettings()->save(TestData::userId(1), new Settings(MilestoneSharing::FromTwoWeeks));
+        $this->userSettings()->save(TestData::userId(1), new Settings(MilestoneSharing::FromTwoWeeks, true));
 
         self::assertSame(
             [['user_id' => TestData::uuid(1), 'milestone_key' => 'heart_disease_halved', 'reached_at' => '2027-11-01 08:00:41']],
             $this->sql()->rows('SELECT * FROM user_milestones'),
         );
         self::assertSame(
-            [['user_id' => TestData::uuid(1), 'milestone_sharing' => 'from_two_weeks']],
+            [['user_id' => TestData::uuid(1), 'milestone_sharing' => 'from_two_weeks', 'show_in_friends_feed' => 1]],
             $this->sql()->rows('SELECT * FROM user_settings'),
         );
+        $this->userSettings()->save(TestData::userId(1), new Settings(MilestoneSharing::FromTwoWeeks, false));
+        self::assertSame([0], $this->sql()->column('SELECT show_in_friends_feed FROM user_settings'));
+
+        // A value the code never writes means "not in the feed": the side that shows less.
+        foreach ([2, -1, 0] as $stored) {
+            $this->sql()->execute('UPDATE user_settings SET show_in_friends_feed = ? WHERE user_id = ?', [$stored, TestData::uuid(1)]);
+            self::assertFalse($this->userSettings()->find(TestData::userId(1))->showInFriendsFeed, (string) $stored);
+            self::assertFalse($this->userSettings()->findAll([TestData::userId(1)])[TestData::uuid(1)]->showInFriendsFeed, (string) $stored);
+        }
+        $this->sql()->execute('UPDATE user_settings SET show_in_friends_feed = 1 WHERE user_id = ?', [TestData::uuid(1)]);
+        self::assertTrue($this->userSettings()->find(TestData::userId(1))->showInFriendsFeed);
     }
 
     public function test_FR_ACC_08_no_milestone_and_no_setting_outlives_its_account(): void
@@ -60,7 +71,7 @@ final class PdoMilestoneAndSettingsTest extends IntegrationTestCase
         $this->givenUsers(TestData::userId(1), TestData::userId(2));
         foreach ([1, 2] as $number) {
             $this->milestoneRecords()->add(new ReachedMilestone(TestData::userId($number), HealthMilestone::HeartRate, TestData::time('2026-11-14 10:20:00')));
-            $this->userSettings()->save(TestData::userId($number), new Settings(MilestoneSharing::All));
+            $this->userSettings()->save(TestData::userId($number), new Settings(MilestoneSharing::All, true));
         }
 
         $this->sql()->execute('DELETE FROM users WHERE id = ?', [TestData::uuid(1)]);
@@ -72,16 +83,16 @@ final class PdoMilestoneAndSettingsTest extends IntegrationTestCase
     public function test_FR_FRND_03_a_stored_setting_the_code_does_not_know_is_read_as_private(): void
     {
         $this->givenUsers(TestData::userId(1), TestData::userId(2), TestData::userId(3));
-        $this->userSettings()->save(TestData::userId(2), new Settings(MilestoneSharing::All));
+        $this->userSettings()->save(TestData::userId(2), new Settings(MilestoneSharing::All, true));
         // Only a later version or a hand on the database writes such a value: the API stores none.
         $this->sql()->execute('INSERT INTO user_settings (user_id, milestone_sharing) VALUES (?, ?)', [TestData::uuid(1), 'close_friends']);
 
-        self::assertEquals(new Settings(MilestoneSharing::Private), $this->userSettings()->find(TestData::userId(1)));
+        self::assertEquals(new Settings(MilestoneSharing::Private, true), $this->userSettings()->find(TestData::userId(1)));
         // The others in the same answer keep what they chose, and the stored value stays as it is.
         self::assertEquals(
             [
-                TestData::uuid(1) => new Settings(MilestoneSharing::Private),
-                TestData::uuid(2) => new Settings(MilestoneSharing::All),
+                TestData::uuid(1) => new Settings(MilestoneSharing::Private, true),
+                TestData::uuid(2) => new Settings(MilestoneSharing::All, true),
                 TestData::uuid(3) => Settings::defaults(),
             ],
             $this->userSettings()->findAll([TestData::userId(1), TestData::userId(2), TestData::userId(3)]),

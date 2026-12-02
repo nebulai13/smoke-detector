@@ -772,7 +772,8 @@ paths:
         what it tells is final (a day 48 hours after it ended, a duel when it is decided, a league rank
         when it is stored), and it has no time. A health milestone of a friend is in the feed as far as
         that friend's setting allows (`MilestoneSharing`). The opponent of a duel is named only to
-        somebody who is a friend of the opponent too. A lost duel is not announced.
+        somebody who is a friend of the opponent too. A lost duel is not announced. A friend who stays out
+        of the feed (`Settings.showInFriendsFeed`) has no entry in it and is not named as an opponent.
       responses:
         "200":
           description: The newest entries the user may see, at most 50.
@@ -852,8 +853,9 @@ paths:
       tags: [Me]
       summary: Change the settings
       description: >
-        Counts at once: friends see more or less of the health milestones from the next request on
-        (SRS FR-GAME-09).
+        Replaces the settings: both members are required, there is no partial change. Counts at once, from
+        the next request on: friends see more or less of the health milestones (SRS FR-GAME-09), and with
+        `showInFriendsFeed` the user's entries leave or come back to the friends' feed (nothing is deleted).
       requestBody:
         required: true
         content:
@@ -3147,7 +3149,8 @@ components:
           nullable: true
           description: >
             Of a duel: the other user, if that is the user who asks or a friend of theirs. `null`
-            otherwise, and when the other account does not exist any more.
+            otherwise, when the other account does not exist any more, and for a friend who stays out of
+            the feed (`Settings.showInFriendsFeed`), except in the user's own entries.
         myReaction:
           allOf:
             - $ref: "#/components/schemas/ReactionKey"
@@ -3292,10 +3295,17 @@ components:
     Settings:
       type: object
       additionalProperties: false
-      required: [milestoneSharing]
+      required: [milestoneSharing, showInFriendsFeed]
       properties:
         milestoneSharing:
           $ref: "#/components/schemas/MilestoneSharing"
+        showInFriendsFeed:
+          type: boolean
+          description: >
+            Whether the user's achievements (levels, badges, health milestones, duels) appear in the feed of
+            the friends. Default `true`. With `false` no entry about the user is shown to anybody else, and a
+            friend's entry about a duel names the user only to that friend and to the user. The user's own
+            feed and the friend list are not changed by it.
     LocalTime:
       type: string
       description: A time of day in the user's time zone, as HH:MM (24 hours).

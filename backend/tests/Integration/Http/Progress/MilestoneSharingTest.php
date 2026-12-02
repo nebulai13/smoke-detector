@@ -44,26 +44,26 @@ final class MilestoneSharingTest extends HttpTestCase
         // Nobody chose anything. Anna has reached the two short ones only. Erik has logged no session
         // for two weeks either, but he confirmed no day: nobody said that they were smoke-free.
         self::assertSame(['Anna' => [], 'Dora' => ['circulation'], 'Erik' => []], $this->milestonesSeenBy($bob));
-        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all'], $this->authorization($erik))->status());
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all', 'showInFriendsFeed' => true], $this->authorization($erik))->status());
         self::assertSame(['Anna' => [], 'Dora' => ['circulation'], 'Erik' => []], $this->milestonesSeenBy($bob));
         self::assertSame([], $this->sql()->rows('SELECT * FROM user_milestones WHERE user_id = ?', [$erik->id->value]));
 
         // Anna shows everything, Dora nothing. It counts at once.
-        self::assertSame(['milestoneSharing' => 'all'], $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all'], $this->authorization($anna))->json());
-        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'private'], $this->authorization($dora))->status());
+        self::assertSame(['milestoneSharing' => 'all', 'showInFriendsFeed' => true], $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all', 'showInFriendsFeed' => true], $this->authorization($anna))->json());
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'private', 'showInFriendsFeed' => true], $this->authorization($dora))->status());
         self::assertSame(['Anna' => ['heart_rate', 'carbon_monoxide'], 'Dora' => [], 'Erik' => []], $this->milestonesSeenBy($bob));
 
         // Bob's own setting changes nothing about what he sees of the others.
-        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'private'], $this->authorization($bob))->status());
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'private', 'showInFriendsFeed' => true], $this->authorization($bob))->status());
         self::assertSame(['Anna' => ['heart_rate', 'carbon_monoxide'], 'Dora' => [], 'Erik' => []], $this->milestonesSeenBy($bob));
-        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'from_two_weeks'], $this->authorization($dora))->status());
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'from_two_weeks', 'showInFriendsFeed' => true], $this->authorization($dora))->status());
         self::assertSame(['Anna' => ['heart_rate', 'carbon_monoxide'], 'Dora' => ['circulation'], 'Erik' => []], $this->milestonesSeenBy($bob));
     }
 
     public function test_FR_FRND_03_a_stored_setting_the_code_does_not_know_counts_as_private(): void
     {
         [$anna, $bob, $dora] = $this->threeFriendsInDecember();
-        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all'], $this->authorization($anna))->status());
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all', 'showInFriendsFeed' => true], $this->authorization($anna))->status());
 
         self::assertSame(['Anna: carbon_monoxide', 'Anna: heart_rate', 'Dora: circulation'], $this->milestonesInTheFeedOf($bob));
 
@@ -75,14 +75,14 @@ final class MilestoneSharingTest extends HttpTestCase
         // His feed answers too, without her milestone.
         self::assertSame(['Anna: carbon_monoxide', 'Anna: heart_rate'], $this->milestonesInTheFeedOf($bob));
         // Dora is told what counts, in the app and in her export, and she keeps her milestones.
-        self::assertSame(['milestoneSharing' => 'private'], $this->call('GET', '/me/settings', headers: $this->authorization($dora))->json());
+        self::assertSame(['milestoneSharing' => 'private', 'showInFriendsFeed' => true], $this->call('GET', '/me/settings', headers: $this->authorization($dora))->json());
         self::assertSame(200, $this->call('GET', '/me/health-milestones', headers: $this->authorization($dora))->status());
         $export = $this->call('GET', '/me/export', headers: $this->authorization($dora))->json();
-        self::assertSame(['milestoneSharing' => 'private'], $export['settings'] ?? null);
+        self::assertSame(['milestoneSharing' => 'private', 'showInFriendsFeed' => true], $export['settings'] ?? null);
         self::assertContains('circulation', array_column((array) ($export['healthMilestones'] ?? null), 'key'));
 
         // A new choice replaces the value.
-        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'from_two_weeks'], $this->authorization($dora))->status());
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'from_two_weeks', 'showInFriendsFeed' => true], $this->authorization($dora))->status());
         self::assertSame(['Anna' => ['heart_rate', 'carbon_monoxide'], 'Dora' => ['circulation'], 'Erik' => []], $this->milestonesSeenBy($bob));
         self::assertContains('Dora: circulation', $this->milestonesInTheFeedOf($bob));
     }
@@ -90,7 +90,7 @@ final class MilestoneSharingTest extends HttpTestCase
     public function test_FR_FRND_03_no_time_of_a_milestone_reaches_a_friend(): void
     {
         [$anna, $bob] = $this->threeFriendsInDecember();
-        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all'], $this->authorization($anna))->status());
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all', 'showInFriendsFeed' => true], $this->authorization($anna))->status());
 
         $response = $this->call('GET', '/friends', headers: $this->authorization($bob));
 
@@ -124,20 +124,24 @@ final class MilestoneSharingTest extends HttpTestCase
     {
         $anna = $this->named('Anna');
 
-        self::assertSame(['milestoneSharing' => 'from_two_weeks'], $this->call('GET', '/me/settings', headers: $this->authorization($anna))->json());
-        self::assertSame(['milestoneSharing' => 'private'], $this->call('PUT', '/me/settings', ['milestoneSharing' => 'private'], $this->authorization($anna))->json());
-        self::assertSame(['milestoneSharing' => 'private'], $this->call('GET', '/me/settings', headers: $this->authorization($anna))->json());
-        self::assertSame([['user_id' => $anna->id->value, 'milestone_sharing' => 'private']], $this->sql()->rows('SELECT * FROM user_settings'));
+        self::assertSame(['milestoneSharing' => 'from_two_weeks', 'showInFriendsFeed' => true], $this->call('GET', '/me/settings', headers: $this->authorization($anna))->json());
+        self::assertSame(['milestoneSharing' => 'private', 'showInFriendsFeed' => true], $this->call('PUT', '/me/settings', ['milestoneSharing' => 'private', 'showInFriendsFeed' => true], $this->authorization($anna))->json());
+        self::assertSame(['milestoneSharing' => 'private', 'showInFriendsFeed' => true], $this->call('GET', '/me/settings', headers: $this->authorization($anna))->json());
+        self::assertSame([['user_id' => $anna->id->value, 'milestone_sharing' => 'private', 'show_in_friends_feed' => 1]], $this->sql()->rows('SELECT * FROM user_settings'));
     }
 
     public function test_a_malformed_setting_is_refused_and_nothing_is_stored(): void
     {
         $anna = $this->named('Anna');
         $cases = [
-            'an unknown value' => [['milestoneSharing' => 'everybody'], [['field' => 'milestoneSharing', 'code' => 'invalid_value']]],
-            'no value' => [[], [['field' => 'milestoneSharing', 'code' => 'required']]],
-            'not a text' => [['milestoneSharing' => 2], [['field' => 'milestoneSharing', 'code' => 'wrong_type']]],
-            'an unknown field' => [['milestoneSharing' => 'all', 'theme' => 'dark'], [['field' => 'theme', 'code' => 'unknown_field']]],
+            'an unknown value' => [['milestoneSharing' => 'everybody', 'showInFriendsFeed' => true], [['field' => 'milestoneSharing', 'code' => 'invalid_value']]],
+            'no value' => [[], [['field' => 'milestoneSharing', 'code' => 'required'], ['field' => 'showInFriendsFeed', 'code' => 'required']]],
+            // Every member is required: a client that does not know the switch must not turn it by leaving it out.
+            'no switch' => [['milestoneSharing' => 'all'], [['field' => 'showInFriendsFeed', 'code' => 'required']]],
+            'not a text' => [['milestoneSharing' => 2, 'showInFriendsFeed' => true], [['field' => 'milestoneSharing', 'code' => 'wrong_type']]],
+            'a word for the switch' => [['milestoneSharing' => 'all', 'showInFriendsFeed' => 'no'], [['field' => 'showInFriendsFeed', 'code' => 'wrong_type']]],
+            'a number for the switch' => [['milestoneSharing' => 'all', 'showInFriendsFeed' => 0], [['field' => 'showInFriendsFeed', 'code' => 'wrong_type']]],
+            'an unknown field' => [['milestoneSharing' => 'all', 'showInFriendsFeed' => true, 'theme' => 'dark'], [['field' => 'theme', 'code' => 'unknown_field']]],
         ];
 
         foreach ($cases as $case => [$body, $errors]) {
@@ -146,13 +150,13 @@ final class MilestoneSharingTest extends HttpTestCase
         }
         self::assertSame([], $this->sql()->rows('SELECT * FROM user_settings'));
         self::assertProblem(401, 'unauthorized', $this->callInvalid('GET', '/me/settings'));
-        self::assertProblem(401, 'unauthorized', $this->callInvalid('PUT', '/me/settings', ['milestoneSharing' => 'all']));
+        self::assertProblem(401, 'unauthorized', $this->callInvalid('PUT', '/me/settings', ['milestoneSharing' => 'all', 'showInFriendsFeed' => true]));
     }
 
     public function test_FR_ACC_07_the_export_holds_the_reached_milestones_with_their_time_and_the_settings(): void
     {
         [$anna, $bob] = $this->threeFriendsInDecember();
-        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'private'], $this->authorization($anna))->status());
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'private', 'showInFriendsFeed' => true], $this->authorization($anna))->status());
 
         $export = $this->call('GET', '/me/export', headers: $this->authorization($anna))->json();
         $bobs = $this->call('GET', '/me/export', headers: $this->authorization($bob))->json();
@@ -162,16 +166,16 @@ final class MilestoneSharingTest extends HttpTestCase
             [['key' => 'heart_rate', 'reachedAt' => '2026-11-17T10:20:00Z'], ['key' => 'carbon_monoxide', 'reachedAt' => '2026-11-17T22:00:00Z']],
             $export['healthMilestones'] ?? null,
         );
-        self::assertSame(['milestoneSharing' => 'private'], $export['settings'] ?? null);
+        self::assertSame(['milestoneSharing' => 'private', 'showInFriendsFeed' => true], $export['settings'] ?? null);
         // Bob never logged a session and never chose.
-        self::assertSame([[], ['milestoneSharing' => 'from_two_weeks']], [$bobs['healthMilestones'] ?? null, $bobs['settings'] ?? null]);
+        self::assertSame([[], ['milestoneSharing' => 'from_two_weeks', 'showInFriendsFeed' => true]], [$bobs['healthMilestones'] ?? null, $bobs['settings'] ?? null]);
     }
 
     public function test_FR_ACC_08_a_deleted_account_leaves_no_milestone_and_no_setting(): void
     {
         [$anna, , $dora] = $this->threeFriendsInDecember();
-        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all'], $this->authorization($anna))->status());
-        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all'], $this->authorization($dora))->status());
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all', 'showInFriendsFeed' => true], $this->authorization($anna))->status());
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all', 'showInFriendsFeed' => true], $this->authorization($dora))->status());
 
         self::assertSame(204, $this->call('DELETE', '/me', ['password' => TestAccounts::PASSWORD], $this->authorization($anna))->status());
 
