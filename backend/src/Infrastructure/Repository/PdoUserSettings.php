@@ -38,8 +38,8 @@ final readonly class PdoUserSettings implements UserSettings
         );
         foreach ($rows as $columns) {
             $row = new Row($columns);
-            // A value the code does not know is an error, not a reason to show friends more than was chosen.
-            $stored[$row->string('user_id')] = new Settings(MilestoneSharing::from($row->string('milestone_sharing')));
+            // A value the code does not know counts as private: no error, and no more than was chosen.
+            $stored[$row->string('user_id')] = new Settings(MilestoneSharing::stored($row->string('milestone_sharing')));
         }
 
         $found = [];
