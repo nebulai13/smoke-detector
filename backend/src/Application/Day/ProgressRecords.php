@@ -15,6 +15,16 @@ interface ProgressRecords
     public function find(UserId $userId): ?ProgressRecord;
 
     /**
+     * The progress of several users in one read. An empty list is answered without asking the database.
+     *
+     * @param list<UserId> $userIds
+     *
+     * @return array<string, ProgressRecord> By user id, sorted by id whatever the order they were asked in: only the users
+     *                                       who have a record, each once however often it was asked for.
+     */
+    public function findAll(array $userIds): array;
+
+    /**
      * Stores the progress, replacing what was stored for that user.
      */
     public function save(ProgressRecord $record): void;

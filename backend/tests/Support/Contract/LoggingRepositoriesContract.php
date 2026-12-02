@@ -339,6 +339,25 @@ trait LoggingRepositoriesContract
         self::assertNull($this->progressRecords()->find(TestData::userId(3)));
     }
 
+    public function test_the_progress_of_several_users_is_read_at_once_and_who_has_none_is_left_out(): void
+    {
+        $this->givenUsers(TestData::userId(1), TestData::userId(2), TestData::userId(3), TestData::userId(4));
+        $fresh = TestData::progress(1);
+        $advanced = TestData::progress(2, [12, 40, 3, 21, 2], 123456, 70, '2027-02-28', '2027-03-02 23:00:00', '2027-03-07 23:00:00');
+        $notAskedFor = TestData::progress(4);
+        foreach ([$notAskedFor, $advanced, $fresh] as $record) {
+            $this->progressRecords()->save($record);
+        }
+
+        // By user id, sorted by id, whatever the order they were asked in and however often. User 3 has none.
+        $found = $this->progressRecords()->findAll([TestData::userId(2), TestData::userId(3), TestData::userId(1), TestData::userId(2)]);
+        self::assertEquals([TestData::uuid(1) => $fresh, TestData::uuid(2) => $advanced], $found);
+        self::assertSame([TestData::uuid(1), TestData::uuid(2)], array_keys($found));
+
+        self::assertSame([], $this->progressRecords()->findAll([TestData::userId(3)]));
+        self::assertSame([], $this->progressRecords()->findAll([]));
+    }
+
     public function test_saving_progress_again_replaces_the_progress_of_that_user_only(): void
     {
         $this->givenUsers(TestData::userId(1), TestData::userId(2));

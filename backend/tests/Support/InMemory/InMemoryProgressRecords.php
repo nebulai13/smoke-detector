@@ -35,6 +35,19 @@ final class InMemoryProgressRecords implements ProgressRecords, InMemoryState
         return $this->records[$userId->value] ?? null;
     }
 
+    public function findAll(array $userIds): array
+    {
+        $found = [];
+        foreach ($userIds as $userId) {
+            if (isset($this->records[$userId->value])) {
+                $found[$userId->value] = $this->records[$userId->value];
+            }
+        }
+        ksort($found);
+
+        return $found;
+    }
+
     public function save(ProgressRecord $record): void
     {
         $this->records[$record->userId->value] = $record;

@@ -31,3 +31,6 @@ claude.continue
 # Instructions for coding assistants: local only, never commit
 /CLAUDE.md
 /AGENTS.md
+
+# Added by ggshield
+.cache_ggshield

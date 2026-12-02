@@ -146,6 +146,13 @@ final class DeleteAccountTest extends HttpTestCase
             'POST /feed/reactions' => ['entryId' => TestData::uuid(3), 'reaction' => 'cheer'],
             'GET /me/settings' => null,
             'PUT /me/settings' => ['milestoneSharing' => 'all'],
+            'GET /me/notification-settings' => null,
+            'PUT /me/notification-settings' => [
+                'checkInReminder' => true, 'reminderTime' => '20:00', 'streakAtRisk' => true, 'duels' => true, 'leagues' => true,
+                'reactions' => true, 'nudges' => true, 'badges' => true, 'quietHours' => ['from' => '22:00', 'until' => '08:00'],
+            ],
+            'POST /devices' => ['deviceId' => TestData::uuid(4), 'platform' => 'android', 'token' => 'abc'],
+            'POST /devices/remove' => ['deviceId' => TestData::uuid(4)],
             'GET /me/badges' => null,
             'GET /me/health-milestones' => null,
             'POST /logs/sync' => ['items' => [['id' => TestData::uuid(1), 'smokedAt' => '2026-11-17T08:15:00Z', 'productType' => 'cigarette', 'count' => 1]]],

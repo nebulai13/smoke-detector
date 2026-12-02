@@ -47,13 +47,17 @@ use SmokeDetector\Http\Action\Progress\ListHealthMilestonesAction;
 use SmokeDetector\Http\Action\Logging\SyncLogsAction;
 use SmokeDetector\Http\Action\Me\DeleteMeAction;
 use SmokeDetector\Http\Action\Me\ExportMeAction;
+use SmokeDetector\Http\Action\Me\SaveNotificationSettingsAction;
 use SmokeDetector\Http\Action\Me\SavePlanAction;
 use SmokeDetector\Http\Action\Me\SaveSettingsAction;
 use SmokeDetector\Http\Action\Me\ShowMeAction;
+use SmokeDetector\Http\Action\Me\ShowNotificationSettingsAction;
 use SmokeDetector\Http\Action\Me\ShowSettingsAction;
 use SmokeDetector\Http\Action\Me\UpdateMeAction;
 use SmokeDetector\Http\Action\Nudge\ListNudgesAction;
 use SmokeDetector\Http\Action\Nudge\NudgeFriendAction;
+use SmokeDetector\Http\Action\Notification\RegisterDeviceAction;
+use SmokeDetector\Http\Action\Notification\RemoveDeviceAction;
 use SmokeDetector\Http\Middleware\AuthenticationMiddleware;
 
 /**
@@ -173,5 +177,12 @@ final readonly class Routes
         // Nudges (HLD §4.14): the friend's id is in the body, never in the path.
         $routes->post('/friends/nudge', NudgeFriendAction::class);
         $routes->get('/nudges', ListNudgesAction::class);
+
+        // Notifications (HLD §4.15): the settings, and the devices that may receive push. The device id
+        // is in the body, never in the path.
+        $routes->get('/me/notification-settings', ShowNotificationSettingsAction::class);
+        $routes->put('/me/notification-settings', SaveNotificationSettingsAction::class);
+        $routes->post('/devices', RegisterDeviceAction::class);
+        $routes->post('/devices/remove', RemoveDeviceAction::class);
     }
 }
