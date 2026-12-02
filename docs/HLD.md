@@ -123,8 +123,10 @@ smoke-detector/
 
 ### 4.2 Key libraries (all pure PHP, installed via Composer in CI, `vendor/` uploaded)
 `slim/slim` 4, `php-di/php-di`, `robmorgan/phinx`, `firebase/php-jwt`, `symfony/mailer`,
-`minishlink/web-push`, `league/openapi-psr7-validator` (tests), `phpunit/phpunit` 12,
+`league/openapi-psr7-validator` (tests), `phpunit/phpunit` 12,
 `phpstan/phpstan` (max level), `infection/infection` (mutation testing). A code style checker is not set up yet.
+Web Push needs no library: it is encrypted on PHP's OpenSSL (§4.15 "The senders"; replaces `minishlink/web-push`,
+to be confirmed by the owner).
 
 ### 4.3 Data model (core tables)
 
@@ -1371,7 +1373,13 @@ failed), and one implementation per platform behind an HTTP client that tests re
 |---|---|---|
 | `ApnsSender` | HTTP/2 to `api.push.apple.com`, a provider token signed with ES256, renewed every 50 minutes | key id, team id, the `.p8` key, the bundle id |
 | `FcmSender` | the HTTP v1 API, an OAuth access token from the service account, kept until it expires | the service account JSON |
-| `WebPushSender` | `minishlink/web-push`: VAPID, payload encrypted for the subscription's keys | the VAPID key pair and a contact address |
+| `WebPushSender` | VAPID, payload encrypted for the subscription's keys with the project's own implementation of RFC 8291 (`WebPushEncryption`, on PHP's OpenSSL and `hash_hkdf`) | the VAPID key pair and a contact address |
+
+**Web Push without a library** (a change to the proposal of 2026-12-02, to be confirmed by the owner). The
+proposal named the library `minishlink/web-push`. The sender encrypts with its own implementation of RFC 8291
+("aes128gcm" of RFC 8188, one record of 4096 bytes) instead: the library brings its own HTTP client and further
+dependencies, and the server must control which address it connects to (below). The example of the standard
+is the test, byte for byte. All three senders share one HTTP client on curl (`CurlPushHttp`).
 
 A platform without credentials is "not configured": its devices are skipped, the row is treated as if those
 devices did not exist, and `GET /health` says which platforms can send. So development and the tests need no
@@ -1381,6 +1389,11 @@ credentials, and a missing key never loses the notifications of the other platfo
 the connection the sender resolves the host and refuses loopback, private, link-local and other reserved
 addresses (IPv4 and IPv6), connects to the address it checked, follows no redirect, and gives up after 5
 seconds to connect and 10 in all. A refused endpoint deletes the device like "token gone".
+`PublicEndpoint` does the check: `https` on port 443 only, a host name (no address, no user), and every
+address the name resolves to must be public, not only the first; the connection then goes to the address it
+checked (curl's `CURLOPT_RESOLVE`), so no second lookup can lead elsewhere. Which addresses are public is a
+table of its own (`PublicAddress`), because PHP's filters let through carrier-grade NAT, the documentation
+blocks, multicast, NAT64, 6to4 and Teredo.
 
 **Export and deletion.** `notifications_outbox` is registered: the export lists what waits (type and time,
 as `queuedNotifications`, like `queuedMails`; never `params`, which names other users). Its eraser

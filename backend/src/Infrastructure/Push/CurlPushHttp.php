@@ -1,0 +1,90 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmokeDetector\Infrastructure\Push;
+
+use InvalidArgumentException;
+
+/**
+ * Talks to a push service with curl (HLD §4.15 "Where the server connects"): a POST over https only, no
+ * redirect, no proxy, the certificate checked against the host name, HTTP/2 (APNs speaks nothing else), 5
+ * seconds to connect and 10 in all. With PushRequest::$connectTo the connection goes to that address and
+ * no other, while the certificate is still checked against the name.
+ */
+final class CurlPushHttp implements PushHttp
+{
+    /** A header name: the token characters of RFC 9110. */
+    private const string HEADER_NAME = "/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/";
+
+    public function send(PushRequest $request): PushResponse
+    {
+        $options = self::options($request);
+
+        $curl = curl_init();
+        if (!curl_setopt_array($curl, $options)) {
+            throw PushHttpFailed::setup();
+        }
+        $body = curl_exec($curl);
+        if (!\is_string($body)) {
+            // Only the number: curl's text of the error names the host.
+            throw PushHttpFailed::transport(curl_errno($curl));
+        }
+
+        return new PushResponse((int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE), $body);
+    }
+
+    /**
+     * What curl is told for a request. Refuses a URL that is not https and a header that could carry a
+     * second one, without repeating either.
+     *
+     * @return array<int, mixed>
+     */
+    public static function options(PushRequest $request): array
+    {
+        $parts = parse_url($request->url);
+        if ($parts === false || strtolower($parts['scheme'] ?? '') !== 'https' || ($parts['host'] ?? '') === '') {
+            throw new InvalidArgumentException('A push request goes to an https URL only.');
+        }
+
+        $headers = [];
+        foreach ($request->headers as $name => $value) {
+            if (preg_match(self::HEADER_NAME, $name) !== 1 || strpbrk($value, "\r\n\0") !== false) {
+                throw new InvalidArgumentException('A header of a push request has a name or value that is not allowed.');
+            }
+            $headers[] = "{$name}: {$value}";
+        }
+
+        $options = [
+            CURLOPT_URL => $request->url,
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $request->body,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_RETURNTRANSFER => true,
+            // A redirect could lead anywhere, also into the server's own network.
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_2TLS,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 10,
+            // An empty proxy turns off the proxy of the environment (HTTPS_PROXY and the like).
+            CURLOPT_PROXY => '',
+        ];
+
+        if ($request->connectTo !== null) {
+            if (filter_var($request->connectTo, FILTER_VALIDATE_IP) === false) {
+                throw new InvalidArgumentException('The address to connect to is no IP address.');
+            }
+            $host = strtolower((string) $parts['host']);
+            $port = $parts['port'] ?? 443;
+            $address = str_contains($request->connectTo, ':') ? "[{$request->connectTo}]" : $request->connectTo;
+            // curl takes this address for host and port instead of asking DNS; the certificate is still
+            // checked against the name.
+            $options[CURLOPT_RESOLVE] = ["{$host}:{$port}:{$address}"];
+        }
+
+        return $options;
+    }
+}
