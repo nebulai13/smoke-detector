@@ -30,7 +30,7 @@ final class ExportTest extends HttpTestCase
         self::assertSame(
             [
                 'formatVersion', 'exportedAt', 'profile', 'consents', 'plan', 'planHistory', 'baselineHistory', 'timeZoneHistory', 'smokeLogs', 'days',
-                'progress', 'xpEvents', 'sessions', 'mailLinks', 'queuedMails', 'friends', 'blockedUsers', 'duels', 'leagueResults', 'badges',
+                'progress', 'xpEvents', 'sessions', 'mailLinks', 'queuedMails', 'friends', 'blockedUsers', 'duels', 'leagueResults', 'leagueStandings', 'badges',
                 'healthMilestones', 'settings', 'reactionsSent', 'feedEvents', 'nudgesSent', 'nudgesReceived', 'devices', 'notificationSettings', 'remindersSent', 'queuedNotifications',
             ],
             array_keys($export),
@@ -58,7 +58,7 @@ final class ExportTest extends HttpTestCase
         );
         $lists = [
             'consents' => 3, 'planHistory' => 2, 'baselineHistory' => 3, 'timeZoneHistory' => 2, 'smokeLogs' => 2, 'days' => 2, 'xpEvents' => 2,
-            'sessions' => 2, 'mailLinks' => 2, 'queuedMails' => 2, 'friends' => 0, 'blockedUsers' => 0, 'duels' => 0, 'leagueResults' => 2, 'badges' => 2,
+            'sessions' => 2, 'mailLinks' => 2, 'queuedMails' => 2, 'friends' => 0, 'blockedUsers' => 0, 'duels' => 0, 'leagueResults' => 2, 'leagueStandings' => 0, 'badges' => 2,
             'healthMilestones' => 2, 'reactionsSent' => 0, 'feedEvents' => 2, 'nudgesSent' => 0, 'nudgesReceived' => 0, 'remindersSent' => 3, 'queuedNotifications' => 2,
         ];
         foreach ($lists as $member => $entries) {
@@ -174,7 +174,7 @@ final class ExportTest extends HttpTestCase
 
         $export = $this->call('GET', '/me/export', headers: $this->authorization($anna))->json();
 
-        $lists = ['consents', 'planHistory', 'baselineHistory', 'timeZoneHistory', 'smokeLogs', 'days', 'xpEvents', 'sessions', 'mailLinks', 'queuedMails', 'friends', 'blockedUsers', 'duels', 'leagueResults', 'badges', 'healthMilestones'];
+        $lists = ['consents', 'planHistory', 'baselineHistory', 'timeZoneHistory', 'smokeLogs', 'days', 'xpEvents', 'sessions', 'mailLinks', 'queuedMails', 'friends', 'blockedUsers', 'duels', 'leagueResults', 'leagueStandings', 'badges', 'healthMilestones'];
         // No plan and no progress before the onboarding, and no invite code before the first look at it.
         // The settings are always there: who never chose has the defaults.
         self::assertSame(['formatVersion', 'exportedAt', 'profile', ...$lists, 'settings', 'reactionsSent', 'feedEvents', 'nudgesSent', 'nudgesReceived', 'devices', 'notificationSettings', 'remindersSent', 'queuedNotifications'], array_keys($export));

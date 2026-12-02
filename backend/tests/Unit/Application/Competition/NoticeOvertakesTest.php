@@ -94,8 +94,9 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
         $this->givenFinal($this->bob, '2026-11-16', [9]);
         $this->dayFinalized($this->bob, '2026-11-16');
 
-        // Anna's own Tuesday becomes final with 12: 18 of 24, behind Bob's 9 of 12.
-        $this->givenFinal($this->anna, '2026-11-16', [6, 12]);
+        // Anna's own Tuesday becomes final with 13: 19 of 24 is a reduction of about 21 %, behind Bob's 25 %.
+        // (With 12 the two would be equal in percent, and her second check-in would keep her ahead.)
+        $this->givenFinal($this->anna, '2026-11-16', [6, 13]);
         $this->dayFinalized($this->anna, '2026-11-17');
 
         self::assertSame([['league_overtaken', $this->anna->id->value, ['friendId' => $this->bob->id->value]]], $this->told());
