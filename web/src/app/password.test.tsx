@@ -156,7 +156,8 @@ describe('the page behind the reset link', () => {
 
     await app.user.click(screen.getByRole('button', { name: 'Send the link' }));
 
-    await screen.findByRole('button', { name: 'Ask again' });
+    // Sending again is never the first thing offered: it waits behind "Nothing arrived?".
+    await screen.findByText('Nothing arrived?');
     await waitFor(() => {
       expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
     });
