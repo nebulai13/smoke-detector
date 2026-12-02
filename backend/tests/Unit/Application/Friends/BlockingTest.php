@@ -8,8 +8,10 @@ use SmokeDetector\Application\Account\AccountNotFound;
 use SmokeDetector\Application\Account\User;
 use SmokeDetector\Application\Friends\Block;
 use SmokeDetector\Application\Friends\BlockedUser;
+use SmokeDetector\Application\Friends\Blocking;
 use SmokeDetector\Application\Friends\BlockNotFound;
 use SmokeDetector\Application\Friends\FriendNotFound;
+use SmokeDetector\Tests\Support\Fake\CountingUserRepository;
 use SmokeDetector\Tests\Unit\Application\FriendsUseCaseTestCase;
 
 /**
@@ -140,6 +142,52 @@ final class BlockingTest extends FriendsUseCaseTestCase
             }
         }
         self::assertCount(1, $this->friendLinks->all());
+    }
+
+    public function test_NFR_01_the_accounts_of_the_blocked_users_are_not_read_one_by_one(): void
+    {
+        $counting = new CountingUserRepository($this->users);
+        $blocking = new Blocking($this->transactions, $this->clock, $counting, $this->friendLinks, $this->blocks, $this->endDuels());
+        $this->givenBlock($this->anna, $this->bob);
+
+        $before = $counting->reads();
+        self::assertCount(1, $blocking->blocked($this->anna->id));
+        $readsWithOne = $counting->reads() - $before;
+
+        foreach (range(1, 30) as $number) {
+            $this->givenBlock($this->anna, $this->givenUser("blocked{$number}@example.org"), sprintf('2026-11-16 10:%02d:00', $number));
+        }
+        $before = $counting->reads();
+        $blocked = $blocking->blocked($this->anna->id);
+
+        // Against the database every read is a query: thirty blocks more must not cost a single one more.
+        self::assertCount(31, $blocked);
+        self::assertSame($readsWithOne, $counting->reads() - $before);
+        self::assertLessThanOrEqual(1, $readsWithOne);
+        // And the list is what it was: the oldest block first.
+        self::assertSame($this->bob->id->value, $blocked[0]->user->userId->value);
+        self::assertSame('2026-11-16 10:30:00', $blocked[30]->blockedAt->format('Y-m-d H:i:s'));
+    }
+
+    public function test_FR_FRND_02_the_blocked_users_are_listed_by_the_time_of_the_block_not_by_their_accounts(): void
+    {
+        // Carol's account is younger than Bob's, and her block is older. Dave's account is gone.
+        $carol = $this->givenNamed('Carol');
+        $dave = $this->givenNamed('Dave');
+        $this->givenBlock($this->anna, $this->bob, '2026-11-16 09:00:00');
+        $this->givenBlock($this->anna, $dave, '2026-11-16 08:30:00');
+        $this->givenBlock($this->anna, $carol, '2026-11-16 08:00:00');
+        $this->users->delete($dave->id);
+
+        self::assertSame(
+            [[$carol->id->value, '2026-11-16 08:00:00'], [$this->bob->id->value, '2026-11-16 09:00:00']],
+            array_map(
+                static fn (BlockedUser $blocked): array => [$blocked->user->userId->value, $blocked->blockedAt->format('Y-m-d H:i:s')],
+                $this->blocking()->blocked($this->anna->id),
+            ),
+        );
+        // Somebody who blocked nobody has an empty list.
+        self::assertSame([], $this->blocking()->blocked($carol->id));
     }
 
     public function test_FR_FRND_02_lifting_a_block_removes_it_and_nothing_else(): void
