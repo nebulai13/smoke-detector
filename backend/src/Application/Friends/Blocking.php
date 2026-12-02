@@ -84,9 +84,12 @@ final readonly class Blocking
     public function blocked(UserId $userId): array
     {
         return $this->transactions->run(function () use ($userId): array {
+            $blocks = $this->blocks->byUser($userId);
+            // The accounts of all blocked users in one read; the order stays that of the blocks.
+            $users = $this->users->findAll(array_map(static fn (Block $block): UserId => $block->blocked, $blocks));
             $blocked = [];
-            foreach ($this->blocks->byUser($userId) as $block) {
-                $user = $this->users->find($block->blocked);
+            foreach ($blocks as $block) {
+                $user = $users[$block->blocked->value] ?? null;
                 if ($user !== null) {
                     $blocked[] = new BlockedUser(PublicProfile::of($user), $block->blockedAt);
                 }
