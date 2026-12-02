@@ -46,7 +46,7 @@ final class FrontControllerScriptTest extends IntegrationTestCase
         [$status, $headers, $body] = $this->get($base . '/api/v1/health');
 
         self::assertSame(200, $status);
-        self::assertSame('{"status":"ok","version":"test-release","cronLastRunAt":null}', $body);
+        self::assertSame('{"status":"ok","version":"test-release","cronLastRunAt":null,"push":{"ios":false,"android":false,"web":false}}', $body);
         self::assertSame('application/json', $headers['content-type'] ?? null);
         self::assertSame('no-store', $headers['cache-control'] ?? null);
         self::assertSame('nosniff', $headers['x-content-type-options'] ?? null);

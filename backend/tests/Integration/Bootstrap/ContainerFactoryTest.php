@@ -32,6 +32,7 @@ use SmokeDetector\Application\Mail\SendQueuedMails;
 use SmokeDetector\Application\Notification\Device;
 use SmokeDetector\Application\Notification\NotificationSettings;
 use SmokeDetector\Application\Notification\NotificationType;
+use SmokeDetector\Application\Notification\PushSenders;
 use SmokeDetector\Application\Notification\QueuedNotification;
 use SmokeDetector\Application\Plan\BaselineHistory;
 use SmokeDetector\Application\Plan\PlanRepository;
@@ -43,6 +44,7 @@ use SmokeDetector\Bootstrap\ContainerFactory;
 use SmokeDetector\Config\ConsentVersions;
 use SmokeDetector\Config\Settings;
 use SmokeDetector\Console\Console;
+use SmokeDetector\Domain\Notification\DevicePlatform;
 use SmokeDetector\Domain\Notification\PushToken;
 use SmokeDetector\Domain\Notification\QuietHours;
 use SmokeDetector\Domain\Notification\TimeOfDay;
@@ -65,6 +67,9 @@ use SmokeDetector\Infrastructure\Mail\LazyMailer;
 use SmokeDetector\Infrastructure\Mail\SodiumMailValuesCipher;
 use SmokeDetector\Infrastructure\Mail\SymfonyMailer;
 use SmokeDetector\Infrastructure\Migration\Migrator;
+use SmokeDetector\Infrastructure\Push\ApnsSender;
+use SmokeDetector\Infrastructure\Push\FcmSender;
+use SmokeDetector\Infrastructure\Push\WebPushSender;
 use SmokeDetector\Infrastructure\Repository\PdoBaselineHistory;
 use SmokeDetector\Infrastructure\Repository\PdoConsentRepository;
 use SmokeDetector\Infrastructure\Repository\PdoDevices;
@@ -79,6 +84,7 @@ use SmokeDetector\Infrastructure\Repository\PdoUserRepository;
 use SmokeDetector\Infrastructure\Rules\FileRuleSets;
 use SmokeDetector\Tests\Support\CountingConnectionFactory;
 use SmokeDetector\Tests\Support\Fake\BufferedOutput;
+use SmokeDetector\Tests\Support\Fake\PushTestKeys;
 use SmokeDetector\Tests\Support\IntegrationTestCase;
 use SmokeDetector\Tests\Support\SettingsFixture;
 use SmokeDetector\Tests\Support\TestAccounts;
@@ -314,6 +320,46 @@ final class ContainerFactoryTest extends IntegrationTestCase
         self::assertSame(['Sent 0 notifications, kept 0 for another try, dropped 1, held back 0 for the quiet hours.'], $output->lines);
         self::assertSame(0, $sql->value('SELECT COUNT(*) FROM notifications_outbox'));
         self::assertSame(1, $sql->value('SELECT COUNT(*) FROM devices'));
+    }
+
+    public function test_FR_NOTIF_01_each_platform_with_credentials_in_the_settings_gets_its_sender_and_the_others_none(): void
+    {
+        $vapid = PushTestKeys::vapid();
+        $push = [
+            'apns' => ['keyId' => 'KEY1234567', 'teamId' => 'TEAM123456', 'privateKey' => PushTestKeys::ec('apns')['private'], 'bundleId' => 'app.smokedetector.ios', 'environment' => 'sandbox'],
+            'fcm' => ['projectId' => 'smoke-detector-demo', 'clientEmail' => 'push@smoke-detector-demo.iam.gserviceaccount.com', 'privateKey' => PushTestKeys::rsa()['private']],
+            'webPush' => ['publicKey' => $vapid['public'], 'privateKey' => $vapid['private'], 'subject' => 'mailto:push@smoke-detector.example'],
+        ];
+
+        $none = (new ContainerFactory())->create($this->settings())->get(PushSenders::class);
+        $all = (new ContainerFactory())->create(SettingsFixture::settings(['push' => $push]))->get(PushSenders::class);
+        $webOnly = (new ContainerFactory())->create(SettingsFixture::settings(['push' => ['webPush' => $push['webPush']]]))->get(PushSenders::class);
+
+        self::assertInstanceOf(PushSenders::class, $none);
+        self::assertInstanceOf(PushSenders::class, $all);
+        self::assertInstanceOf(PushSenders::class, $webOnly);
+        self::assertSame([null, null, null], array_map($none->for(...), DevicePlatform::cases()));
+        self::assertInstanceOf(ApnsSender::class, $all->for(DevicePlatform::Ios));
+        self::assertInstanceOf(FcmSender::class, $all->for(DevicePlatform::Android));
+        self::assertInstanceOf(WebPushSender::class, $all->for(DevicePlatform::Web));
+        self::assertSame([null, null], [$webOnly->for(DevicePlatform::Ios), $webOnly->for(DevicePlatform::Android)]);
+        self::assertInstanceOf(WebPushSender::class, $webOnly->for(DevicePlatform::Web));
+    }
+
+    public function test_NFR_05_push_keys_that_are_no_keys_do_not_keep_the_application_from_starting(): void
+    {
+        // Like mail settings that cannot work: the web requests and the other cron steps go on. The sender
+        // fails when it is used, and notifications:send says so.
+        $push = ['webPush' => ['publicKey' => str_repeat('B', 87), 'privateKey' => str_repeat('p', 43), 'subject' => 'mailto:push@smoke-detector.example']];
+        $container = (new ContainerFactory())->create(SettingsFixture::modified($this->settings(), push: SettingsFixture::settings(['push' => $push])->push));
+
+        $senders = $container->get(PushSenders::class);
+        self::assertInstanceOf(PushSenders::class, $senders);
+        self::assertInstanceOf(WebPushSender::class, $senders->for(DevicePlatform::Web));
+        $console = $container->get(Console::class);
+        self::assertInstanceOf(Console::class, $console);
+        $output = new BufferedOutput();
+        self::assertSame(0, $console->run(['housekeeping:purge'], $output));
     }
 
     public function test_mail_settings_that_cannot_work_do_not_keep_the_other_commands_from_running(): void
