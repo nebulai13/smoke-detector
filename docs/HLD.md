@@ -76,6 +76,7 @@ smoke-detector/
 │   ├── src/Http/               # Slim actions, middleware, request/response mapping
 │   ├── src/Console/            # CLI commands: migrate, mail:send, housekeeping:purge, cron:run
 │   ├── templates/mail/{de,en}/ # mail texts
+│   ├── templates/notifications/ # push notification texts, one file per language
 │   ├── config/rules/v1.php     # rule table: every tunable number (SRS App. A). One file per version, never edited once released
 │   ├── migrations/             # Phinx migrations
 │   ├── bin/console             # CLI entry point for the commands above
@@ -1266,9 +1267,11 @@ registered with exporter and eraser.
 
 Built so far: the application layer (`SendNotifications`, the outbox interface, the types and the allow-list of
 values), tested against in-memory stores and fake senders; the table `notifications_outbox` and its repository
-`PdoNotificationOutbox`; the export (`queuedNotifications`) and the erasure. Not built yet: the texts, the
-command `notifications:send` and its step in `cron:run`, the wiring in the container, the real senders, and
-what `GET /health` says about them. It follows the mail outbox (§4.5 "Mail") wherever it can.
+`PdoNotificationOutbox`; the export (`queuedNotifications`) and the erasure; the texts (`FileNotificationTexts`);
+the command `notifications:send` and its step in `cron:run`; the wiring in the container, with no sender yet
+(no platform has credentials, so every device counts as if it did not exist and what waits is dropped). Not
+built yet: the three senders (`ApnsSender`, `FcmSender`, `WebPushSender`) and what `GET /health` says about
+which platforms can send. It follows the mail outbox (§4.5 "Mail") wherever it can.
 
 **The outbox (FR-NOTIF-05).** `notifications_outbox`: id (UUIDv7), user_id (`ON DELETE CASCADE`), type, params
 (JSON), created_at, expires_at, not_before, attempts. One row is one notification for one user, not for one
@@ -1291,7 +1294,7 @@ transaction. For each row:
 | Switched off | the user's setting for the type is off now: deleted. The settings count when a notification is sent, not when it was written |
 | Quiet hours | the user's local time (the account's time zone) is in the quiet hours: `not_before` is set to their end, no try is counted. If that is at or past `expires_at`, the row is deleted. The end is the next time the user's clock shows it, found on the user's wall clock, so a change of the clock in the night moves it with the clock. On the night the clock goes forward, an end inside the skipped hour is read as an hour later (02:30 becomes 03:30); on the night it goes back, an end inside the repeated hour is the next time the clock shows it |
 | No device | deleted, also when the user's devices are all of platforms without a sender. What the notification was about is still in the app (nudges, duels, feed) |
-| Text | written now, in the user's language (FR-I18N-01), from the type and `params`. A text that cannot be written (a release without it) is the release's fault: the row is kept as it is, no try counted, looked at again in 15 minutes, and logged as an error |
+| Text | written now, in the user's language (FR-I18N-01), from the type and `params`. The texts live in `backend/templates/notifications/<locale>.php`, a short title and one sentence of body per type; the only value one can hold is the friend's display name, put in as it is, and none holds a digit or anything about health (rules in the README there). A text that cannot be written (a release without it, or a text about a friend without the name) is the release's fault: the row is kept as it is, no try counted, looked at again in 15 minutes, and logged as an error |
 | Each device | sent by the sender of its platform, outside any transaction. "This token is gone" removes the device, but only if it is still registered for that user with that same token (by its hash), in one statement (`Devices::removeWithToken`): while the push service was asked, the app may have registered a new token under the same id, or another account the same device. A find and then a remove would not do, even in one transaction: the find locks nothing, and a registration that commits in between would be removed |
 | Afterwards | any device failed: the row is tried again (below), on every device. Otherwise the row is deleted: sent when one device took it, dropped when the token was gone on every one |
 | A push service fails | the answer "failed" and an exception of the sender are the same. Tried again after 1, 5 and 15 minutes (counted from when the push service answered), then every 15 minutes, as long as the next try comes before `expires_at`; otherwise the row is deleted with one error line. Each failing device logs a warning with the type, the platform and the exception class only: never a token, a name, a text, an id of a user or a device, or the message of an exception |
@@ -1374,11 +1377,12 @@ sequenceDiagram
 ### 5.2 Day finalization & scoring (cron, every minute)
 `cron:run` runs its steps in this order, each isolated from the others: `mail:send` (step 3),
 `days:finalize` with the weekly baseline (step 4, §4.6), `competitions:finalize`, which lets duel proposals
-expire, decides the duels whose days are all final and ranks league results (step 5, §4.8 and §4.9), later feed events
-and the notifications outbox (steps 6 and 7), and last `housekeeping:purge`.
+expire, decides the duels whose days are all final and ranks league results (step 5, §4.8 and §4.9),
+`notifications:send`, which sends the notifications outbox (step 7, §4.15; after the steps that cause
+notifications, so they go out in the same run), and last `housekeeping:purge`.
 
 Every step is safe to run twice at once and stops taking new work after its share of the minute
-(`mail:send` 40 s, `days:finalize` 20 s). Leftover work is picked up by the next run.
+(`mail:send` 40 s, `days:finalize` 20 s, `notifications:send` 10 s). Leftover work is picked up by the next run.
 
 ### 5.3 Duel lifecycle
 ```mermaid
@@ -1544,8 +1548,8 @@ Verified on the server on 2026-11-17. Details are in the git-ignored `server.inf
   for this job).
   **Verified:** runs reliably every minute (start jitter < 10 s) under the same UID as SSH, with `/bin/sh`,
   cwd `/home/www` and `PATH=/usr/local/bin:/usr/bin:/bin`, so the wrapper uses absolute paths only.
-  The wrapper runs `cron:run` (`mail:send`, then `housekeeping:purge`, which deletes unconfirmed
-  registrations, old tokens and old rate-limit rows). It prints nothing and writes one line per run to the
+  The wrapper runs `cron:run` (`mail:send`, `days:finalize`, `competitions:finalize`, `notifications:send`,
+  then `housekeeping:purge`, which deletes unconfirmed registrations, old tokens and old rate-limit rows; §5.2). It prints nothing and writes one line per run to the
   application log. `bin/cron` must keep its executable bit in git (mode 100755) and through rsync, and
   `shared/logs` must be writable (log and heartbeat file).
 - **Verified on the server on 2026-11-21** (temporary probe page, deleted afterwards):

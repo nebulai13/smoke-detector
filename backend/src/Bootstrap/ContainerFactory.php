@@ -44,6 +44,9 @@ use SmokeDetector\Application\Mail\MailOutbox;
 use SmokeDetector\Application\Mail\MailTemplates;
 use SmokeDetector\Application\Mail\MailValuesCipher;
 use SmokeDetector\Application\Notification\Devices;
+use SmokeDetector\Application\Notification\NotificationOutbox;
+use SmokeDetector\Application\Notification\NotificationTexts;
+use SmokeDetector\Application\Notification\PushSenders;
 use SmokeDetector\Application\Notification\UserNotificationSettings;
 use SmokeDetector\Application\Nudge\Nudges;
 use SmokeDetector\Application\Plan\BaselineHistory;
@@ -67,6 +70,7 @@ use SmokeDetector\Console\FinalizeCompetitionsCommand;
 use SmokeDetector\Console\FinalizeDaysCommand;
 use SmokeDetector\Console\MailSendCommand;
 use SmokeDetector\Console\MigrateCommand;
+use SmokeDetector\Console\NotificationsSendCommand;
 use SmokeDetector\Console\PurgeCommand;
 use SmokeDetector\Http\Friends\FriendsResponder;
 use SmokeDetector\Infrastructure\Auth\Argon2idPasswordHasher;
@@ -91,6 +95,7 @@ use SmokeDetector\Infrastructure\Mail\SodiumMailValuesCipher;
 use SmokeDetector\Infrastructure\Mail\SymfonyMailer;
 use SmokeDetector\Infrastructure\Migration\Migrator;
 use SmokeDetector\Infrastructure\Migration\PhinxMigrator;
+use SmokeDetector\Infrastructure\Notification\FileNotificationTexts;
 use SmokeDetector\Infrastructure\Privacy\UserDataTables;
 use SmokeDetector\Infrastructure\RateLimit\HmacRateLimitKeyHasher;
 use SmokeDetector\Infrastructure\Repository\PdoBadgeRecords;
@@ -108,6 +113,7 @@ use SmokeDetector\Infrastructure\Repository\PdoFriendLinks;
 use SmokeDetector\Infrastructure\Repository\PdoInviteCodes;
 use SmokeDetector\Infrastructure\Repository\PdoMailOutbox;
 use SmokeDetector\Infrastructure\Repository\PdoMilestoneRecords;
+use SmokeDetector\Infrastructure\Repository\PdoNotificationOutbox;
 use SmokeDetector\Infrastructure\Repository\PdoOneTimeTokenRepository;
 use SmokeDetector\Infrastructure\Repository\PdoPlanHistory;
 use SmokeDetector\Infrastructure\Repository\PdoPlanRepository;
@@ -258,6 +264,14 @@ final readonly class ContainerFactory
             // Notifications (HLD §4.15): the devices that may receive push, and the settings.
             Devices::class => autowire(PdoDevices::class),
             UserNotificationSettings::class => autowire(PdoUserNotificationSettings::class),
+            // The outbox, sent by the cron job with `notifications:send` (SendNotifications).
+            NotificationOutbox::class => autowire(PdoNotificationOutbox::class),
+            NotificationTexts::class => autowire(FileNotificationTexts::class)
+                // backend/templates/notifications in the repository, app/templates/notifications in a release.
+                ->constructorParameter('directory', dirname(__DIR__, 2) . '/templates/notifications'),
+            // No sender yet: no platform has credentials (HLD §4.15 "The senders"). Until one has, every
+            // device counts as if it did not exist, and what waits in the outbox is dropped, not sent.
+            PushSenders::class => static fn (): PushSenders => new PushSenders([]),
 
             // Data export and account deletion: the tables with user data are listed in UserDataTables.
             UserDataRegistry::class => factory(static fn (UserDataTables $tables): UserDataRegistry => $tables->registry()),
@@ -290,6 +304,7 @@ final readonly class ContainerFactory
                 $mailSend = self::command($container, MailSendCommand::class);
                 $finalizeDays = self::command($container, FinalizeDaysCommand::class);
                 $finalizeCompetitions = self::command($container, FinalizeCompetitionsCommand::class);
+                $notificationsSend = self::command($container, NotificationsSendCommand::class);
                 $purge = self::command($container, PurgeCommand::class);
 
                 return new Console(
@@ -297,6 +312,7 @@ final readonly class ContainerFactory
                     $mailSend,
                     $finalizeDays,
                     $finalizeCompetitions,
+                    $notificationsSend,
                     $purge,
                     // What the cron job runs every minute, in this order (HLD §5.2, §8).
                     new CronRunCommand(
@@ -305,6 +321,8 @@ final readonly class ContainerFactory
                         $mailSend,
                         $finalizeDays,
                         $finalizeCompetitions,
+                        // After what causes notifications, so they go out in the same run.
+                        $notificationsSend,
                         $purge,
                     ),
                 );
