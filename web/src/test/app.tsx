@@ -13,6 +13,11 @@ import { server } from '@/test/server';
 export const BASE = 'http://api.test/api/v1';
 export const SESSION = { accessToken: 'access-1', tokenType: 'Bearer', expiresIn: 900 };
 
+const base64Url = (value: object): string => btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+/** An access token as the server makes it, for that user (its signature is none of the app's business). */
+export const tokenFor = (userId: string): string => `${base64Url({ typ: 'JWT', alg: 'HS256' })}.${base64Url({ sub: userId, iat: 1, exp: 2 })}.signature`;
+
 export const problem = (status: number, type: string, extra: object = {}, headers: Record<string, string> = {}) =>
   HttpResponse.json({ type, title: type, status, ...extra }, { status, headers: { 'Content-Type': 'application/problem+json', ...headers } });
 

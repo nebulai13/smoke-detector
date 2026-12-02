@@ -70,6 +70,21 @@ describe('the login screen', () => {
     expect(screen.getByRole('button', { name: 'Send the confirmation link again' })).toBeInTheDocument();
   });
 
+  it('FR-ACC-04: the message of the last try is gone when the next one is stopped at a field', async () => {
+    server.use(http.post(`${BASE}/auth/login`, () => problem(401, 'invalid_credentials')));
+    const app = renderApp('/login');
+    await fillIn(app);
+    await app.user.click(screen.getByRole('button', { name: 'Log in' }));
+    await screen.findByRole('alert');
+
+    await app.user.clear(screen.getByLabelText('Password'));
+    await app.user.click(screen.getByRole('button', { name: 'Log in' }));
+
+    expect(screen.getByLabelText('Password')).toBeInvalid();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('The e-mail address or the password is not right.');
+  });
+
   it('FR-ACC-03: the confirmation link is asked for again for the address that was typed, and the answer tells nothing', async () => {
     const resend = recorded();
     server.use(

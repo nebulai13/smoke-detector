@@ -120,6 +120,56 @@ describe('the page behind the reset link', () => {
     expect(app.where()).toBe('/forgot-password');
   });
 
+  it.each([
+    ['a token the server calls too long (a mail program added something to the link)', () => invalid({ field: 'token', code: 'too_long' })],
+    ['a body the server cannot read', () => problem(400, 'malformed_json')],
+  ])('FR-ACC-05: %s is a link that does not work, with the way to a new one', async (_what, answer) => {
+    server.use(http.post(`${BASE}/auth/password-reset/confirm`, answer));
+    const app = renderApp('/reset-password?token=a-mangled-token');
+
+    await app.user.type(await screen.findByLabelText('New password'), 'a new long password');
+    await app.user.click(screen.getByRole('button', { name: 'Set the new password' }));
+
+    // Trying again cannot help: the same token would be sent.
+    expect(await screen.findByRole('alert')).toHaveTextContent('This link does not work any more. A link works once and for one hour.');
+    expect(screen.getByRole('link', { name: 'Ask for a new link' })).toHaveAttribute('href', '/forgot-password');
+    expect(screen.queryByRole('button', { name: 'Set the new password' })).not.toBeInTheDocument();
+  });
+
+  it('NFR-09: after the new password is set, the focus is on the heading, not lost with the form', async () => {
+    server.use(http.post(`${BASE}/auth/password-reset/confirm`, () => HttpResponse.json({ status: 'password_reset' })));
+    const app = renderApp('/reset-password?token=the-token-of-the-link');
+    await app.user.type(await screen.findByLabelText('New password'), 'a new long password');
+
+    await app.user.click(screen.getByRole('button', { name: 'Set the new password' }));
+
+    await screen.findByRole('link', { name: 'To the login' });
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    });
+  });
+
+  it('NFR-09: after asking for the link, the focus is on the heading, not lost with the form', async () => {
+    server.use(http.post(`${BASE}/auth/password-reset/request`, () => HttpResponse.json({ status: 'reset_requested' }, { status: 202 })));
+    const app = renderApp('/forgot-password');
+    await app.user.type(await screen.findByLabelText('E-mail address'), 'anna@example.org');
+
+    await app.user.click(screen.getByRole('button', { name: 'Send the link' }));
+
+    await screen.findByRole('button', { name: 'Ask again' });
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    });
+  });
+
+  it('NFR-09: a link without a token says so without taking the focus from the heading', async () => {
+    renderApp('/reset-password');
+
+    // Nothing the user did went wrong: the page opens like any other, and the alert is read after the heading.
+    await screen.findByRole('alert');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+  });
+
   it('FR-ACC-05: without a token in the address there is no form', async () => {
     renderApp('/reset-password');
 
