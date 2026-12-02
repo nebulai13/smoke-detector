@@ -31,7 +31,7 @@ final class ContractViolationsAreDetectedTest extends HttpTestCase
 
     public function test_control_the_documented_response_passes(): void
     {
-        $this->health->answer(200, 'application/json', '{"status":"ok","version":"abc","cronLastRunAt":"2026-11-17T12:00:00Z"}');
+        $this->health->answer(200, 'application/json', '{"status":"ok","version":"abc","cronLastRunAt":"2026-11-17T12:00:00Z","push":{"ios":true,"android":false,"web":true}}');
 
         self::assertSame(200, $this->call('GET', '/health')->status());
         self::assertSame(1, $this->health->calls);
@@ -42,20 +42,23 @@ final class ContractViolationsAreDetectedTest extends HttpTestCase
      */
     public static function wrongResponses(): iterable
     {
-        yield 'required field missing' => [200, 'application/json', '{"status":"ok","cronLastRunAt":null}', 'version'];
+        yield 'required field missing' => [200, 'application/json', '{"status":"ok","cronLastRunAt":null,"push":{"ios":false,"android":false,"web":false}}', 'version'];
         yield 'undocumented field' => [
             200,
             'application/json',
-            '{"status":"ok","version":"abc","cronLastRunAt":null,"databaseHost":"db.internal"}',
+            '{"status":"ok","version":"abc","cronLastRunAt":null,"databaseHost":"db.internal","push":{"ios":false,"android":false,"web":false}}',
             'databaseHost',
         ];
-        yield 'wrong type' => [200, 'application/json', '{"status":"ok","version":7,"cronLastRunAt":null}', 'version'];
-        yield 'value outside the enum' => [200, 'application/json', '{"status":"degraded","version":"abc","cronLastRunAt":null}', 'status'];
-        yield 'null where it is not allowed' => [200, 'application/json', '{"status":"ok","version":null,"cronLastRunAt":null}', 'version'];
-        yield 'not a date-time' => [200, 'application/json', '{"status":"ok","version":"abc","cronLastRunAt":"yesterday"}', 'cronLastRunAt'];
-        yield 'undocumented status code' => [201, 'application/json', '{"status":"ok","version":"abc","cronLastRunAt":null}', '201'];
+        yield 'wrong type' => [200, 'application/json', '{"status":"ok","version":7,"cronLastRunAt":null,"push":{"ios":false,"android":false,"web":false}}', 'version'];
+        yield 'value outside the enum' => [200, 'application/json', '{"status":"degraded","version":"abc","cronLastRunAt":null,"push":{"ios":false,"android":false,"web":false}}', 'status'];
+        yield 'null where it is not allowed' => [200, 'application/json', '{"status":"ok","version":null,"cronLastRunAt":null,"push":{"ios":false,"android":false,"web":false}}', 'version'];
+        yield 'not a date-time' => [200, 'application/json', '{"status":"ok","version":"abc","cronLastRunAt":"yesterday","push":{"ios":false,"android":false,"web":false}}', 'cronLastRunAt'];
+        yield 'a platform missing' => [200, 'application/json', '{"status":"ok","version":"abc","cronLastRunAt":null,"push":{"ios":false,"android":false}}', 'web'];
+        yield 'a word where a switch belongs' => [200, 'application/json', '{"status":"ok","version":"abc","cronLastRunAt":null,"push":{"ios":"yes","android":false,"web":false}}', 'ios'];
+        yield 'a credential in the answer' => [200, 'application/json', '{"status":"ok","version":"abc","cronLastRunAt":null,"push":{"ios":true,"android":false,"web":false,"keyId":"KEY1234567"}}', 'keyId'];
+        yield 'undocumented status code' => [201, 'application/json', '{"status":"ok","version":"abc","cronLastRunAt":null,"push":{"ios":false,"android":false,"web":false}}', '201'];
         yield 'undocumented content type' => [200, 'text/html', '<p>ok</p>', 'text/html'];
-        yield 'body of another response' => [503, 'application/problem+json', '{"status":"ok","version":"abc","cronLastRunAt":null}', 'type'];
+        yield 'body of another response' => [503, 'application/problem+json', '{"status":"ok","version":"abc","cronLastRunAt":null,"push":{"ios":false,"android":false,"web":false}}', 'type'];
         yield 'problem with an extra member' => [
             503,
             'application/problem+json',

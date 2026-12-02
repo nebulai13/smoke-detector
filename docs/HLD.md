@@ -123,8 +123,10 @@ smoke-detector/
 
 ### 4.2 Key libraries (all pure PHP, installed via Composer in CI, `vendor/` uploaded)
 `slim/slim` 4, `php-di/php-di`, `robmorgan/phinx`, `firebase/php-jwt`, `symfony/mailer`,
-`minishlink/web-push`, `league/openapi-psr7-validator` (tests), `phpunit/phpunit` 12,
+`league/openapi-psr7-validator` (tests), `phpunit/phpunit` 12,
 `phpstan/phpstan` (max level), `infection/infection` (mutation testing). A code style checker is not set up yet.
+Web Push needs no library: it is encrypted on PHP's OpenSSL (§4.15 "The senders"; replaces `minishlink/web-push`,
+to be confirmed by the owner).
 
 ### 4.3 Data model (core tables)
 
@@ -386,7 +388,9 @@ mail server would slow every sign-up. Instead:
 
 **Config:** one typed `Settings` object read from environment variables in dev/test and from
 `shared/config/local.php` in production (named by `SETTINGS_FILE` or found from the release folder, see
-below; production from environment variables is refused). Every key is required and unknown keys are rejected. Nothing secret is committed. The versions
+below; production from environment variables is refused). Every key is required and unknown keys are rejected, with
+one exception: the `push` section and each of its platform sections (`apns`, `fcm`, `webPush`) may be left
+out, and are read from the settings file only (§4.15 "The senders"). Nothing secret is committed. The versions
 of the three consent texts in force are settings; the apps read them from `GET /legal/consents` and send the
 version they showed. `jwt.secret` signs the access tokens, keys the refresh token secrets, keys the encryption of queued
 mails and keys the hashes in the rate-limit table. Changing it ends every session, drops the mails that
@@ -1237,8 +1241,9 @@ and so take that browser's registration away until its app registers again; for 
 needed. Accepted: the endpoint is known to the browser and the push service only. The same endpoint written
 in another way (capitals in the host, another percent-encoding) counts as another device.
 
-A push service that answers "this token is gone" (APNs 410, FCM `UNREGISTERED`, Web Push 404/410) deletes the
-device, while it still has that token (`Devices::removeWithToken`, part 2): that comes with the senders.
+A push service that answers "this token is gone" (APNs 410; FCM 404 `UNREGISTERED`; Web Push 404 or 410, a
+refused endpoint, a stored subscription that can never work) deletes the device, while it still has that token
+(`Devices::removeWithToken`, §4.15 "The senders").
 
 **What is stored.** `devices`: device_id (primary key), user_id, platform, token (the APNs or FCM token, or the
 whole Web Push subscription as JSON), registered_at, updated_at. A unique key on a hash of the token, so that
@@ -1293,10 +1298,9 @@ registered with exporter and eraser.
 Built so far: the application layer (`SendNotifications`, the outbox interface, the types and the allow-list of
 values), tested against in-memory stores and fake senders; the table `notifications_outbox` and its repository
 `PdoNotificationOutbox`; the export (`queuedNotifications`) and the erasure; the texts (`FileNotificationTexts`);
-the command `notifications:send` and its step in `cron:run`; the wiring in the container, with no sender yet
-(no platform has credentials, so every device counts as if it did not exist and what waits is dropped). Not
-built yet: the three senders (`ApnsSender`, `FcmSender`, `WebPushSender`) and what `GET /health` says about
-which platforms can send. It follows the mail outbox (§4.5 "Mail") where it can, and departs from it where
+the command `notifications:send` and its step in `cron:run`; the three senders (`ApnsSender`, `FcmSender`,
+`WebPushSender`, tested against a fake HTTP client), their credentials in the settings, their wiring into the
+container, and what `GET /health` says about which platforms can send (§4.15 "The senders"). It follows the mail outbox (§4.5 "Mail") where it can, and departs from it where
 said below. Changed after an audit on 2026-12-02: ids only in `params`, the friend checked when it is sent,
 "done once one device took it", errors per row, the sweep of what is too old, rows that cannot be read, and
 the eraser.
@@ -1387,20 +1391,118 @@ are the exceptions, by design.
 **The senders.** One interface, `PushSender::send(PushToken, PushMessage): PushResult` (delivered, token gone,
 failed), and one implementation per platform behind an HTTP client that tests replace by a fake:
 
-| Sender | How | Credentials (settings file, secrets) |
-|---|---|---|
-| `ApnsSender` | HTTP/2 to `api.push.apple.com`, a provider token signed with ES256, renewed every 50 minutes | key id, team id, the `.p8` key, the bundle id |
-| `FcmSender` | the HTTP v1 API, an OAuth access token from the service account, kept until it expires | the service account JSON |
-| `WebPushSender` | `minishlink/web-push`: VAPID, payload encrypted for the subscription's keys | the VAPID key pair and a contact address |
+| Sender | How | Token gone | Credentials (settings file, secrets) |
+|---|---|---|---|
+| `ApnsSender` | POST over HTTP/2 to `api.push.apple.com/3/device/<token>` (`api.sandbox.push.apple.com` when the settings say sandbox). Headers `apns-topic` (bundle id), `apns-push-type: alert`, `apns-priority: 10`, `apns-collapse-id` (the row's id), `apns-expiration` (`expires_at`). Provider token: a JWT signed with ES256 (`kid`, `iss` = team, `iat`), used for 50 minutes, also by the cron runs that follow (kept in the file `apns-provider-token`, below), dropped at once on 403 `ExpiredProviderToken` | 410 only | key id, team id, the `.p8` key (PEM), the bundle id, sandbox or not |
+| `FcmSender` | Sign-in at `oauth2.googleapis.com/token` with a JWT bearer assertion (RS256, scope `firebase.messaging` only), the access token kept until a minute before it ends and dropped on 401; then HTTP v1 `messages:send` with `notification`, `data` (type and ids) and `android` `collapse_key` and `ttl`. A failed sign-in throws (`FcmSignInFailed`, no text of the answer) and posts nothing | 404 whose JSON error has a `details` entry with `errorCode` exactly `UNREGISTERED`, nothing else | project id, client e-mail and private key of the service account JSON |
+| `WebPushSender` | POST to the subscription's endpoint, at the address `PublicEndpoint` checked. Body: the JSON of title, body, type and ids, encrypted with the project's own RFC 8291 (`WebPushEncryption`). Headers `TTL`, `Content-Encoding: aes128gcm`, `Content-Type: application/octet-stream`, `Topic` (the row's id without dashes), `Urgency: normal`, `Authorization: vapid t=<JWT ES256: aud = origin of the endpoint, 12 hours>, k=<public key>` | 404, 410; also, without asking anybody, an endpoint `PublicEndpoint` refuses and a stored subscription that can never work (no JSON of the expected shape, keys that are no keys) | the VAPID key pair (65 and 32 bytes, base64url) and a contact (`mailto:` or `https:`) |
 
-A platform without credentials is "not configured": its devices are skipped, the row is treated as if those
-devices did not exist, and `GET /health` says which platforms can send. So development and the tests need no
-credentials, and a missing key never loses the notifications of the other platforms.
+Every other answer is "failed" (tried again later); nothing else of an answer's body is followed, and a body
+that is not the JSON expected is just that.
+
+"Token gone" only for an answer that a wrong setting cannot cause, because it removes the device for good.
+A wrong setting must make a platform fail, which is tried again and seen in the log, never remove every device
+of it. So APNs 400 `BadDeviceToken` is "failed": Apple also says it of a good token sent to the wrong one of its
+two hosts (a wrong `environment`). For FCM a bare 404, or a 404 with another code, is also what a wrong project
+id gets, and 403 `SENDER_ID_MISMATCH` what a token of another Firebase project gets (a wrong project or service
+account): only Google's own word for "the app is gone", `UNREGISTERED`, removes the device. The price: a device
+whose token is dead but never gets one of these answers keeps failing, and its notifications are given up or
+dropped as too old like any other failure (above). Plainly: a device whose push service refuses it for good with
+an answer that is not one of the "gone" answers (Web Push 401/403 after a change of the VAPID key, APNs 400
+`BadDeviceToken`, FCM 400 `INVALID_ARGUMENT`) is kept, and is tried again for each notification until that
+notification expires. The time to live (`apns-expiration`, `ttl`, `TTL`) is what is left
+until `expires_at`, 0 for a message that is too old already. A connection that fails is passed on as the
+exception of the HTTP client. A key that cannot be read fails before anybody is asked. No exception message
+holds a device token, an endpoint, a key, the client e-mail or text of an answer. The VAPID key and the keys
+of a message are built from raw bytes by one helper (`P256Key`).
+
+**The APNs provider token outlives the run that made it.** The cron job is a new process every minute, and
+Apple refuses a provider that comes with a new provider token more often than every 20 minutes
+(`TooManyProviderTokenUpdates`); a token made per run would be refused within the hour. So the token is kept
+(`ProviderTokens`, on the server `FileProviderTokens`) in the file `apns-provider-token` next to the
+application log, like the cron heartbeat: JSON with the token, key id, team id and the time it was made,
+mode 0600 (the token signs in at Apple for up to an hour), written under another name in the same directory
+and renamed, so a reader never sees half of it. `ApnsSender` uses a stored token only when it was made with
+the same key id and team id, is not from the future (a clock set back) and is younger than 50 minutes;
+otherwise it signs a new one and stores it. A 403 `ExpiredProviderToken` forgets it. A file that is not
+exactly what this class writes (other keys, other types, more than 2 KB) counts as no token. A store that
+cannot be read or written does not fail a send by itself: the run signs a new token and uses it. But the
+next run cannot find it either and signs another, which Apple refuses within 20 minutes of the last (429
+`TooManyProviderTokenUpdates`), so those sends fail and are tried again. That is why a store that cannot be
+written is logged: one warning per sender (so per run), naming the provider token and with only the class of
+the exception as context, never the token, a path or the exception's message. Within one run the token is
+also kept in memory. Where the log goes to a `php://` stream (development, tests) nothing is kept.
+
+**Web Push without a library** (a change to the proposal of 2026-12-02, to be confirmed by the owner). The
+proposal named the library `minishlink/web-push`. The sender encrypts with its own implementation of RFC 8291
+("aes128gcm" of RFC 8188, one record of 4096 bytes) instead: the library brings its own HTTP client and further
+dependencies, and the server must control which address it connects to (below). The example of the standard
+is the test, byte for byte. All three senders share one HTTP client on curl (`CurlPushHttp`).
+
+**The credentials** are the optional section `push` of the settings file (template:
+`backend/config/settings.example.php`, where each key is explained). There are no environment variables for
+them: a key of several lines is nothing for one, and the environment of a web server shows up in `phpinfo()` and
+crash reports. So development and the tests run without credentials.
+
+| Section | Keys | Where they come from | Checked when the application starts |
+|---|---|---|---|
+| `push.apns` | `keyId`, `teamId`, `privateKey` (secret), `bundleId`, `environment` | a key with the APNs capability in the Apple developer account: its id, the team id, the `.p8` file; the bundle id of the app; `production` or `sandbox` | ids of 10 characters A-Z/0-9; the key in the form of a PEM private key; a bundle id of dot-joined parts of A-Z, a-z, 0-9, `-`; `environment` one of the two |
+| `push.fcm` | `projectId`, `clientEmail`, `privateKey` (secret) | `project_id`, `client_email` and `private_key` of the JSON file of a service account of the Firebase project | Google's form of a project id (6 to 30 characters a-z, 0-9, `-`, starting with a letter); an e-mail address; the key in the form of a PEM private key |
+| `push.webPush` | `publicKey`, `privateKey` (secret), `subject` | a VAPID key pair made once (the web app subscribes with the public key) and a contact | 87 characters of base64url starting with `B`; 43 characters of base64url; `mailto:` with an e-mail address, or an `https` address |
+
+They become `Settings::$push` (`PushSettings`: `apns`, `fcm`, `webPush`, each null when its section is left
+out). A section that is there needs every one of its keys, and no other key is taken. A message about a value
+names the setting and never repeats the value. Only the form is checked: whether a key really is a key of the
+right kind is found out by its sender when it is first used (it then fails before anybody is asked, and
+`notifications:send` logs it). So a key that is no key does not keep the web requests or the other cron steps
+from running, as with mail settings that cannot work. The container builds one sender per platform that has its
+section, all on one `CurlPushHttp`, with the application's clock.
+
+A platform without credentials is "not configured": it has no sender, its devices are skipped, the row is
+treated as if those devices did not exist. So a missing key never loses the notifications of the other
+platforms. `GET /health` answers which platforms are configured, as `push: {ios, android, web}` (booleans,
+also when nothing is configured), and nothing of the credentials: the deploy smoke test sees whether the
+settings file was read as meant. It does not say whether a push service can be reached or takes the key.
 
 **Where the server connects.** APNs and FCM have fixed hosts. A Web Push endpoint comes from a client: before
 the connection the sender resolves the host and refuses loopback, private, link-local and other reserved
 addresses (IPv4 and IPv6), connects to the address it checked, follows no redirect, and gives up after 5
 seconds to connect and 10 in all. A refused endpoint deletes the device like "token gone".
+`PublicEndpoint` does the check: `https` on port 443 only, a host name (no address, no user), and every
+address the name resolves to must be public, not only the first; the connection then goes to the address it
+checked (curl's `CURLOPT_RESOLVE`), so no second lookup can lead elsewhere. Which addresses are public is a
+table of its own (`PublicAddress`), because PHP's filters let through carrier-grade NAT, the documentation
+blocks, multicast, NAT64, 6to4 and Teredo.
+
+Refused as hosts, besides addresses: a name of one part (`intranet`, `localhost`), a name ending in
+`.localhost`, a name with a dot at its end, and a name whose last part is all digits or starts with `0x`
+(`127.1`, `push.example.127`, `push.0x7f`). curl and the C library could read those as an address, or treat
+them otherwise than the name that was checked.
+
+A lookup that fails is a failed try, not a refusal (`HostLookupFailed`, passed on by `WebPushSender`; the
+outbox sender counts the try and logs the class). That is the case when the name server does not answer, when
+the A or the AAAA lookup fails (half an answer is not pinned: the other half could hold a private address),
+and when both answer with no address at all. A refusal removes the device for good, and a name server that is
+down for a minute must not remove every browser: nothing is known, so nothing is decided. The price: an
+endpoint whose name has gone for good keeps failing until its notifications are given up or too old, like any
+other failure, and its device stays. Endpoints are the hosts of the browsers' push services, which rarely go.
+
+A second check before anything is sent: with a pinned address, curl calls `CURLOPT_PREREQFUNCTION` after it
+connected and before it sends a byte, and the request goes on only when curl connected to exactly the pinned
+address (compared as addresses with `inet_pton`, not as text) and the port of the URL. Should curl ever not
+take the pinned address and look the name up itself, the request is stopped there and fails like any other
+connection (`PushHttpFailed`).
+
+The answer is read up to 64 KB (`CappedBody`, curl's write callback; push services answer with a few hundred
+bytes): a host that sends more, or streams until the 10-second limit, is stopped there and the try fails
+(`PushHttpFailed::answerTooLong()`, whose message names the limit and nothing of the request or the answer), so
+no endpoint can fill the memory of the cron run and end it for everybody.
+
+**Known limits.** A slow name server of a registered endpoint can hold up one run of `notifications:send`:
+PHP's lookup (`dns_get_record`) has no time limit of its own. The steps before it (mail, day and competition
+finalization) have run by then, only `housekeeping:purge` waits, and overlapping cron runs are designed for
+(rows are taken with `SKIP LOCKED`). A response body is read up to 64 KB (above). A name
+that is gone for good never removes its device: the sends to it fail until each notification is given up.
 
 **Export and deletion.** `notifications_outbox` is registered: the export lists what waits (type and time,
 as `queuedNotifications`, like `queuedMails`; never `params`, which names other users). Its eraser
@@ -1412,9 +1514,10 @@ statement that reads the whole table in the order of the primary key, so two del
 wait for each other instead of locking in opposite orders; the sender takes rows with `SKIP LOCKED` and does
 not wait for it. It runs last of the erasers, so its locks are held for the shortest time.
 
-**To be found out with the first deployment (spikes).** Whether the PHP of the hosting can speak HTTP/2 to
-APNs (curl with nghttp2); whether outgoing connections to the three push services are allowed from the
-webspace; how long one send takes from there, which decides the batch size.
+**To be found out with the first deployment.** That the hosting's PHP curl speaks HTTP/2 to APNs is recorded
+as tried in §11. Still open: whether outgoing
+connections to FCM and to the Web Push services are allowed from the webspace; how long one send takes from
+there, which decides the batch size; a real delivery on each platform, which needs the credentials.
 
 **Decided by the owner on 2026-12-02.** (1) The lifetimes in the table above. (2) The settings count when a
 notification is sent: a type switched off after the event sends nothing, one switched on after it sends.
@@ -1572,9 +1675,11 @@ emptying the list of sent ids.
   1,440 a day). `/api/v1/health` checks the DB and reports the cron heartbeat: the end of the last cron run
   in which every step succeeded, kept in the file `cron-heartbeat` next to the application log. It is
   reported, not judged, so a stale heartbeat is still a 200; the deploy smoke test and the monitoring
-  compare it with the clock.
+  compare it with the clock. It also answers which platforms have push credentials (`push: {ios, android,
+  web}`, booleans; §4.15 "The senders"), likewise reported, not judged.
 - **Configuration:** `config/local.php` (secrets, DB, SMTP, APNs key, FCM service account, VAPID keys)
-  stays outside the document root, is never committed, and is uploaded once by hand.
+  stays outside the document root, is never committed, and is uploaded once by hand. The push credentials
+  are optional and live only there (§4.15 "The senders"); the template is `backend/config/settings.example.php`.
 
 ---
 
@@ -1589,7 +1694,8 @@ Verified on the server on 2026-11-17. Details are in the git-ignored `server.inf
 │   │   ├── app/                            # src, vendor, migrations, bin/cron (executable)
 │   │   └── public/                         # index.html, assets/, api/index.php, .htaccess
 │   ├── shared/config/local.php             # secrets (DB, JWT, APNs/FCM/VAPID, SMTP), uploaded once
-│   └── shared/logs/
+│   └── shared/logs/                        # application log, cron-start.log, cron-heartbeat,
+│                                           # apns-provider-token (0600, written by the application)
 └── public/smoke-detector  ──symlink──▶  smoke-detector/releases/<sha>/public
                                             # = document root of smoke-detector.witch13.org
 ```
@@ -1620,7 +1726,8 @@ Verified on the server on 2026-11-17. Details are in the git-ignored `server.inf
   The wrapper runs `cron:run` (`mail:send`, `days:finalize`, `competitions:finalize`, `notifications:send`,
   then `housekeeping:purge`, which deletes unconfirmed registrations, old tokens and old rate-limit rows; §5.2). It prints nothing and writes one line per run to the
   application log. `bin/cron` must keep its executable bit in git (mode 100755) and through rsync, and
-  `shared/logs` must be writable (log and heartbeat file).
+  `shared/logs` must be writable (log, heartbeat file and `apns-provider-token`, the APNs provider token
+  kept for 50 minutes across cron runs, mode 0600; §4.15 "The senders").
 - **Verified on the server on 2026-11-21** (temporary probe page, deleted afterwards):
   - `REMOTE_ADDR` is the visitor's own address (IPv4 or IPv6), not a proxy. The rate limits can rely on it.
   - The web PHP runs as `cgi-fcgi` and has **no `fastcgi_finish_request()`**: a request that keeps working
@@ -1636,7 +1743,8 @@ Verified on the server on 2026-11-17. Details are in the git-ignored `server.inf
 - **Still to verify before the first release:** `SELECT @@innodb_snapshot_isolation` on the production database (the code is correct with it
   on or off, but the local and CI database should match production).
 - **The release must ship** `backend/templates/` and `backend/config/rules/` next to `src/`, and
-  `shared/config/local.php` needs the consent version keys.
+  `shared/config/local.php` needs the consent version keys. It may have the optional `push` section
+  (§4.15 "The senders"); a platform without it sends no notifications, which `/health` shows.
 - **Server facts:** Debian 12 ARM64. PHP 8.1–8.4 CLI (`php` = 8.3, so always call `php8.4` explicitly) with
   Argon2id, sodium, gmp, bcmath, intl, pdo_mysql, OPcache, APCu and curl with HTTP/2. Web PHP:
   memory_limit 512M, max_execution_time 360 s. rsync, git and the MariaDB 10.11 client are present. Node 18 (EOL)

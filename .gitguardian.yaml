@@ -1,0 +1,9 @@
+# Secret scanning (ggshield). One value is ignored, by its fingerprint, and nothing else: no path, no detector.
+version: 2
+secret:
+  ignored_matches:
+    # The "authentication secret" of the worked example in RFC 8291, section 5 (a published test vector, used
+    # in backend/tests/Unit/Infrastructure/Push/WebPushEncryptionTest.php to check the encryption against the
+    # RFC). Decided by the owner on 2026-12-02.
+    - name: RFC 8291 example authentication secret (public test vector)
+      match: f336863acb4ddaaede09cbe381649a1be18f77ab92a60b562792504e4adad517

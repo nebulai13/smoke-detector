@@ -51,6 +51,18 @@ final readonly class SettingsTable
     }
 
     /**
+     * A nested section that may be left out. When the key is there, its value is checked as by section().
+     *
+     * @param list<string> $keys No other key may be present in the nested section.
+     *
+     * @return self|null Null when the key is absent.
+     */
+    public function optionalSection(string $key, array $keys): ?self
+    {
+        return array_key_exists($key, $this->values) ? $this->section($key, $keys) : null;
+    }
+
+    /**
      * A text value that is present and not empty.
      */
     public function string(string $key): string

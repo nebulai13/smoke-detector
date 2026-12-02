@@ -1,7 +1,7 @@
 # Handoff
 
 Written on 1 December 2026 and brought up to date on 2 December 2026 (early afternoon, Vienna time), on
-the branch `build/step-7-outbox`. It describes the state of the work so that
+the branch `build/step-7-senders`. It describes the state of the work so that
 somebody else (or a later session) can continue. `docs/SRS.md` says what the app must do, `docs/HLD.md` how it
 is built; the build plan is HLD §10.
 
@@ -14,19 +14,23 @@ is built; the build plan is HLD §10.
   - Step 6: badges, health milestones (own view, and for friends by each user's sharing setting), the activity
     feed, reactions, nudges.
   - After step 6: the plan can name the day of the last session before joining (`lastSessionBefore`).
-- **Checks on this branch** at the last run: about 4,010 backend tests pass, PHPStan at the strictest level
-  is clean, mutation testing passes its 99 % gate, the web client's 70 tests pass and its API types match the
+- **Checks on this branch** at the last run: 4,245 backend tests pass, PHPStan at the strictest level is
+  clean, mutation testing passes its 99 % gate, the web client's 70 tests pass and its API types match the
   contract. Every must-have requirement except FR-GAME-07 (a client setting) is named by a test.
 - **Step 7, part 1 (devices and notification settings): done and merged** (pull request #21).
-- **Step 7, part 2, without the senders: done on this branch.** The owner confirmed the proposal in HLD §4.15
-  and its three questions on 2 December. Built: the table `notifications_outbox`, the rules of sending
-  (`SendNotifications`), the texts in German and English (`backend/templates/notifications/`),
-  `notifications:send` as a step of the cron job, export and erasure. **No platform has a sender yet, and
-  nothing writes notifications yet (part 3): the cron step runs and finds nothing.** See
-  `reports/build-step-7-outbox.*.md`.
-- **Step 7, part 2, the senders: not started.** `ApnsSender`, `FcmSender`, `WebPushSender` behind
-  `Application\Notification\PushSender`, tested against a fake HTTP client, and `GET /health` saying which
-  platforms can send (HLD §4.15 "The senders", "Where the server connects").
+- **Step 7, part 2 without the senders: done and merged** (pull request #25): the table
+  `notifications_outbox`, the rules of sending, the texts in German and English, `notifications:send` as a
+  step of the cron job, export and erasure.
+- **Step 7, part 2, the senders: done on this branch, not pushed.** `ApnsSender`, `FcmSender` and
+  `WebPushSender` in `backend/src/Infrastructure/Push/`, tested against a fake network; the Web Push
+  encryption (RFC 8291) on PHP's OpenSSL, tested with the example of the standard; the check that a Web Push
+  endpoint leads to the public internet; push credentials as an optional section `push` of the settings file
+  (documented in `backend/config/settings.example.php`); `GET /health` says which platforms have
+  credentials. **The push waits for the owner:** `ggshield` reports the example value of the standard in
+  `WebPushEncryptionTest.php` as a secret (it is public and protects nothing). See
+  `reports/build-step-7-senders.*.md`.
+- **Nothing writes notifications yet** (part 3), so the cron step runs and finds nothing. **No real
+  delivery was ever tried:** that needs the credentials and the server of the first deployment.
 - **Other work of 2 December, all merged into `main`:** #17 (an unknown stored `milestone_sharing` value is
   read as `private`), #18 (two dependency advisories), #19 (two follow-ups in the plan use case), #20, #23,
   #24 (accounts and progress of friends and accounts of blocked users in one query each), #22 (an index on
@@ -47,7 +51,7 @@ In the order they were planned:
    (`GET/PUT /me/notification-settings`), as designed in HLD §4.15. Built against fake push services.
 3. **A switch to stay out of friends' feeds** ("show my achievements in my friends' feed", on by default).
    Decided by the owner; HLD §4.12 "Known limits". It fits the settings work of step 7, part 1.
-4. (Done except the senders, branch `build/step-7-outbox`.) **Step 7, part 2:** the notifications outbox, the cron step that sends, and the senders for APNs, FCM and
+4. (Done; the senders on the branch `build/step-7-senders`.) **Step 7, part 2:** the notifications outbox, the cron step that sends, and the senders for APNs, FCM and
    Web Push (tested against fakes), with quiet hours.
 5. **Step 7, part 3:** the events that write notifications: check-in reminder, streak at risk, duel
    invitation, start and result, overtaken in a league, reaction or nudge received, badge earned.
@@ -82,12 +86,12 @@ Waiting for the owner, not for code:
 For whoever continues:
 
 1. Read `docs/HLD.md` §4.15, both parts.
-2. Build the three senders (open task 4), tests first: one implementation of `PushSender` per platform
-   behind an HTTP client that tests replace by a fake; the check of a Web Push endpoint's address before the
-   connection; the credentials in the settings (secrets: ask first); `GET /health`. What can only be found out
-   on the server is listed in HLD §4.15 "To be found out with the first deployment".
-3. Then part 3: the events that write notifications. Each writes its row in the transaction of what causes
-   it, with `expires_at` as the table of lifetimes in HLD §4.15 says.
+2. Once the owner has decided about the finding of `ggshield`: push `build/step-7-senders`, open its pull
+   request, run the Copilot audit, merge when CI is green.
+3. Part 3 (open task 5): the events that write notifications. Each writes its row in the transaction of
+   what causes it (`NotificationOutbox::add`), with the ids its type names (`NotificationType::params()`)
+   and `expires_at` as the table of lifetimes in HLD §4.15 says. The check-in reminder and "streak at risk"
+   need a cron step of their own that finds the users whose local time has come.
 4. Work contract-first and test-first as every earlier slice did (the roles are in
    `instructions/meta.instructions`).
 5. Before a push: `make check`, `make web-check`, `ggshield secret scan repo .`.
@@ -126,4 +130,8 @@ For whoever continues:
 - **Usage limits are read from `~/.claude/usage.json`** on this machine (the path in
   `instructions/meta.instructions` is the Mac's).
 - **Push services are not connected.** Step 7 is built against fakes; real delivery can only be checked with
-  the credentials of the first deployment.
+  the credentials of the first deployment. The production settings file then gets the optional section
+  `push`; a platform without its part gets nothing, and `GET /health` shows which have one.
+- **A device is removed only on an answer that can only mean "the app is gone from it"** (APNs 410, FCM 404
+  `UNREGISTERED`, Web Push 404 or 410, an endpoint that points into a private network). Everything a wrong
+  setting or a network that is down can cause is a failed try.
