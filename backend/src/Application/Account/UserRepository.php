@@ -18,7 +18,7 @@ interface UserRepository
      *
      * @param list<UserId> $ids
      *
-     * @return array<string, User> By user id, in the order of the ids: only the accounts that exist,
+     * @return array<string, User> By user id, sorted by id whatever the order they were asked in: only the accounts that exist,
      *                             each once however often it was asked for.
      */
     public function findAll(array $ids): array;
