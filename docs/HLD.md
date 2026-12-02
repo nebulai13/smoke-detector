@@ -1088,8 +1088,9 @@ may see, the newest first.
   level), so entries next to each other are probably from the same day, and a level next to a duel entry
   probably came from the XP of that duel.
 - The accounts of the friends are read in one query, here and in the friend list
-  (`UserRepository::findAll`), however many friends there are. Other reads per friend may remain: to
-  settle with the pilot's numbers.
+  (`UserRepository::findAll`), however many friends there are, and so is their stored progress in the
+  friend list (`ProgressRecords::findAll`). Other reads per friend may remain: to settle with the pilot's
+  numbers.
 - **A level entry after a new rule version** could be written or left out by the first reward under it, if
   the level thresholds changed: the reward compares with the stored level. To settle with the first new
   rule version (§4.6).

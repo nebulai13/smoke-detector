@@ -15,6 +15,7 @@ use SmokeDetector\Application\Settings\Settings;
 use SmokeDetector\Domain\Badge\Badge;
 use SmokeDetector\Domain\Recovery\HealthMilestone;
 use SmokeDetector\Domain\Recovery\MilestoneSharing;
+use SmokeDetector\Tests\Support\Fake\CountingProgressRecords;
 use SmokeDetector\Tests\Support\Fake\CountingUserRepository;
 use SmokeDetector\Tests\Support\TestData;
 use SmokeDetector\Tests\Unit\Application\FriendsUseCaseTestCase;
@@ -66,6 +67,32 @@ final class FriendListTest extends FriendsUseCaseTestCase
         self::assertSame([22, 6, 6], [count($overview->friends), count($overview->outgoing), count($overview->incoming)]);
         self::assertSame($readsWithFour, $counting->reads() - $before);
         self::assertLessThanOrEqual(2, $readsWithFour);
+    }
+
+    public function test_NFR_01_the_progress_of_the_friends_is_not_read_one_by_one(): void
+    {
+        $counting = new CountingProgressRecords($this->progressRecords);
+        $list = new FriendList($this->transactions, $this->users, $this->friendLinks, $counting, $this->endDuels(), $this->badgeRecords, $this->milestoneRecords, $this->userSettings);
+        $anna = $this->givenNamed('Anna');
+        $this->givenFriendsMore($anna, 2);
+
+        $before = $counting->reads();
+        self::assertCount(2, $list->show($anna->id)->friends);
+        $readsWithTwo = $counting->reads() - $before;
+
+        $this->givenFriendsMore($anna, 30);
+        $this->givenOutgoingMore($anna, 5);
+        $this->givenIncomingMore($anna, 5);
+        $before = $counting->reads();
+        self::assertCount(32, $list->show($anna->id)->friends);
+
+        // Against the database every read is a query: thirty friends more must not cost a single one more.
+        self::assertSame($readsWithTwo, $counting->reads() - $before);
+        self::assertLessThanOrEqual(1, $readsWithTwo);
+        // The progress of the friends only: somebody with an open request is not asked for, and neither is Anna.
+        $friends = array_map(static fn (FriendView $friend): string => $friend->user->userId->value, $list->show($anna->id)->friends);
+        sort($friends);
+        self::assertSame($friends, $counting->asked());
     }
 
     public function test_FR_FRND_03_friends_are_listed_by_name_with_their_aggregates(): void

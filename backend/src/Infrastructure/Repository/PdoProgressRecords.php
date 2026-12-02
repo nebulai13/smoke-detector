@@ -23,16 +23,42 @@ final readonly class PdoProgressRecords implements ProgressRecords
     {
     }
 
+    private const string SELECT = 'SELECT user_id, check_in_current, check_in_longest, under_limit_current, under_limit_longest, '
+        . 'freezes_held, xp_total, level, next_day, finalize_due_at, baseline_due_at FROM user_progress';
+
     public function find(UserId $userId): ?ProgressRecord
     {
-        $columns = $this->sql->row(
-            'SELECT user_id, check_in_current, check_in_longest, under_limit_current, under_limit_longest, freezes_held, '
-            . 'xp_total, level, next_day, finalize_due_at, baseline_due_at FROM user_progress WHERE user_id = ?',
-            [$userId->value],
-        );
-        if ($columns === null) {
-            return null;
+        $columns = $this->sql->row(self::SELECT . ' WHERE user_id = ?', [$userId->value]);
+
+        return $columns === null ? null : self::fromRow($columns);
+    }
+
+    public function findAll(array $userIds): array
+    {
+        if ($userIds === []) {
+            return [];
         }
+        // Each once in the query, however often it was asked for.
+        $values = array_values(array_unique(array_map(static fn (UserId $id): string => $id->value, $userIds)));
+        $found = [];
+        $rows = $this->sql->rows(
+            self::SELECT . ' WHERE user_id IN (' . implode(', ', array_fill(0, count($values), '?')) . ')',
+            $values,
+        );
+        foreach ($rows as $columns) {
+            $record = self::fromRow($columns);
+            $found[$record->userId->value] = $record;
+        }
+        ksort($found);
+
+        return $found;
+    }
+
+    /**
+     * @param array<string, mixed> $columns
+     */
+    private static function fromRow(array $columns): ProgressRecord
+    {
         $row = new Row($columns);
 
         return new ProgressRecord(

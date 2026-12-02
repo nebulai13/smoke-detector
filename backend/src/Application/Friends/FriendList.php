@@ -44,7 +44,7 @@ final readonly class FriendList
             $incoming = [];
             $outgoing = [];
             $links = $this->links->ofUser($userId);
-            // The badges, health milestones and settings of all friends in one read each. Somebody
+            // The badges, health milestones, settings and progress of all friends in one read each. Somebody
             // with an open request is not asked for.
             $friendIds = [];
             $otherIds = [];
@@ -58,6 +58,8 @@ final readonly class FriendList
             $milestones = $this->milestones->reachedBy($friendIds);
             // Each friend's own setting decides what of the milestones the user sees.
             $settings = $this->settings->findAll($friendIds);
+            // The stored progress, never the projection: a friend's open days are the friend's own business.
+            $progress = $this->progress->findAll($friendIds);
             // The accounts of everybody on the list, open requests included, in one read.
             $accounts = $this->users->findAll($otherIds);
             foreach ($links as $link) {
@@ -67,11 +69,10 @@ final readonly class FriendList
                     continue;
                 }
                 if ($link->acceptedAt !== null) {
-                    // The stored progress, never the projection: a friend's open days are the friend's own business.
                     $friends[] = FriendView::of(
                         $other,
                         $link->acceptedAt,
-                        $this->progress->find($otherId),
+                        $progress[$otherId->value] ?? null,
                         $badges[$otherId->value] ?? [],
                         $milestones[$otherId->value] ?? [],
                         $settings[$otherId->value]->milestoneSharing,
