@@ -31,7 +31,7 @@ final class ExportTest extends HttpTestCase
             [
                 'formatVersion', 'exportedAt', 'profile', 'consents', 'plan', 'planHistory', 'baselineHistory', 'timeZoneHistory', 'smokeLogs', 'days',
                 'progress', 'xpEvents', 'sessions', 'mailLinks', 'queuedMails', 'friends', 'blockedUsers', 'duels', 'leagueResults', 'badges',
-                'healthMilestones', 'settings', 'reactionsSent', 'feedEvents', 'nudgesSent', 'nudgesReceived',
+                'healthMilestones', 'settings', 'reactionsSent', 'feedEvents', 'nudgesSent', 'nudgesReceived', 'devices', 'notificationSettings',
             ],
             array_keys($export),
         );
@@ -177,11 +177,18 @@ final class ExportTest extends HttpTestCase
         $lists = ['consents', 'planHistory', 'baselineHistory', 'timeZoneHistory', 'smokeLogs', 'days', 'xpEvents', 'sessions', 'mailLinks', 'queuedMails', 'friends', 'blockedUsers', 'duels', 'leagueResults', 'badges', 'healthMilestones'];
         // No plan and no progress before the onboarding, and no invite code before the first look at it.
         // The settings are always there: who never chose has the defaults.
-        self::assertSame(['formatVersion', 'exportedAt', 'profile', ...$lists, 'settings', 'reactionsSent', 'feedEvents', 'nudgesSent', 'nudgesReceived'], array_keys($export));
-        foreach ([...$lists, 'reactionsSent', 'feedEvents', 'nudgesSent', 'nudgesReceived'] as $member) {
+        self::assertSame(['formatVersion', 'exportedAt', 'profile', ...$lists, 'settings', 'reactionsSent', 'feedEvents', 'nudgesSent', 'nudgesReceived', 'devices', 'notificationSettings'], array_keys($export));
+        foreach ([...$lists, 'reactionsSent', 'feedEvents', 'nudgesSent', 'nudgesReceived', 'devices'] as $member) {
             self::assertSame([], $export[$member], $member);
         }
         self::assertSame(['milestoneSharing' => 'from_two_weeks'], $export['settings']);
+        self::assertSame(
+            [
+                'checkInReminder' => true, 'reminderTime' => '20:00', 'streakAtRisk' => true, 'duels' => true, 'leagues' => true,
+                'reactions' => true, 'nudges' => true, 'badges' => true, 'quietHours' => ['from' => '22:00', 'until' => '08:00'],
+            ],
+            $export['notificationSettings'],
+        );
     }
 
     public function test_FR_ACC_07_the_export_holds_the_data_of_the_user_of_the_token_and_of_nobody_else(): void
