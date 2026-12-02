@@ -37,10 +37,11 @@ interface SyncServer {
 
 /**
  * `POST /logs/sync` accepts everything and keeps count like the server: a log adds its count to today, a
- * deletion takes one away, and the dashboard answers with the same day from then on.
+ * deletion takes the log's count away again, and the dashboard answers with the same day from then on.
  */
 function givenLogsAreAccepted(signedIn: SignedIn, start: Day = day()): SyncServer {
   const items: SentItem[] = [];
+  const stored = new Map<string, number>();
   let requests = 0;
   let today = start;
   server.use(
@@ -49,7 +50,10 @@ function givenLogsAreAccepted(signedIn: SignedIn, start: Day = day()): SyncServe
       const body = (await request.json()) as { items: SentItem[] };
       for (const item of body.items) {
         items.push(item);
-        const count = today.count + (item.deleted === true ? -1 : (item.count ?? 0));
+        // A deletion takes away what the server has of that log: nothing, when the log never arrived.
+        const change = item.deleted === true ? -(stored.get(item.id) ?? 0) : (item.count ?? 0) - (stored.get(item.id) ?? 0);
+        stored.set(item.id, item.deleted === true ? 0 : (item.count ?? 0));
+        const count = today.count + change;
         today = { ...today, count, remaining: Math.max(0, today.limit - count) };
       }
       signedIn.setDashboard({ today, progress: progress() });
@@ -71,7 +75,7 @@ const logButton = (product = 'Cigarette') => screen.getByRole('button', { name: 
 async function open(given: Parameters<typeof givenSomebodyIsSignedIn>[0] = {}) {
   const signedIn = givenSomebodyIsSignedIn(given);
   const app = renderApp('/');
-  await screen.findByRole('region', { name: 'Today’s count' });
+  await screen.findByRole('region', { name: signedIn.me.locale === 'de' ? 'Heutiger Stand' : 'Today’s count' });
 
   return { app, signedIn };
 }
@@ -313,7 +317,9 @@ describe('the dashboard', () => {
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
   });
 
-  it('FR-LOG-03: a log that never went out is taken back without telling the server', async () => {
+  it('FR-LOG-03: a log whose sending failed is taken back with a deletion, because the request may have arrived', async () => {
+    // HLD §6.1: a log counts as sent from the moment its batch leaves. The click tried to send it, so the
+    // server may have it: taking it back must tell the server.
     const { app, signedIn } = await open();
     givenNoConnectionForLogs();
     await app.user.click(logButton());
@@ -322,13 +328,20 @@ describe('the dashboard', () => {
     await app.user.click(screen.getByRole('button', { name: 'Undo' }));
 
     await waitFor(() => {
+      expect(today()).toHaveTextContent('3 of 5');
+    });
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+    const sync = givenLogsAreAccepted(signedIn);
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => {
+      expect(sync.items).toHaveLength(1);
+    });
+    // The deletion alone: the log it replaces in the outbox is never sent again.
+    expect(sync.items[0]).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/) as string, deleted: true });
+    await waitFor(() => {
       expect(screen.queryByText(/waiting to be sent/)).not.toBeInTheDocument();
     });
     expect(today()).toHaveTextContent('3 of 5');
-    const sync = givenLogsAreAccepted(signedIn);
-    window.dispatchEvent(new Event('online'));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(sync.items).toEqual([]);
   });
 
   it.each([
