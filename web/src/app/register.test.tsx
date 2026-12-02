@@ -49,8 +49,12 @@ describe('the registration', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Look into your inbox' })).toBeInTheDocument();
     // Whether or not the address had an account already: the same words (the server's rule).
-    expect(screen.getByText(/anna@example\.org/)).toBeInTheDocument();
+    // Not "we have sent": the mail is queued and goes out a minute or two later.
+    expect(screen.getByText('A mail to anna@example.org is on its way. It can take a minute or two.')).toBeInTheDocument();
     expect(screen.getByText(/link is valid for 24 hours/i)).toBeInTheDocument();
+    expect(screen.getByText(/asks for the password you just chose/i)).toBeInTheDocument();
+    // Sending again is not the first thing to do about an empty inbox: it is not on the screen yet.
+    expect(screen.queryByRole('button', { name: 'Send the link again' })).not.toBeInTheDocument();
     expect(registered.bodies).toHaveLength(1);
     expect(registered.bodies[0]).toEqual({
       email: 'anna@example.org',
@@ -193,9 +197,12 @@ describe('the registration', () => {
     await fillIn(app);
     await app.user.click(screen.getByRole('button', { name: 'Create my account' }));
 
-    await app.user.click(await screen.findByRole('button', { name: 'Send the link again' }));
+    await app.user.click(await screen.findByRole('button', { name: 'Nothing arrived?' }));
+    // What it costs, before it is done.
+    expect(screen.getByText(/every new link makes the earlier one stop working/i)).toBeInTheDocument();
+    await app.user.click(screen.getByRole('button', { name: 'Send the link again' }));
 
-    expect(await screen.findByRole('status')).toHaveTextContent('A new link is on its way. The older one does not work any more.');
+    expect(await screen.findByRole('status')).toHaveTextContent('A new link is on its way. It can take a minute or two. The earlier one does not work any more.');
     expect(resent.bodies).toEqual([{ email: 'anna@example.org' }]);
   });
 

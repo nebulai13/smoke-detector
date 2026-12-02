@@ -84,7 +84,7 @@ describe('the login screen', () => {
 
     await app.user.click(await screen.findByRole('button', { name: 'Send the confirmation link again' }));
 
-    expect(await screen.findByRole('status')).toHaveTextContent('If a registration is waiting for this address, a new link is on its way.');
+    expect(await screen.findByRole('status')).toHaveTextContent('If a registration is waiting for this address, a new link is on its way. It can take a minute or two.');
     expect(resend.bodies).toEqual([{ email: 'anna@example.org' }]);
   });
 
@@ -95,7 +95,47 @@ describe('the login screen', () => {
     await fillIn(app);
     await app.user.click(screen.getByRole('button', { name: 'Log in' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Too many attempts. Try again in 9 minutes.');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Too many attempts. Try again in 9 minutes.');
+    // Up to a quarter of an hour it is this device that guessed too often: nothing else to offer.
+    expect(alert).not.toHaveTextContent(/reset/i);
+  });
+
+  it('FR-ACC-04: a wait of more than a quarter of an hour means the address is locked for everybody, and the reset is offered', async () => {
+    server.use(http.post(`${BASE}/auth/login`, () => problem(429, 'rate_limited', {}, { 'Retry-After': '901' })));
+    const app = renderApp('/login');
+
+    await fillIn(app);
+    await app.user.click(screen.getByRole('button', { name: 'Log in' }));
+
+    // Somebody guessed from many places. A password reset clears that count (the contract's note).
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many attempts. Try again in 16 minutes, or set a new password.');
+    await app.user.click(screen.getByRole('link', { name: 'Set a new password' }));
+    expect(app.where()).toBe('/forgot-password');
+  });
+
+  it('NFR-09: a problem that belongs to no field is where the screen reader and the keyboard are next', async () => {
+    server.use(http.post(`${BASE}/auth/login`, () => problem(401, 'invalid_credentials')));
+    const app = renderApp('/login');
+
+    await fillIn(app);
+    await app.user.click(screen.getByRole('button', { name: 'Log in' }));
+
+    // The button was disabled while the answer was on its way: the focus must not be lost with it.
+    expect(await screen.findByRole('alert')).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Log in' })).toBeEnabled();
+  });
+
+  it('NFR-09: each screen has a title of its own and takes the focus to its heading', async () => {
+    const app = renderApp('/login');
+
+    await screen.findByRole('heading', { level: 1, name: 'Log in' });
+    expect(document.title).toBe('Log in · Smoke Detector');
+
+    await app.user.click(screen.getByRole('link', { name: 'Create an account' }));
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Create an account' })).toHaveFocus();
+    expect(document.title).toBe('Create an account · Smoke Detector');
   });
 
   it('a connection that fails says so, and the form can be sent again', async () => {
@@ -141,6 +181,7 @@ describe('the login screen', () => {
       expect(email).toBeInvalid();
     });
     expect(email).toHaveAccessibleDescription('This is not an e-mail address.');
+    expect(email).toHaveFocus();
     // Never the developer's text of the server.
     expect(document.body).not.toHaveTextContent('The server says');
   });

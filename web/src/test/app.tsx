@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { MemoryRouter, useLocation } from 'react-router';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 
 import { AppShell } from '@/app/AppShell';
 import { createServices, type Services } from '@/app/services';
@@ -42,9 +42,21 @@ export function recorded<T = unknown>(): { bodies: T[]; note: (request: Request)
 
 function Where() {
   const location = useLocation();
+  const navigate = useNavigate();
 
   // A div, not an output: an output has the role "status" and would be found by the tests that look for one.
-  return <div data-testid="where">{`${location.pathname}${location.search}`}</div>;
+  // Hidden from the tests' queries by role, like the back button of the browser, which is not in the page.
+  return (
+    <div aria-hidden="true">
+      <div data-testid="where">{`${location.pathname}${location.search}`}</div>
+      <span
+        data-testid="back"
+        onClick={() => {
+          void navigate(-1);
+        }}
+      />
+    </div>
+  );
 }
 
 export interface RenderedApp {
@@ -52,6 +64,8 @@ export interface RenderedApp {
   services: Services;
   /** The path and query the app is at now. */
   where: () => string;
+  /** The back button of the browser. */
+  back: () => Promise<void>;
 }
 
 export function renderApp(path: string, options: { language?: 'de' | 'en' } = {}): RenderedApp {
@@ -63,9 +77,12 @@ export function renderApp(path: string, options: { language?: 'de' | 'en' } = {}
     </MemoryRouter>,
   );
 
+  const user = userEvent.setup();
+
   return {
-    user: userEvent.setup(),
+    user,
     services,
     where: () => view.getByTestId('where').textContent ?? '',
+    back: () => user.click(view.getByTestId('back')),
   };
 }

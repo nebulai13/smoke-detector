@@ -27,11 +27,21 @@ describe('asking for a password reset', () => {
     await app.user.type(await screen.findByLabelText('E-mail address'), 'anna@example.org');
     await app.user.click(screen.getByRole('button', { name: 'Send the link' }));
 
-    expect(await screen.findByRole('status')).toHaveTextContent('If this address has an account, a link to set a new password is on its way. It is valid for one hour.');
+    // Not "we have sent": the mail is queued, and for an address without an account there is none.
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'If this address has an account, a mail with a link to set a new password is on its way. It can take a minute or two. The link is valid for one hour.',
+    );
     expect(asked.bodies).toEqual([{ email: 'anna@example.org' }]);
-    // The form is gone: sending it again would only use up the limit.
+    // The form is gone: asking again is not the first thing to do about an empty inbox.
     expect(screen.queryByRole('button', { name: 'Send the link' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to the login' })).toHaveAttribute('href', '/login');
+
+    // It is offered all the same, with what it costs, and the address is still there.
+    await app.user.click(screen.getByRole('button', { name: 'Nothing arrived?' }));
+    expect(screen.getByText(/every new link makes the earlier one stop working/i)).toBeInTheDocument();
+    await app.user.click(screen.getByRole('button', { name: 'Ask again' }));
+    expect(screen.getByLabelText('E-mail address')).toHaveValue('anna@example.org');
+    expect(screen.getByRole('button', { name: 'Send the link' })).toBeInTheDocument();
   });
 
   it('FR-ACC-05: too many requests say how long to wait', async () => {
@@ -123,9 +133,28 @@ describe('the page behind the reset link', () => {
 
     await screen.findByLabelText('New password');
 
-    // Not in the history, not in a screenshot, not in what the browser offers to complete.
     await waitFor(() => {
       expect(app.where()).toBe('/reset-password');
     });
+    // Replaced, not added: the back button does not bring the token back.
+    await app.back();
+    expect(app.where()).not.toContain('token');
+  });
+
+  it('NFR-05: the token is out of the address bar before the app sends its first request', async () => {
+    let addressAtTheFirstRequest: string | undefined;
+    server.use(
+      http.post(`${BASE}/auth/refresh`, () => {
+        // The address of the page goes out with a request as its referrer, and into the log of a server.
+        addressAtTheFirstRequest ??= screen.getByTestId('where').textContent ?? '';
+
+        return problem(401, 'unauthorized');
+      }),
+    );
+
+    renderApp('/reset-password?token=the-token-of-the-link');
+
+    await screen.findByLabelText('New password');
+    expect(addressAtTheFirstRequest).toBe('/reset-password');
   });
 });
