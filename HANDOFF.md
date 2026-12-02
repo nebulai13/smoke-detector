@@ -33,6 +33,10 @@ is built; the build plan is HLD §10.
     Should be merged before #17.
   - `chore/plan-follow-ups` (local): the first two of the small follow-ups below, done.
   - `perf/friend-accounts-in-one-read` (local): the third of the small follow-ups below, done.
+  - `perf/friend-progress-in-one-read` and `perf/blocked-accounts-in-one-read` (local, both stacked on
+    `perf/friend-accounts-in-one-read`): the progress of the friends and the accounts of blocked users in one
+    query. **Not on the plan and not asked for by the owner:** started on the orchestrator session's reading
+    of the owner's standing instruction to keep working. The owner may drop them.
   - Each has its report in `reports/` and a Sonnet audit without a high-severity finding.
 - **Web client:** the core without screens exists (`web/src/core`, HLD §6.1). No screens yet.
 - **iOS and Android clients:** not started.
@@ -62,8 +66,8 @@ In the order they were planned:
    - (Done, `chore/plan-follow-ups`.) `SavePlan` checks two errors in a different order on the onboarding and
      on a later change.
    - (Done, `perf/friend-accounts-in-one-read`.) The account rows of friends are read one by one in the friend
-     list and the feed. Still one by one: the progress of each friend in the friend list, and the accounts in
-     the list of blocked users.
+     list and the feed. The progress of each friend and the accounts in the list of blocked users followed on
+     two more branches (see "Status").
    - The log queries of the health milestones read all logs of a user; an index by time would need a
      migration of `smoke_logs`.
 
