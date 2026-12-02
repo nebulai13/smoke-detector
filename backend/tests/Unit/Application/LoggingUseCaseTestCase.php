@@ -11,6 +11,8 @@ use SmokeDetector\Application\Account\User;
 use SmokeDetector\Application\Badge\AwardBadges;
 use SmokeDetector\Application\Badge\AwardedBadge;
 use SmokeDetector\Application\Competition\LeagueScores;
+use SmokeDetector\Application\Competition\NoticeOvertakes;
+use SmokeDetector\Application\Friends\FriendLinks;
 use SmokeDetector\Application\Day\CheckIn;
 use SmokeDetector\Application\Day\DayRecord;
 use SmokeDetector\Application\Day\DayResult;
@@ -41,7 +43,9 @@ use SmokeDetector\Tests\Support\Fake\SequenceFeedIds;
 use SmokeDetector\Tests\Support\Fake\SequentialIdGenerator;
 use SmokeDetector\Tests\Support\InMemory\InMemoryDuels;
 use SmokeDetector\Tests\Support\InMemory\InMemoryFeedEvents;
+use SmokeDetector\Tests\Support\InMemory\InMemoryFriendLinks;
 use SmokeDetector\Tests\Support\InMemory\InMemoryLeagueResults;
+use SmokeDetector\Tests\Support\InMemory\InMemoryLeagueStandings;
 use SmokeDetector\Tests\Support\InMemory\InMemoryMilestoneRecords;
 use SmokeDetector\Tests\Support\InMemory\InMemoryNotificationOutbox;
 use SmokeDetector\Tests\Support\InMemory\InMemoryNudges;
@@ -75,6 +79,7 @@ abstract class LoggingUseCaseTestCase extends AccountUseCaseTestCase
     /** Here and not with the duel tests: the badges of the duels are awarded from what is stored of them. */
     protected InMemoryDuels $duels;
     protected InMemoryNotificationOutbox $notifications;
+    protected InMemoryLeagueStandings $leagueStandings;
     /** Of their own: the ids of duels and awards in the tests stay what they were. */
     protected SequentialIdGenerator $notificationIds;
 
@@ -94,6 +99,7 @@ abstract class LoggingUseCaseTestCase extends AccountUseCaseTestCase
         $this->nudges = new InMemoryNudges($this->transactions);
         $this->duels = new InMemoryDuels($this->progressRecords, $this->transactions);
         $this->notifications = new InMemoryNotificationOutbox($this->transactions);
+        $this->leagueStandings = new InMemoryLeagueStandings($this->transactions);
         $this->notificationIds = new SequentialIdGenerator();
     }
 
@@ -135,6 +141,24 @@ abstract class LoggingUseCaseTestCase extends AccountUseCaseTestCase
             $this->awardBadges(),
             new AwardMilestones($this->milestoneRecords, $this->smokeLogs, $this->dayRecords, $this->publishToFeed()),
             $this->publishToFeed(),
+            $this->noticeOvertakes(),
+        );
+    }
+
+    /**
+     * What tells a user that a friend moved ahead of them in the weekly league (HLD §4.15 "Part 3c"). Here
+     * nobody has friends; the test cases with friends hand theirs in.
+     */
+    protected function noticeOvertakes(?FriendLinks $links = null): NoticeOvertakes
+    {
+        return new NoticeOvertakes(
+            $links ?? new InMemoryFriendLinks($this->transactions),
+            $this->calendars(),
+            $this->dayRecords,
+            $this->progressRecords,
+            $this->leagueResults,
+            $this->leagueStandings,
+            $this->queueNotifications(),
         );
     }
 
