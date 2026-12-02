@@ -288,8 +288,8 @@ final class SendNotificationsTest extends TestCase
     {
         $this->clock->travelTo(TestData::time('2026-11-17 21:30:00'));
         $this->given(
-            // A reminder is worth sending until the end of the local day: 23:00 UTC. The quiet hours end at 07:00 UTC.
-            TestData::queuedNotification(10, type: NotificationType::CheckInReminder, createdAt: '2026-11-17 19:00:00', expiresAt: '2026-11-17 23:00:00'),
+            // "Streak at risk" is worth sending until the end of the local day: 23:00 UTC. The quiet hours end at 07:00 UTC.
+            TestData::queuedNotification(10, type: NotificationType::StreakAtRisk, createdAt: '2026-11-17 19:00:00', expiresAt: '2026-11-17 23:00:00'),
             // Worth sending until exactly the moment the quiet hours end: too old then.
             TestData::queuedNotification(11, createdAt: '2026-11-17 19:00:01', expiresAt: '2026-11-18 07:00:00'),
             TestData::queuedNotification(12, createdAt: '2026-11-17 19:00:02', expiresAt: '2026-11-18 07:00:01'),
@@ -299,6 +299,40 @@ final class SendNotificationsTest extends TestCase
 
         self::assertSame([TestData::uuid(12)], array_map(static fn (QueuedNotification $notification): string => $notification->id, $this->outbox->all()));
         self::assertSame([], $this->allAttempts());
+    }
+
+    public function test_FR_NOTIF_03_the_check_in_reminder_is_the_one_notification_the_quiet_hours_do_not_hold_back(): void
+    {
+        // Decided by the owner on 2026-12-02: the user chose its time themself. A reminder at 23:00 with quiet
+        // hours from 22:00 would otherwise never come: it is worth sending only until the end of the day.
+        $this->clock->travelTo(TestData::time('2026-11-17 22:00:00'));
+        $this->given(TestData::queuedNotification(10, type: NotificationType::CheckInReminder, createdAt: '2026-11-17 22:00:00', expiresAt: '2026-11-17 23:00:00'));
+
+        self::assertEquals(new NotificationSendReport(sent: 1), $this->sender()->execute());
+
+        self::assertSame([], $this->outbox->all());
+    }
+
+    #[DataProvider('typesTheQuietHoursHoldBack')]
+    public function test_FR_NOTIF_03_every_other_type_waits_for_the_end_of_the_quiet_hours(NotificationType $type): void
+    {
+        // 23:00 in Berlin, quiet since 22:00 (the default of the settings).
+        $this->clock->travelTo(TestData::time('2026-11-17 22:00:00'));
+        $this->given(TestData::queuedNotification(10, type: $type, createdAt: '2026-11-17 22:00:00', expiresAt: '2026-11-19 22:00:00'));
+
+        self::assertEquals(new NotificationSendReport(deferred: 1), $this->sender()->execute());
+    }
+
+    /**
+     * @return iterable<string, array{NotificationType}>
+     */
+    public static function typesTheQuietHoursHoldBack(): iterable
+    {
+        foreach (NotificationType::cases() as $type) {
+            if ($type !== NotificationType::CheckInReminder) {
+                yield $type->value => [$type];
+            }
+        }
     }
 
     public function test_FR_NOTIF_01_a_notification_for_a_user_without_a_device_is_deleted(): void
