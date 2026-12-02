@@ -547,7 +547,7 @@ select.field__input {
   background: var(--gold);
 }
 
-/* A question that has to be answered before anything else (src/screens/dashboard/LogoutQuestion.tsx) */
+/* A question that has to be answered before anything else (src/ui/Question.tsx) */
 
 .dialog-backdrop {
   position: fixed;
