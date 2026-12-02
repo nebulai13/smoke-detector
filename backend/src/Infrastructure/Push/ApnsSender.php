@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmokeDetector\Infrastructure\Push;
 
+use DateTimeImmutable;
 use Firebase\JWT\JWT;
 use InvalidArgumentException;
 use JsonException;
@@ -15,12 +16,17 @@ use SmokeDetector\Application\Notification\PushResult;
 use SmokeDetector\Application\Notification\PushSender;
 use SmokeDetector\Domain\Notification\DevicePlatform;
 use SmokeDetector\Domain\Notification\PushToken;
+use Throwable;
 
 /**
  * Sends to iPhones through Apple's push service, APNs (HLD §4.15 "The senders"; FR-NOTIF-01, FR-NOTIF-04):
  * a POST over HTTP/2 to `/3/device/<token>`, authorized by a provider token (a JWT signed with ES256 by the
  * team's `.p8` key). Apple wants the same provider token for a while, neither one per message nor one older
- * than an hour: it is kept for 50 minutes, and dropped at once when Apple calls it expired.
+ * than an hour, and refuses a provider that comes with a new one more often than every 20 minutes: it is
+ * kept for 50 minutes, in this process and in ProviderTokens for the runs of the cron job that follow, and
+ * dropped at once when Apple calls it expired. A stored token is used only when it was made with the same
+ * key and team, is not from the future (a clock set back) and is younger than 50 minutes. A store that
+ * fails costs a new token, never a message.
  *
  * What an answer means: 200 delivered; 410 (the app is gone from the device) token gone; anything else
  * failed, tried again later. 400 `BadDeviceToken` is failed too: Apple says it also of a good token sent to
@@ -43,12 +49,15 @@ final class ApnsSender implements PushSender
         private readonly PushHttp $http,
         private readonly ClockInterface $clock,
         #[SensitiveParameter] private readonly ApnsCredentials $credentials,
+        private readonly ProviderTokens $providerTokens,
     ) {
     }
 
     /**
      * @throws UnusablePushCredentials When the `.p8` key is no P-256 private key: before Apple is asked.
      * @throws PushHttpFailed When Apple could not be reached (passed on as it is).
+     *
+     * @phpstan-impure It talks to Apple and keeps the provider token: two calls are two sends.
      */
     public function send(#[SensitiveParameter] PushToken $token, PushMessage $message): PushResult
     {
@@ -88,8 +97,13 @@ final class ApnsSender implements PushSender
             return PushResult::TokenGone;
         }
         if ($response->status === 403 && self::reason($response->body) === 'ExpiredProviderToken') {
-            // The server's clock may be off: the next message gets a token of its own.
+            // The server's clock may be off: the next message gets a token of its own, also in the next run.
             $this->providerToken = null;
+            try {
+                $this->providerTokens->forget();
+            } catch (Throwable) {
+                // Its age or its keyId may still keep it from being used; at worst one more failed try.
+            }
         }
 
         return PushResult::Failed;
@@ -98,12 +112,52 @@ final class ApnsSender implements PushSender
     private function providerToken(int $now): string
     {
         $key = $this->key ??= $this->loadKey();
-        if ($this->providerToken === null || $now - $this->providerTokenMadeAt >= self::PROVIDER_TOKEN_SECONDS) {
-            $this->providerToken = JWT::encode(['iss' => $this->credentials->teamId, 'iat' => $now], $key, 'ES256', $this->credentials->keyId);
-            $this->providerTokenMadeAt = $now;
+        if ($this->providerToken !== null && self::fresh($this->providerTokenMadeAt, $now)) {
+            return $this->providerToken;
+        }
+
+        $stored = $this->storedProviderToken();
+        if ($stored !== null
+            && $stored->keyId === $this->credentials->keyId
+            && $stored->teamId === $this->credentials->teamId
+            && self::fresh($stored->issuedAt->getTimestamp(), $now)) {
+            $this->providerToken = $stored->token;
+            $this->providerTokenMadeAt = $stored->issuedAt->getTimestamp();
+
+            return $this->providerToken;
+        }
+
+        $this->providerToken = JWT::encode(['iss' => $this->credentials->teamId, 'iat' => $now], $key, 'ES256', $this->credentials->keyId);
+        $this->providerTokenMadeAt = $now;
+        try {
+            $this->providerTokens->store(new ProviderToken(
+                $this->providerToken,
+                $this->credentials->keyId,
+                $this->credentials->teamId,
+                (new DateTimeImmutable('@0'))->setTimestamp($now),
+            ));
+        } catch (Throwable) {
+            // The next run makes a token of its own.
         }
 
         return $this->providerToken;
+    }
+
+    /**
+     * Neither from the future (a clock set back) nor 50 minutes old.
+     */
+    private static function fresh(int $madeAt, int $now): bool
+    {
+        return $madeAt <= $now && $now - $madeAt < self::PROVIDER_TOKEN_SECONDS;
+    }
+
+    private function storedProviderToken(): ?ProviderToken
+    {
+        try {
+            return $this->providerTokens->load();
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     private function loadKey(): OpenSSLAsymmetricKey

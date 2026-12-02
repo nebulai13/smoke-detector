@@ -127,11 +127,14 @@ return [
 
         // Browsers, through Web Push with a VAPID key pair (RFC 8292). Made once, for example with
         //   npx web-push generate-vapid-keys
-        // or with openssl:
+        // or with openssl (umask 077 first, so that the key file is readable by nobody else):
+        //   umask 077
         //   openssl ecparam -name prime256v1 -genkey -noout -out vapid.pem
         //   openssl ec -in vapid.pem -pubout -outform DER | tail -c 65 | base64 | tr '/+' '_-' | tr -d '=\n'
         //   openssl ec -in vapid.pem -outform DER | tail -c +8 | head -c 32 | base64 | tr '/+' '_-' | tr -d '=\n'
-        // (the first prints the public key, the second the private key; delete vapid.pem afterwards).
+        //   rm vapid.pem
+        // (the second line prints the public key, the third the private key; vapid.pem is deleted afterwards,
+        // the keys live in this file only).
         // The browsers subscribe with the public key: a new pair ends every subscription of the web app
         // until it subscribes again.
         'webPush' => [

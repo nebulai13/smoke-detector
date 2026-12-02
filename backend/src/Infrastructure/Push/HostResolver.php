@@ -11,7 +11,9 @@ namespace SmokeDetector\Infrastructure\Push;
 interface HostResolver
 {
     /**
-     * @return list<string> The IPv4 and IPv6 addresses of the host; empty when it does not resolve.
+     * @return list<string> The IPv4 and IPv6 addresses of the host; empty when the name has none.
+     *
+     * @throws HostLookupFailed When the lookup itself failed (no answer from the name server).
      */
     public function addresses(string $host): array;
 }

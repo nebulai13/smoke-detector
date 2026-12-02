@@ -8,7 +8,7 @@ use SensitiveParameter;
 
 /**
  * Base64url (RFC 4648 section 5), as Web Push writes keys: without padding when written, padding accepted
- * when read.
+ * when read. Nothing else is taken, not even a line break at the end.
  */
 final class Base64Url
 {
@@ -22,7 +22,7 @@ final class Base64Url
      */
     public static function decode(#[SensitiveParameter] string $text): ?string
     {
-        if (preg_match('/^[A-Za-z0-9_-]+={0,2}$/', $text) !== 1) {
+        if (preg_match('/\A[A-Za-z0-9_-]+={0,2}\z/', $text) !== 1) {
             return null;
         }
         $bytes = base64_decode(strtr($text, '-_', '+/'), true);

@@ -48,6 +48,8 @@ final class WebPushSender implements PushSender
     /**
      * @throws UnusablePushCredentials When the VAPID keys are no P-256 key pair: before anybody is asked.
      * @throws PushHttpFailed When the push service could not be reached (passed on as it is).
+     * @throws HostLookupFailed When the host of the endpoint could not be looked up: a failed try, the
+     *                          device stays (passed on as it is).
      */
     public function send(#[SensitiveParameter] PushToken $token, PushMessage $message): PushResult
     {
@@ -72,6 +74,7 @@ final class WebPushSender implements PushSender
         } catch (InvalidSubscriptionKeys) {
             return PushResult::TokenGone;
         }
+        // A lookup that fails is passed on: a failed try, not a refusal (PublicEndpoint).
         $address = $this->endpoints->addressOf($subscription['endpoint']);
         $host = parse_url($subscription['endpoint'], \PHP_URL_HOST);
         if ($address === null || !\is_string($host)) {

@@ -97,7 +97,9 @@ use SmokeDetector\Infrastructure\Push\CurlPushHttp;
 use SmokeDetector\Infrastructure\Push\DnsHostResolver;
 use SmokeDetector\Infrastructure\Push\FcmCredentials;
 use SmokeDetector\Infrastructure\Push\FcmSender;
+use SmokeDetector\Infrastructure\Push\FileProviderTokens;
 use SmokeDetector\Infrastructure\Push\OpenSslWebPushKeys;
+use SmokeDetector\Infrastructure\Push\ProviderTokens;
 use SmokeDetector\Infrastructure\Push\PublicEndpoint;
 use SmokeDetector\Infrastructure\Push\VapidCredentials;
 use SmokeDetector\Infrastructure\Push\WebPushEncryption;
@@ -290,6 +292,7 @@ final readonly class ContainerFactory
             PushSenders::class => static fn (ContainerInterface $container): PushSenders => self::pushSenders(
                 $settings->push,
                 self::service($container, ClockInterface::class),
+                FileProviderTokens::besideLogFile($settings->logFile),
             ),
 
             // Data export and account deletion: the tables with user data are listed in UserDataTables.
@@ -372,7 +375,7 @@ final readonly class ContainerFactory
     /**
      * The senders of the platforms that have credentials. All of them share one HTTP client.
      */
-    private static function pushSenders(PushSettings $push, ClockInterface $clock): PushSenders
+    private static function pushSenders(PushSettings $push, ClockInterface $clock, ProviderTokens $providerTokens): PushSenders
     {
         $http = new CurlPushHttp();
         $senders = [];
@@ -383,7 +386,7 @@ final readonly class ContainerFactory
                 privateKey: $push->apns->privateKey->reveal(),
                 bundleId: $push->apns->bundleId,
                 sandbox: $push->apns->sandbox,
-            ));
+            ), $providerTokens);
         }
         if ($push->fcm !== null) {
             $senders[DevicePlatform::Android->value] = new FcmSender($http, $clock, new FcmCredentials(

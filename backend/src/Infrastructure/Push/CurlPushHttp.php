@@ -10,7 +10,10 @@ use InvalidArgumentException;
  * Talks to a push service with curl (HLD §4.15 "Where the server connects"): a POST over https only, no
  * redirect, no proxy, the certificate checked against the host name, HTTP/2 (APNs speaks nothing else), 5
  * seconds to connect and 10 in all. With PushRequest::$connectTo the connection goes to that address and
- * no other, while the certificate is still checked against the name.
+ * no other, while the certificate is still checked against the name; and after connecting, before a byte
+ * is sent, the address and port curl connected to are compared with the pinned ones (a second check, for a
+ * host curl would read differently and look up itself). A request stopped there fails like any other
+ * (PushHttpFailed, curl error 42).
  */
 final class CurlPushHttp implements PushHttp
 {
@@ -26,6 +29,7 @@ final class CurlPushHttp implements PushHttp
             throw PushHttpFailed::setup();
         }
         $body = curl_exec($curl);
+        // Also a request the check of the pinned address stopped (CURLE_ABORTED_BY_CALLBACK).
         if (!\is_string($body)) {
             // Only the number: curl's text of the error names the host.
             throw PushHttpFailed::transport(curl_errno($curl));
@@ -83,8 +87,28 @@ final class CurlPushHttp implements PushHttp
             // curl takes this address for host and port instead of asking DNS; the certificate is still
             // checked against the name.
             $options[CURLOPT_RESOLVE] = ["{$host}:{$port}:{$address}"];
+            $options[CURLOPT_PREREQFUNCTION] = self::pinnedAddressCheck($request->connectTo, $port);
         }
 
         return $options;
+    }
+
+    /**
+     * Called by curl after it connected and before it sends: goes on only when it connected to the pinned
+     * address (compared as addresses, not as text) and the port of the URL.
+     *
+     * @return callable(\CurlHandle, string, string, int, int): int
+     */
+    private static function pinnedAddressCheck(string $pinned, int $port): callable
+    {
+        $pinnedBytes = inet_pton($pinned);
+
+        return static function (\CurlHandle $handle, string $destinationIp, string $localIp, int $destinationPort, int $localPort) use ($pinnedBytes, $port): int {
+            $destination = filter_var($destinationIp, FILTER_VALIDATE_IP) === false ? false : inet_pton($destinationIp);
+
+            return $pinnedBytes !== false && $destination === $pinnedBytes && $destinationPort === $port
+                ? CURL_PREREQFUNC_OK
+                : CURL_PREREQFUNC_ABORT;
+        };
     }
 }
