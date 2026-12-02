@@ -9,13 +9,13 @@ use Firebase\JWT\Key;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
-use stdClass;
 use SmokeDetector\Application\Notification\NotificationType;
 use SmokeDetector\Application\Notification\PushMessage;
 use SmokeDetector\Application\Notification\PushResult;
 use SmokeDetector\Domain\Notification\DevicePlatform;
 use SmokeDetector\Domain\Notification\PushToken;
 use SmokeDetector\Infrastructure\Clock\FrozenClock;
+use SmokeDetector\Infrastructure\Push\HostLookupFailed;
 use SmokeDetector\Infrastructure\Push\HostResolver;
 use SmokeDetector\Infrastructure\Push\OpenSslWebPushKeys;
 use SmokeDetector\Infrastructure\Push\PublicEndpoint;
@@ -27,6 +27,7 @@ use SmokeDetector\Tests\Support\Fake\PushTestKeys;
 use SmokeDetector\Tests\Support\Fake\ScriptedPushHttp;
 use SmokeDetector\Tests\Support\Fake\WebPushReceiver;
 use SmokeDetector\Tests\Support\TestData;
+use stdClass;
 
 /**
  * The sender for browsers (HLD §4.15 "The senders", "Where the server connects"; FR-NOTIF-01, FR-NOTIF-04,
@@ -183,11 +184,25 @@ final class WebPushSenderTest extends TestCase
      */
     public static function endpointsThatLeadNowhereGood(): iterable
     {
-        yield 'a name that does not resolve' => [[]];
         yield 'this host' => [['127.0.0.1']];
         yield 'the private network' => [['10.0.0.5']];
         yield 'cloud metadata' => [['169.254.169.254']];
         yield 'a public and a private address' => [['93.184.216.34', '192.168.1.10']];
+    }
+
+    public function test_NFR_05_an_endpoint_whose_name_cannot_be_looked_up_is_a_failed_try_and_the_device_stays(): void
+    {
+        $this->dns = [];
+
+        try {
+            $this->sender()->send($this->subscription(), self::message());
+            self::fail('Expected the failure to be passed on.');
+        } catch (HostLookupFailed $failure) {
+            // The outbox sender logs the class and tries again later (SendNotifications). A resolver that is
+            // down for a minute must not remove every browser.
+            self::assertStringNotContainsString('push.example.net', $failure->getMessage());
+        }
+        self::assertSame([], $this->http->requests);
     }
 
     #[DataProvider('subscriptionsThatCanNeverWork')]

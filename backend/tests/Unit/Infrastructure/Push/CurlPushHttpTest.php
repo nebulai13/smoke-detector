@@ -40,6 +40,29 @@ final class CurlPushHttpTest extends TestCase
         // No proxy from the environment: the address that was checked is the one connected to.
         self::assertSame('', $options[CURLOPT_PROXY]);
         self::assertArrayNotHasKey(CURLOPT_RESOLVE, $options);
+        self::assertArrayNotHasKey(CURLOPT_PREREQFUNCTION, $options);
+    }
+
+    public function test_NFR_05_before_anything_is_sent_the_address_curl_connected_to_is_compared_with_the_checked_one(): void
+    {
+        $options = CurlPushHttp::options(new PushRequest('https://push.example.net/send/abc', [], 'body', '93.184.216.34'));
+        $check = $options[CURLOPT_PREREQFUNCTION] ?? null;
+        self::assertIsCallable($check);
+        $handle = curl_init();
+
+        // Should curl not take the pinned address (a host it reads differently), it looks the name up itself.
+        // Then this stops the request before a byte of it is sent.
+        self::assertSame(CURL_PREREQFUNC_OK, $check($handle, '93.184.216.34', '192.0.2.10', 443, 50000));
+        self::assertSame(CURL_PREREQFUNC_ABORT, $check($handle, '10.0.0.5', '192.0.2.10', 443, 50000));
+        self::assertSame(CURL_PREREQFUNC_ABORT, $check($handle, '93.184.216.35', '192.0.2.10', 443, 50000));
+        self::assertSame(CURL_PREREQFUNC_ABORT, $check($handle, '93.184.216.34', '192.0.2.10', 8443, 50000));
+
+        // The same address in another spelling is the same address.
+        $six = CurlPushHttp::options(new PushRequest('https://push.example.net/send/abc', [], 'body', '2606:4700:4700::1111'));
+        $checkSix = $six[CURLOPT_PREREQFUNCTION] ?? null;
+        self::assertIsCallable($checkSix);
+        self::assertSame(CURL_PREREQFUNC_OK, $checkSix($handle, '2606:4700:4700:0:0:0:0:1111', '2001:db8::1', 443, 50000));
+        self::assertSame(CURL_PREREQFUNC_ABORT, $checkSix($handle, '2606:4700:4700::1001', '2001:db8::1', 443, 50000));
     }
 
     public function test_NFR_05_a_request_for_a_checked_address_connects_to_that_address_and_no_other(): void

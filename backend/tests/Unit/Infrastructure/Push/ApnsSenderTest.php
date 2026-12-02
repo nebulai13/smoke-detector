@@ -9,7 +9,6 @@ use Firebase\JWT\Key;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
-use stdClass;
 use SmokeDetector\Application\Notification\NotificationType;
 use SmokeDetector\Application\Notification\PushMessage;
 use SmokeDetector\Application\Notification\PushResult;
@@ -17,10 +16,13 @@ use SmokeDetector\Domain\Notification\PushToken;
 use SmokeDetector\Infrastructure\Clock\FrozenClock;
 use SmokeDetector\Infrastructure\Push\ApnsCredentials;
 use SmokeDetector\Infrastructure\Push\ApnsSender;
+use SmokeDetector\Infrastructure\Push\ProviderToken;
 use SmokeDetector\Infrastructure\Push\PushResponse;
+use SmokeDetector\Tests\Support\Fake\InMemoryProviderTokens;
 use SmokeDetector\Tests\Support\Fake\PushTestKeys;
 use SmokeDetector\Tests\Support\Fake\ScriptedPushHttp;
 use SmokeDetector\Tests\Support\TestData;
+use stdClass;
 
 /**
  * The sender for iPhones (HLD §4.15 "The senders"; FR-NOTIF-01, FR-NOTIF-04): what Apple's push service is
@@ -33,11 +35,13 @@ final class ApnsSenderTest extends TestCase
 
     private FrozenClock $clock;
     private ScriptedPushHttp $http;
+    private InMemoryProviderTokens $tokens;
 
     protected function setUp(): void
     {
         $this->clock = FrozenClock::at(self::NOW);
         $this->http = new ScriptedPushHttp();
+        $this->tokens = new InMemoryProviderTokens();
     }
 
     protected function tearDown(): void
@@ -123,6 +127,55 @@ final class ApnsSenderTest extends TestCase
         self::assertSame($this->clock->now()->getTimestamp(), ((array) JWT::decode(substr($second, 7), new Key(PushTestKeys::ec('apns')['public'], 'ES256')))['iat']);
     }
 
+    public function test_FR_NOTIF_01_the_provider_token_outlives_the_run_that_made_it(): void
+    {
+        // The cron job starts a new process every minute, and Apple refuses a provider that comes with a new
+        // token more often than every twenty minutes ("TooManyProviderTokenUpdates").
+        $this->sender()->send(PushToken::apns(self::DEVICE), self::message());
+        $first = $this->lastAuthorization();
+        self::assertEquals(
+            new ProviderToken(substr($first, 7), 'KEY1234567', 'TEAM123456', TestData::time(self::NOW)),
+            $this->tokens->load(),
+        );
+
+        // The next run, a minute later: another sender, the same store.
+        $this->clock->advanceSeconds(60);
+        $this->sender()->send(PushToken::apns(self::DEVICE), self::message());
+        self::assertSame($first, $this->lastAuthorization());
+
+        // And the run fifty minutes after the first one makes a new token and stores it.
+        $this->clock->advanceSeconds(49 * 60);
+        $this->sender()->send(PushToken::apns(self::DEVICE), self::message());
+        self::assertNotSame($first, $this->lastAuthorization());
+        self::assertEquals($this->clock->now(), $this->tokens->load()?->issuedAt);
+    }
+
+    public function test_FR_NOTIF_01_a_stored_provider_token_of_another_key_or_from_the_future_is_not_used(): void
+    {
+        $this->sender()->send(PushToken::apns(self::DEVICE), self::message());
+        $first = $this->lastAuthorization();
+
+        // The key in the settings was replaced.
+        $this->sender(keyId: 'KEY7654321')->send(PushToken::apns(self::DEVICE), self::message());
+        $second = $this->lastAuthorization();
+        self::assertNotSame($first, $second);
+        self::assertSame('KEY7654321', $this->tokens->load()?->keyId);
+
+        // The clock of the server was set back: a token "issued" later than now is nothing apple takes.
+        $this->clock->travelTo(TestData::time('2026-11-17 11:00:00'));
+        $this->sender(keyId: 'KEY7654321')->send(PushToken::apns(self::DEVICE), self::message());
+        self::assertNotSame($second, $this->lastAuthorization());
+        self::assertEquals(TestData::time('2026-11-17 11:00:00'), $this->tokens->load()?->issuedAt);
+    }
+
+    public function test_FR_NOTIF_01_a_store_that_fails_costs_a_token_and_not_the_notification(): void
+    {
+        $this->tokens->failing = true;
+
+        self::assertSame(PushResult::Delivered, $this->sender()->send(PushToken::apns(self::DEVICE), self::message()));
+        self::assertSame(PushResult::Delivered, $this->sender()->send(PushToken::apns(self::DEVICE), self::message()));
+    }
+
     public function test_FR_NOTIF_01_the_sandbox_is_asked_when_the_settings_say_so(): void
     {
         $this->sender(sandbox: true)->send(PushToken::apns(self::DEVICE), self::message());
@@ -179,6 +232,8 @@ final class ApnsSenderTest extends TestCase
             ScriptedPushHttp::headers($this->http->requests[0])['authorization'],
             ScriptedPushHttp::headers($this->http->requests[1])['authorization'],
         );
+        // Also for the runs that follow.
+        self::assertSame(substr(ScriptedPushHttp::headers($this->http->requests[1])['authorization'], 7), $this->tokens->load()?->token);
     }
 
     public function test_NFR_05_a_connection_that_fails_is_passed_on_and_no_message_names_the_device(): void
@@ -196,7 +251,7 @@ final class ApnsSenderTest extends TestCase
 
     public function test_NFR_05_a_key_that_is_no_key_fails_without_repeating_it_and_asks_nobody(): void
     {
-        $sender = new ApnsSender($this->http, $this->clock, new ApnsCredentials('KEY1234567', 'TEAM123456', 'not-a-key-but-a-secret-all-the-same', 'app.smokedetector.ios', false));
+        $sender = new ApnsSender($this->http, $this->clock, new ApnsCredentials('KEY1234567', 'TEAM123456', 'not-a-key-but-a-secret-all-the-same', 'app.smokedetector.ios', false), $this->tokens);
 
         try {
             $sender->send(PushToken::apns(self::DEVICE), self::message());
@@ -207,9 +262,17 @@ final class ApnsSenderTest extends TestCase
         self::assertSame([], $this->http->requests);
     }
 
-    private function sender(bool $sandbox = false): ApnsSender
+    private function sender(bool $sandbox = false, string $keyId = 'KEY1234567'): ApnsSender
     {
-        return new ApnsSender($this->http, $this->clock, new ApnsCredentials('KEY1234567', 'TEAM123456', PushTestKeys::ec('apns')['private'], 'app.smokedetector.ios', $sandbox));
+        return new ApnsSender($this->http, $this->clock, new ApnsCredentials($keyId, 'TEAM123456', PushTestKeys::ec('apns')['private'], 'app.smokedetector.ios', $sandbox), $this->tokens);
+    }
+
+    private function lastAuthorization(): string
+    {
+        $last = end($this->http->requests);
+        self::assertNotFalse($last);
+
+        return ScriptedPushHttp::headers($last)['authorization'];
     }
 
     private static function message(): PushMessage

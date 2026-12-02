@@ -7,6 +7,7 @@ namespace SmokeDetector\Tests\Unit\Infrastructure\Push;
 use ArrayObject;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use SmokeDetector\Infrastructure\Push\HostLookupFailed;
 use SmokeDetector\Infrastructure\Push\HostResolver;
 use SmokeDetector\Infrastructure\Push\PublicAddress;
 use SmokeDetector\Infrastructure\Push\PublicEndpoint;
@@ -103,7 +104,6 @@ final class PublicAddressTest extends TestCase
     {
         $url = 'https://push.example.net/send/abc';
 
-        yield 'a host that does not resolve' => [$url, []];
         yield 'a host that resolves into the private network' => [$url, ['10.0.0.5']];
         // A name with a public and a private address: the answer of the second lookup could be the other one.
         yield 'a host with one private address among public ones' => [$url, ['93.184.216.34', '169.254.169.254']];
@@ -115,6 +115,35 @@ final class PublicAddressTest extends TestCase
         yield 'an address for a host' => ['https://93.184.216.34/send/abc', ['93.184.216.34']];
         yield 'this host by name' => ['https://localhost/send/abc', ['93.184.216.34']];
         yield 'no URL' => ['push.example.net', ['93.184.216.34']];
+        // What curl would read as an address although it looks like a name.
+        yield 'a host that ends in a number' => ['https://push.example.127/send/abc', ['93.184.216.34']];
+        yield 'a host of numbers' => ['https://127.1/send/abc', ['93.184.216.34']];
+        yield 'a host with a hex number' => ['https://push.0x7f/send/abc', ['93.184.216.34']];
+        yield 'a host with a dot at its end' => ['https://push.example.net./send/abc', ['93.184.216.34']];
+        yield 'a host of one part' => ['https://intranet/send/abc', ['93.184.216.34']];
+    }
+
+    public function test_NFR_05_a_name_that_cannot_be_looked_up_is_a_failure_and_not_a_refusal(): void
+    {
+        // "No answer" is not "a bad endpoint": the resolver of the server may be down for a minute, and a
+        // refusal removes the device. Nothing is known, so nothing is decided.
+        $nothing = new PublicEndpoint(self::resolver([]));
+        $failing = new PublicEndpoint(new class () implements HostResolver {
+            public function addresses(string $host): array
+            {
+                throw new HostLookupFailed();
+            }
+        });
+
+        foreach ([$nothing, $failing] as $endpoint) {
+            try {
+                $endpoint->addressOf('https://push.example.net/send/annas-browser');
+                self::fail('Expected the lookup to fail.');
+            } catch (HostLookupFailed $failure) {
+                self::assertStringNotContainsString('push.example.net', $failure->getMessage());
+                self::assertStringNotContainsString('annas-browser', $failure->getMessage());
+            }
+        }
     }
 
     public function test_the_host_is_asked_for_as_it_is_written_in_lower_case_and_once(): void
