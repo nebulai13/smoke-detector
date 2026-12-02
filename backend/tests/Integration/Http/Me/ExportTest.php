@@ -181,7 +181,7 @@ final class ExportTest extends HttpTestCase
         foreach ([...$lists, 'reactionsSent', 'feedEvents', 'nudgesSent', 'nudgesReceived', 'devices', 'queuedNotifications'] as $member) {
             self::assertSame([], $export[$member], $member);
         }
-        self::assertSame(['milestoneSharing' => 'from_two_weeks'], $export['settings']);
+        self::assertSame(['milestoneSharing' => 'from_two_weeks', 'showInFriendsFeed' => true], $export['settings']);
         self::assertSame(
             [
                 'checkInReminder' => true, 'reminderTime' => '20:00', 'streakAtRisk' => true, 'duels' => true, 'leagues' => true,

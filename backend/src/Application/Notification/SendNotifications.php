@@ -262,7 +262,7 @@ final readonly class SendNotifications
         } catch (Throwable $failure) {
             return $this->notMade($notification, $now, $failure);
         }
-        $message = new PushMessage($notification->id, $notification->type, $text->title, $text->body, $notification->params);
+        $message = new PushMessage($notification->id, $notification->type, $text->title, $text->body, $notification->params, $notification->expiresAt);
 
         $results = [];
         foreach ($targets as [$device, $sender]) {

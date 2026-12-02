@@ -32,6 +32,8 @@ final class MilestonesSchemaTest extends IntegrationTestCase
             [
                 'user_id' => ['uuid', 'NO', null],
                 'milestone_sharing' => ['varchar(16)', 'NO', self::BIN],
+                // Whether the user's achievements appear in the feeds of the friends (HLD §4.12).
+                'show_in_friends_feed' => ['tinyint(1)', 'NO', null],
             ],
             $this->columns('user_settings'),
         );

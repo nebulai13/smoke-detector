@@ -24,7 +24,7 @@ final class FrontControllerTest extends IntegrationTestCase
 
         self::assertSame(200, $response->getStatusCode());
         self::assertSame(
-            '{"status":"ok","version":"test-release","cronLastRunAt":null}',
+            '{"status":"ok","version":"test-release","cronLastRunAt":null,"push":{"ios":false,"android":false,"web":false}}',
             (string) $response->getBody(),
         );
         self::assertSame([], $this->reported);

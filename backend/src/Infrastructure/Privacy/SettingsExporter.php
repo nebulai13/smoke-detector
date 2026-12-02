@@ -21,6 +21,8 @@ final readonly class SettingsExporter implements UserDataExporter
 
     public function export(UserId $userId): array
     {
-        return ['milestoneSharing' => (new PdoUserSettings($this->sql))->find($userId)->milestoneSharing->value];
+        $settings = (new PdoUserSettings($this->sql))->find($userId);
+
+        return ['milestoneSharing' => $settings->milestoneSharing->value, 'showInFriendsFeed' => $settings->showInFriendsFeed];
     }
 }

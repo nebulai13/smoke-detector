@@ -42,13 +42,13 @@ final class InMemoryMilestoneAndSettingsTest extends TestCase
     {
         $kept = new ReachedMilestone(TestData::userId(1), HealthMilestone::HeartRate, TestData::time('2026-11-14 10:20:00'));
         $this->milestoneRecords->add($kept);
-        $this->userSettings->save(TestData::userId(1), new Settings(MilestoneSharing::All));
+        $this->userSettings->save(TestData::userId(1), new Settings(MilestoneSharing::All, true));
 
         $passedOn = null;
         try {
             $this->transactions->run(function (): void {
                 $this->milestoneRecords->add(new ReachedMilestone(TestData::userId(1), HealthMilestone::CarbonMonoxide, TestData::time('2026-11-14 22:00:00')));
-                $this->userSettings->save(TestData::userId(1), new Settings(MilestoneSharing::Private));
+                $this->userSettings->save(TestData::userId(1), new Settings(MilestoneSharing::Private, true));
                 throw new RuntimeException('failed');
             });
         } catch (RuntimeException $failure) {
@@ -57,7 +57,7 @@ final class InMemoryMilestoneAndSettingsTest extends TestCase
 
         self::assertSame('failed', $passedOn);
         self::assertEquals([$kept], $this->milestoneRecords->all());
-        self::assertEquals(new Settings(MilestoneSharing::All), $this->userSettings->find(TestData::userId(1)));
+        self::assertEquals(new Settings(MilestoneSharing::All, true), $this->userSettings->find(TestData::userId(1)));
     }
 
     protected function milestoneRecords(): MilestoneRecords

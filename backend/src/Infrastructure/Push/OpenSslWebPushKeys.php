@@ -1,0 +1,27 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmokeDetector\Infrastructure\Push;
+
+use RuntimeException;
+
+/**
+ * A new P-256 key pair from OpenSSL and 16 random bytes of salt for every Web Push message.
+ */
+final class OpenSslWebPushKeys implements WebPushKeys
+{
+    public function fresh(): EphemeralKey
+    {
+        $key = openssl_pkey_new(['curve_name' => 'prime256v1', 'private_key_type' => OPENSSL_KEYTYPE_EC]);
+        if ($key === false) {
+            throw new RuntimeException('OpenSSL made no P-256 key pair.');
+        }
+        $parts = P256Key::partsOf($key);
+        if ($parts === null || $parts['scalar'] === null) {
+            throw new RuntimeException('OpenSSL gave no parts of the P-256 key pair.');
+        }
+
+        return new EphemeralKey($parts['scalar'], $parts['point'], random_bytes(16));
+    }
+}

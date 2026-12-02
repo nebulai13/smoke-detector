@@ -200,11 +200,11 @@ final class FriendListTest extends FriendsUseCaseTestCase
             }
         }
         // Bob never chose. Carol shows everything, Dave nothing. Erin has reached nothing.
-        $this->userSettings->save($carol->id, new Settings(MilestoneSharing::All));
-        $this->userSettings->save($dave->id, new Settings(MilestoneSharing::Private));
-        $this->userSettings->save($erin->id, new Settings(MilestoneSharing::All));
+        $this->userSettings->save($carol->id, new Settings(MilestoneSharing::All, true));
+        $this->userSettings->save($dave->id, new Settings(MilestoneSharing::Private, true));
+        $this->userSettings->save($erin->id, new Settings(MilestoneSharing::All, true));
         // Anna's own setting decides nothing about what she sees of others.
-        $this->userSettings->save($this->anna->id, new Settings(MilestoneSharing::Private));
+        $this->userSettings->save($this->anna->id, new Settings(MilestoneSharing::Private, true));
 
         $overview = $this->friendList()->show($this->anna->id);
 

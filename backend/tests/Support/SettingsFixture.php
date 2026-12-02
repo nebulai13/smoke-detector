@@ -8,6 +8,7 @@ use SmokeDetector\Config\ConsentVersions;
 use SmokeDetector\Config\DatabaseSettings;
 use SmokeDetector\Config\Environment;
 use SmokeDetector\Config\MailSettings;
+use SmokeDetector\Config\PushSettings;
 use SmokeDetector\Config\Secret;
 use SmokeDetector\Config\Settings;
 
@@ -104,6 +105,7 @@ final class SettingsFixture
         ?ConsentVersions $consents = null,
         ?string $logFile = null,
         ?string $mailDsn = null,
+        ?PushSettings $push = null,
     ): Settings {
         return new Settings(
             environment: $environment ?? $settings->environment,
@@ -118,6 +120,7 @@ final class SettingsFixture
                 ? $settings->mail
                 : new MailSettings(new Secret($mailDsn), $settings->mail->fromAddress, $settings->mail->fromName),
             consents: $consents ?? $settings->consents,
+            push: $push ?? $settings->push,
         );
     }
 

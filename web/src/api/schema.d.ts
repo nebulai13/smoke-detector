@@ -321,7 +321,7 @@ export interface paths {
         };
         /**
          * What the user and the user's friends reached lately (SRS FR-SOC-01)
-         * @description Level-ups, badges, duel results and health milestones, the newest first. An entry is written when what it tells is final (a day 48 hours after it ended, a duel when it is decided, a league rank when it is stored), and it has no time. A health milestone of a friend is in the feed as far as that friend's setting allows (`MilestoneSharing`). The opponent of a duel is named only to somebody who is a friend of the opponent too. A lost duel is not announced.
+         * @description Level-ups, badges, duel results and health milestones, the newest first. An entry is written when what it tells is final (a day 48 hours after it ended, a duel when it is decided, a league rank when it is stored), and it has no time. A health milestone of a friend is in the feed as far as that friend's setting allows (`MilestoneSharing`). The opponent of a duel is named only to somebody who is a friend of the opponent too. A lost duel is not announced. A friend who stays out of the feed (`Settings.showInFriendsFeed`) has no entry in it and is not named as an opponent.
          */
         get: operations["showFeed"];
         put?: never;
@@ -363,7 +363,7 @@ export interface paths {
         get: operations["getMySettings"];
         /**
          * Change the settings
-         * @description Counts at once: friends see more or less of the health milestones from the next request on (SRS FR-GAME-09).
+         * @description Replaces the settings: both members are required, there is no partial change. Counts at once, from the next request on: friends see more or less of the health milestones (SRS FR-GAME-09), and with `showInFriendsFeed` the user's entries leave or come back to the friends' feed (nothing is deleted).
          */
         put: operations["saveMySettings"];
         post?: never;
@@ -946,6 +946,12 @@ export interface components {
              * @description When the cron job last ran through with every step working (UTC). `null` before the first such run, and where no heartbeat is kept (local development).
              */
             cronLastRunAt: string | null;
+            /** @description Which platforms the server has push credentials for. A platform that is `false` gets no push notifications; it says nothing about whether the push service can be reached. */
+            push: {
+                ios: boolean;
+                android: boolean;
+                web: boolean;
+            };
         };
         /**
          * @description An ASCII address `local@host.tld`: at most 64 characters before the `@`, dot-separated parts of letters, digits and ``!#$%&'*+/=?^_`{|}~-``, a host of at least two labels, at most 254 characters in all. No quoted local part, no address literal, no non-ASCII characters (the server is stricter than `format: email`). Compared without case and without the white space around it: ` Anna@Example.org ` and `anna@example.org` are the same address. Responses carry it lower-cased and trimmed.
@@ -1629,7 +1635,7 @@ export interface components {
             level: number | null;
             badge: components["schemas"]["BadgeKey"] | null;
             milestone: components["schemas"]["HealthMilestoneKey"] | null;
-            /** @description Of a duel: the other user, if that is the user who asks or a friend of theirs. `null` otherwise, and when the other account does not exist any more. */
+            /** @description Of a duel: the other user, if that is the user who asks or a friend of theirs. `null` otherwise, when the other account does not exist any more, and for a friend who stays out of the feed (`Settings.showInFriendsFeed`), except in the user's own entries. */
             opponent: components["schemas"]["PublicUser"] | null;
             /** @description The reaction of the user who asks to this entry, if there is one. */
             myReaction: components["schemas"]["ReactionKey"] | null;
@@ -1710,6 +1716,8 @@ export interface components {
         MilestoneSharing: "from_two_weeks" | "private" | "all";
         Settings: {
             milestoneSharing: components["schemas"]["MilestoneSharing"];
+            /** @description Whether the user's achievements (levels, badges, health milestones, duels) appear in the feed of the friends. Default `true`. With `false` no entry about the user is shown to anybody else, and a friend's entry about a duel names the user only to that friend and to the user. The user's own feed and the friend list are not changed by it. */
+            showInFriendsFeed: boolean;
         };
         /**
          * @description A time of day in the user's time zone, as HH:MM (24 hours).

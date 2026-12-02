@@ -62,6 +62,7 @@ use SmokeDetector\Application\Time\ZoneHistory;
 use SmokeDetector\Application\TransactionRunner;
 use SmokeDetector\Config\ConsentVersions;
 use SmokeDetector\Config\MailSettings;
+use SmokeDetector\Config\PushSettings;
 use SmokeDetector\Config\Settings;
 use SmokeDetector\Console\Command;
 use SmokeDetector\Console\Console;
@@ -72,6 +73,7 @@ use SmokeDetector\Console\MailSendCommand;
 use SmokeDetector\Console\MigrateCommand;
 use SmokeDetector\Console\NotificationsSendCommand;
 use SmokeDetector\Console\PurgeCommand;
+use SmokeDetector\Domain\Notification\DevicePlatform;
 use SmokeDetector\Http\Friends\FriendsResponder;
 use SmokeDetector\Infrastructure\Auth\Argon2idPasswordHasher;
 use SmokeDetector\Infrastructure\Auth\HmacRefreshSecrets;
@@ -89,6 +91,19 @@ use SmokeDetector\Infrastructure\Feed\RandomFeedIds;
 use SmokeDetector\Infrastructure\Friends\RandomInviteCodes;
 use SmokeDetector\Infrastructure\Log\StreamLogger;
 use SmokeDetector\Infrastructure\Health\FileCronHeartbeat;
+use SmokeDetector\Infrastructure\Push\ApnsCredentials;
+use SmokeDetector\Infrastructure\Push\ApnsSender;
+use SmokeDetector\Infrastructure\Push\CurlPushHttp;
+use SmokeDetector\Infrastructure\Push\DnsHostResolver;
+use SmokeDetector\Infrastructure\Push\FcmCredentials;
+use SmokeDetector\Infrastructure\Push\FcmSender;
+use SmokeDetector\Infrastructure\Push\FileProviderTokens;
+use SmokeDetector\Infrastructure\Push\OpenSslWebPushKeys;
+use SmokeDetector\Infrastructure\Push\ProviderTokens;
+use SmokeDetector\Infrastructure\Push\PublicEndpoint;
+use SmokeDetector\Infrastructure\Push\VapidCredentials;
+use SmokeDetector\Infrastructure\Push\WebPushEncryption;
+use SmokeDetector\Infrastructure\Push\WebPushSender;
 use SmokeDetector\Infrastructure\Mail\FileMailTemplates;
 use SmokeDetector\Infrastructure\Mail\LazyMailer;
 use SmokeDetector\Infrastructure\Mail\SodiumMailValuesCipher;
@@ -190,7 +205,9 @@ final readonly class ContainerFactory
             // The time of the last successful cron run, in a file next to the application log.
             CronHeartbeat::class => static fn (): CronHeartbeat => FileCronHeartbeat::besideLogFile($settings->logFile),
             // Use cases get the one value they need, never the settings with every secret in them.
-            CheckHealth::class => autowire()->constructorParameter('release', $settings->release),
+            CheckHealth::class => autowire()
+                ->constructorParameter('release', $settings->release)
+                ->constructorParameter('pushPlatforms', array_map(DevicePlatform::from(...), $settings->push->platforms())),
             AccountMails::class => autowire()->constructorParameter('appUrl', $settings->appUrl),
             Migrator::class => autowire(PhinxMigrator::class)
                 ->constructorParameter('schema', $settings->database->name)
@@ -269,9 +286,15 @@ final readonly class ContainerFactory
             NotificationTexts::class => autowire(FileNotificationTexts::class)
                 // backend/templates/notifications in the repository, app/templates/notifications in a release.
                 ->constructorParameter('directory', dirname(__DIR__, 2) . '/templates/notifications'),
-            // No sender yet: no platform has credentials (HLD §4.15 "The senders"). Until one has, every
-            // device counts as if it did not exist, and what waits in the outbox is dropped, not sent.
-            PushSenders::class => static fn (): PushSenders => new PushSenders([]),
+            // One sender for each platform with credentials in the settings (HLD §4.15 "The senders"). A
+            // platform without them has none: its devices count as if they did not exist. No key is read
+            // here: a key that is no key fails when its sender is used, not when the application starts.
+            PushSenders::class => static fn (ContainerInterface $container): PushSenders => self::pushSenders(
+                $settings->push,
+                self::service($container, ClockInterface::class),
+                FileProviderTokens::besideLogFile($settings->logFile),
+                self::service($container, LoggerInterface::class),
+            ),
 
             // Data export and account deletion: the tables with user data are listed in UserDataTables.
             UserDataRegistry::class => factory(static fn (UserDataTables $tables): UserDataRegistry => $tables->registry()),
@@ -348,6 +371,46 @@ final readonly class ContainerFactory
         }
 
         return $transport;
+    }
+
+    /**
+     * The senders of the platforms that have credentials. All of them share one HTTP client.
+     */
+    private static function pushSenders(PushSettings $push, ClockInterface $clock, ProviderTokens $providerTokens, LoggerInterface $logger): PushSenders
+    {
+        $http = new CurlPushHttp();
+        $senders = [];
+        if ($push->apns !== null) {
+            $senders[DevicePlatform::Ios->value] = new ApnsSender($http, $clock, new ApnsCredentials(
+                keyId: $push->apns->keyId,
+                teamId: $push->apns->teamId,
+                privateKey: $push->apns->privateKey->reveal(),
+                bundleId: $push->apns->bundleId,
+                sandbox: $push->apns->sandbox,
+            ), $providerTokens, $logger);
+        }
+        if ($push->fcm !== null) {
+            $senders[DevicePlatform::Android->value] = new FcmSender($http, $clock, new FcmCredentials(
+                projectId: $push->fcm->projectId,
+                clientEmail: $push->fcm->clientEmail,
+                privateKey: $push->fcm->privateKey->reveal(),
+            ));
+        }
+        if ($push->webPush !== null) {
+            $senders[DevicePlatform::Web->value] = new WebPushSender(
+                $http,
+                $clock,
+                new VapidCredentials(
+                    publicKey: $push->webPush->publicKey,
+                    privateKey: $push->webPush->privateKey->reveal(),
+                    subject: $push->webPush->subject,
+                ),
+                new WebPushEncryption(new OpenSslWebPushKeys()),
+                new PublicEndpoint(new DnsHostResolver()),
+            );
+        }
+
+        return new PushSenders($senders);
     }
 
     /**
