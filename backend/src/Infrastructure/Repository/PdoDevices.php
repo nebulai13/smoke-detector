@@ -59,6 +59,16 @@ final readonly class PdoDevices implements Devices
         $this->sql->execute('DELETE FROM devices WHERE device_id = ? AND user_id = ?', [$deviceId, $userId->value]);
     }
 
+    public function removeWithToken(string $deviceId, UserId $userId, PushToken $token): void
+    {
+        // One statement that names all three: a row lock taken by a find before it would not stop a
+        // registration that commits in between.
+        $this->sql->execute(
+            'DELETE FROM devices WHERE device_id = ? AND user_id = ? AND token_hash = ?',
+            [$deviceId, $userId->value, $token->hash()],
+        );
+    }
+
     /**
      * @param list<array<string, mixed>> $rows
      *

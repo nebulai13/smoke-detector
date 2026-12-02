@@ -171,7 +171,7 @@ erDiagram
 | `feed_reactions` | event_id (the feed entry), user_id (who reacted), primary key together: a user has one reaction to an entry. reaction (cheer / strong / keep_going), created_at (the first time; a changed reaction keeps it). Goes with its entry and with its user (§4.13) |
 | `devices` | device_id (made by the app, primary key), user_id, platform (ios/android/web), token (the APNs or FCM token, or the Web Push subscription as JSON; never sent back, never logged, not exported), token_hash (unique: a token moves to the account that registers it last), registered_at, updated_at (§4.15) |
 | `notification_settings` | user_id (one row per user, made by the first `PUT`), one column per type of notification, reminder_time, quiet_from, quiet_until. No row means the defaults (§4.15) |
-| `notifications_outbox` | user_id, type, payload, not_before, sent_at, attempts |
+| `notifications_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), type (the `NotificationType`), params (JSON text, `{}` when empty: only the names of the allow-list `QueuedNotification::PARAMS`, never a count, a limit, a time of a log or a health milestone), created_at, expires_at (when it stops being worth sending), not_before (the next try, the end of the quiet hours, or the end of a run's 10-minute hold), attempts (failed tries, SMALLINT). A row is deleted once sent or dropped. Deliberately no index on not_before, as for `mail_outbox` (§4.15) |
 | `mail_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), template (confirm_email / already_registered / reset_password), locale, recipient, sealed_values (the links of the mail, encrypted with `sodium_crypto_secretbox`: random nonce per row, key derived from `jwt.secret` by HKDF-SHA256 with its own label), created_at, not_before (the next try, or the end of a run's 10-minute hold), attempts (failed tries). A row is deleted as soon as the mail server has the mail. Deliberately no index on not_before (two runs could deadlock on it) |
 | `refresh_tokens` | id (the session: one row per login/device), user_id, key_hash and token_hash (SHA-256 of the session key and of the current token), device_label, created_at, generation (0 at login, +1 per refresh; a token's secret is derived from the session key and this number), rotated_at, expires_at, revoked_at. At most 20 live (not revoked) sessions per user; revoked rows are deleted by the cleanup |
 | `one_time_tokens` | id, user_id, purpose (verify_email / reset_password), token_hash (SHA-256), expires_at, used_at, failed_attempts (wrong passwords entered with a confirmation link; the fifth deletes the token). Unique (user_id, purpose): a new token replaces the old one in one statement |
@@ -1214,7 +1214,7 @@ needed. Accepted: the endpoint is known to the browser and the push service only
 in another way (capitals in the host, another percent-encoding) counts as another device.
 
 A push service that answers "this token is gone" (APNs 410, FCM `UNREGISTERED`, Web Push 404/410) deletes the
-device: that comes with the senders.
+device, while it still has that token (`Devices::removeWithToken`, part 2): that comes with the senders.
 
 **What is stored.** `devices`: device_id (primary key), user_id, platform, token (the APNs or FCM token, or the
 whole Web Push subscription as JSON), registered_at, updated_at. A unique key on a hash of the token, so that
@@ -1265,8 +1265,10 @@ registered with exporter and eraser.
 #### Part 2: the outbox and the senders (proposal of 2026-12-02, confirmed by the owner on 2026-12-02 with its three questions)
 
 Built so far: the application layer (`SendNotifications`, the outbox interface, the types and the allow-list of
-values), tested against in-memory stores and fake senders. Not built yet: the table, the real senders, the
-command and its place in `cron:run`, the export. It follows the mail outbox (§4.5 "Mail") wherever it can.
+values), tested against in-memory stores and fake senders; the table `notifications_outbox` and its repository
+`PdoNotificationOutbox`; the export (`queuedNotifications`) and the erasure. Not built yet: the texts, the
+command `notifications:send` and its step in `cron:run`, the wiring in the container, the real senders, and
+what `GET /health` says about them. It follows the mail outbox (§4.5 "Mail") wherever it can.
 
 **The outbox (FR-NOTIF-05).** `notifications_outbox`: id (UUIDv7), user_id (`ON DELETE CASCADE`), type, params
 (JSON), created_at, expires_at, not_before, attempts. One row is one notification for one user, not for one
@@ -1290,7 +1292,7 @@ transaction. For each row:
 | Quiet hours | the user's local time (the account's time zone) is in the quiet hours: `not_before` is set to their end, no try is counted. If that is at or past `expires_at`, the row is deleted. The end is the next time the user's clock shows it, found on the user's wall clock, so a change of the clock in the night moves it with the clock. On the night the clock goes forward, an end inside the skipped hour is read as an hour later (02:30 becomes 03:30); on the night it goes back, an end inside the repeated hour is the next time the clock shows it |
 | No device | deleted, also when the user's devices are all of platforms without a sender. What the notification was about is still in the app (nudges, duels, feed) |
 | Text | written now, in the user's language (FR-I18N-01), from the type and `params`. A text that cannot be written (a release without it) is the release's fault: the row is kept as it is, no try counted, looked at again in 15 minutes, and logged as an error |
-| Each device | sent by the sender of its platform, outside any transaction. "This token is gone" removes the device, but only if, in a transaction of its own, it is still registered for that user with that same token: while the push service was asked, the app may have registered a new token under the same id, or another account the same device |
+| Each device | sent by the sender of its platform, outside any transaction. "This token is gone" removes the device, but only if it is still registered for that user with that same token (by its hash), in one statement (`Devices::removeWithToken`): while the push service was asked, the app may have registered a new token under the same id, or another account the same device. A find and then a remove would not do, even in one transaction: the find locks nothing, and a registration that commits in between would be removed |
 | Afterwards | any device failed: the row is tried again (below), on every device. Otherwise the row is deleted: sent when one device took it, dropped when the token was gone on every one |
 | A push service fails | the answer "failed" and an exception of the sender are the same. Tried again after 1, 5 and 15 minutes (counted from when the push service answered), then every 15 minutes, as long as the next try comes before `expires_at`; otherwise the row is deleted with one error line. Each failing device logs a warning with the type, the platform and the exception class only: never a token, a name, a text, an id of a user or a device, or the message of an exception |
 

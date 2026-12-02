@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmokeDetector\Application\Notification;
 
 use SmokeDetector\Application\Account\UserId;
+use SmokeDetector\Domain\Notification\PushToken;
 
 /**
  * The devices that may receive push (HLD §4.15 "Devices" and "What is stored", table `devices`; SRS
@@ -31,4 +32,12 @@ interface Devices
      * another user stays with that user. An id that is not stored, or not the user's, changes nothing.
      */
     public function remove(string $deviceId, UserId $userId): void;
+
+    /**
+     * Removes the device of that id if it is still the user's and still has that token (by
+     * PushToken::hash()), in one step: what a push service called gone was the token it was asked about.
+     * A device that was registered again with a new token, or has moved to another user, meanwhile stays.
+     * Anything else changes nothing.
+     */
+    public function removeWithToken(string $deviceId, UserId $userId, PushToken $token): void;
 }

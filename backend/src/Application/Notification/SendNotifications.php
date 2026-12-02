@@ -283,17 +283,14 @@ final readonly class SendNotifications
      *
      * While the push service was asked, the app may have registered a new token under the same device id,
      * or another account may have registered the device (the token moves to whoever registers it last).
-     * "Gone" was said of the token that was tried, not of what is registered now. Devices::remove() only
-     * removes the device if it is still the user's; the token is checked here, in the same transaction.
+     * "Gone" was said of the token that was tried, not of what is registered now. So the removal names the
+     * device, the user and the token in one statement (Devices::removeWithToken()): a find and a remove,
+     * even in one transaction, would not lock the row, and a registration that commits between the two
+     * would be removed.
      */
     private function forget(Device $device): void
     {
-        $this->transactions->run(function () use ($device): void {
-            $current = $this->devices->find($device->id);
-            if ($current !== null && $current->token->platform === $device->token->platform && $current->token->value === $device->token->value) {
-                $this->devices->remove($device->id, $device->userId);
-            }
-        });
+        $this->devices->removeWithToken($device->id, $device->userId, $device->token);
     }
 
     private function failed(QueuedNotification $notification): NotificationSendReport
