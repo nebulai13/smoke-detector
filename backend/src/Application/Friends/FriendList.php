@@ -47,7 +47,9 @@ final readonly class FriendList
             // The badges, health milestones and settings of all friends in one read each. Somebody
             // with an open request is not asked for.
             $friendIds = [];
+            $otherIds = [];
             foreach ($links as $link) {
+                $otherIds[] = $link->other($userId);
                 if ($link->acceptedAt !== null) {
                     $friendIds[] = $link->other($userId);
                 }
@@ -56,9 +58,11 @@ final readonly class FriendList
             $milestones = $this->milestones->reachedBy($friendIds);
             // Each friend's own setting decides what of the milestones the user sees.
             $settings = $this->settings->findAll($friendIds);
+            // The accounts of everybody on the list, open requests included, in one read.
+            $accounts = $this->users->findAll($otherIds);
             foreach ($links as $link) {
                 $otherId = $link->other($userId);
-                $other = $this->users->find($otherId);
+                $other = $accounts[$otherId->value] ?? null;
                 if ($other === null) {
                     continue;
                 }
