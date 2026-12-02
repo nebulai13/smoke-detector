@@ -1260,6 +1260,77 @@ registered with exporter and eraser.
   the day it is about. It needs the last standing per user, friend and period stored, to compare with. Built
   with the events of step 7.
 
+#### Part 2: the outbox and the senders (proposal of 2026-12-02, not yet reviewed by the owner)
+
+Nothing of this part is built. It follows the mail outbox (§4.5 "Mail") wherever it can.
+
+**The outbox (FR-NOTIF-05).** `notifications_outbox`: id (UUIDv7), user_id (`ON DELETE CASCADE`), type, params
+(JSON), created_at, expires_at, not_before, attempts. One row is one notification for one user, not for one
+device: the devices are read when it is sent, because they change. A use case writes its row in the
+transaction of what causes it (part 3). `params` holds what the text needs and what the app opens: the id and
+display name of a friend, the id of a duel, the key of a badge. Never a count, a limit, a time of a log or a
+health milestone (FR-NOTIF-04).
+
+**Sending.** `notifications:send` is a step of `cron:run`, after `competitions:finalize`, with 10 seconds of
+the minute. Like `mail:send` it takes due rows oldest first in a short transaction of its own (`SELECT … FOR
+UPDATE SKIP LOCKED`, 20 rows), sets them aside for 10 minutes and talks to the push services outside any
+transaction. For each row:
+
+| Step | Rule |
+|---|---|
+| Too old | past `expires_at`: deleted, not sent |
+| Switched off | the user's setting for the type is off now: deleted. The settings count when a notification is sent, not when it was written |
+| Quiet hours | the user's local time (the account's time zone) is in the quiet hours: `not_before` is set to their end, no try is counted. If that is past `expires_at`, the row is deleted |
+| No device | deleted. What the notification was about is still in the app (nudges, duels, feed) |
+| Text | written now, in the user's language (FR-I18N-01), from the type and `params` |
+| Each device | sent by the sender of its platform. "This token is gone" deletes the device (by device and user). Delivered or gone on every device: the row is deleted |
+| A push service fails | tried again after 1, 5 and 15 minutes, then every 15 minutes until `expires_at`. The log gets the type, the platform and the exception class only: never a token, a name or a text |
+
+A second try sends to every device again. So that nobody sees a notification twice, every message carries the
+row's id as its collapse key (`apns-collapse-id`, FCM `collapse_key`, the Web Push `Topic` header): the later
+one replaces the earlier one on the device.
+
+**How long a notification is worth sending** (`expires_at`, set when the row is written):
+
+| Type | Until |
+|---|---|
+| Check-in reminder, streak at risk, nudge | the end of the user's local day |
+| Duel invitation | the proposal expires (§4.8) |
+| Duel start and result, overtaken in a league, reaction, badge | 24 hours |
+
+Delivery within 15 minutes of the event (FR-NOTIF-05) holds whenever cron runs and the push service answers:
+a row is normally sent by the next run, one or two minutes later. Quiet hours and failures of a push service
+are the exceptions, by design.
+
+**The senders.** One interface, `PushSender::send(PushToken, PushMessage): PushResult` (delivered, token gone,
+failed), and one implementation per platform behind an HTTP client that tests replace by a fake:
+
+| Sender | How | Credentials (settings file, secrets) |
+|---|---|---|
+| `ApnsSender` | HTTP/2 to `api.push.apple.com`, a provider token signed with ES256, renewed every 50 minutes | key id, team id, the `.p8` key, the bundle id |
+| `FcmSender` | the HTTP v1 API, an OAuth access token from the service account, kept until it expires | the service account JSON |
+| `WebPushSender` | `minishlink/web-push`: VAPID, payload encrypted for the subscription's keys | the VAPID key pair and a contact address |
+
+A platform without credentials is "not configured": its devices are skipped, the row is treated as if those
+devices did not exist, and `GET /health` says which platforms can send. So development and the tests need no
+credentials, and a missing key never loses the notifications of the other platforms.
+
+**Where the server connects.** APNs and FCM have fixed hosts. A Web Push endpoint comes from a client: before
+the connection the sender resolves the host and refuses loopback, private, link-local and other reserved
+addresses (IPv4 and IPv6), connects to the address it checked, follows no redirect, and gives up after 5
+seconds to connect and 10 in all. A refused endpoint deletes the device like "token gone".
+
+**Export and deletion.** `notifications_outbox` is registered: the export lists what waits (type and time,
+as `queuedNotifications`, like `queuedMails`), and the eraser deletes the rows.
+
+**To be found out with the first deployment (spikes).** Whether the PHP of the hosting can speak HTTP/2 to
+APNs (curl with nghttp2); whether outgoing connections to the three push services are allowed from the
+webspace; how long one send takes from there, which decides the batch size.
+
+**Questions for the owner.** (1) The lifetimes in the table above. (2) "The settings count when it is sent":
+a type switched off after the event sends nothing, one switched on after it sends. (3) Whether the export
+should list waiting notifications at all, or the rows count as transient like rate-limit counters.
+
 ---
 
 ## 5. Key flows
