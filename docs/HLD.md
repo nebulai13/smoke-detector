@@ -147,6 +147,7 @@ erDiagram
   feed_events ||--o{ reactions : receives
   users ||--o{ notifications_outbox : receives
   users ||--o{ reminders_sent : "is reminded"
+  users ||--o{ league_overtakes : "user/friend"
   users ||--o{ mail_outbox : "is mailed"
 ```
 
@@ -176,6 +177,7 @@ erDiagram
 | `devices` | device_id (made by the app, primary key), user_id, platform (ios/android/web), token (the APNs or FCM token, or the Web Push subscription as JSON; never sent back, never logged, not exported), token_hash (unique: a token moves to the account that registers it last), registered_at, updated_at (§4.15) |
 | `notification_settings` | user_id (one row per user, made by the first `PUT`), one column per type of notification, reminder_time, quiet_from, quiet_until. No row means the defaults (§4.15) |
 | `reminders_sent` | user_id (`ON DELETE CASCADE`), type (`check_in_reminder` / `streak_at_risk`), local_date (the user's own day, the plan calendar's today), primary key all three, no other index. A row says the reminder of that day is dealt with (queued, or not needed because the user had checked in or had no streak), so it goes out once a day; written by `notifications:remind`, which deletes rows more than two days before the UTC date (§4.15 "Part 3b") |
+| `league_overtakes` | user_id, friend_id (each `ON DELETE CASCADE`), period (the key of the ISO week, e.g. `2026-W47`), primary key all three; index (friend_id) for the foreign key. friend_ahead (whether the friend's score was better when the final days of both were last compared; level is not ahead), told (whether the user was told that week that this friend moved ahead). One row per view: the user's of the friend, and the friend's of the user. Written when a day of either becomes final; goes with either account (§4.15 "Part 3c") |
 | `notifications_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), type (the `NotificationType`), params (JSON text, `{}` when empty, VARCHAR(255): ids only, `friendId` and `duelId` from the allow-list `QueuedNotification::PARAMS`, as many as the type names; never a name, the key of a badge, a count, a limit, a time of a log or a health milestone), created_at, expires_at (when it stops being worth sending), not_before (the next try, the end of the quiet hours, or the end of a run's 10-minute hold), attempts (failed tries, SMALLINT). A row is deleted once sent or dropped, and by every run once it is too old. Goes with its account, and with the account its `friendId` names (§4.15). Deliberately no index on not_before, as for `mail_outbox` (§4.15) |
 | `mail_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), template (confirm_email / already_registered / reset_password), locale, recipient, sealed_values (the links of the mail, encrypted with `sodium_crypto_secretbox`: random nonce per row, key derived from `jwt.secret` by HKDF-SHA256 with its own label), created_at, not_before (the next try, or the end of a run's 10-minute hold), attempts (failed tries). A row is deleted as soon as the mail server has the mail. Deliberately no index on not_before (two runs could deadlock on it) |
 | `refresh_tokens` | id (the session: one row per login/device), user_id, key_hash and token_hash (SHA-256 of the session key and of the current token), device_label, created_at, generation (0 at login, +1 per refresh; a token's secret is derived from the session key and this number), rotated_at, expires_at, revoked_at. At most 20 live (not revoked) sessions per user; revoked rows are deleted by the cleanup |
@@ -1657,12 +1659,60 @@ for the end of the quiet hours, and is dropped when that is at or past the end o
 3. Duels: the challenger is told when the opponent accepts; nobody is told about a decline.
 4. Several badges at once: one notification.
 5. The two new tables `reminders_sent` and `league_overtakes`, with their migrations, on local and CI databases
-   only, each registered for export and erasure. (`reminders_sent` is built; `league_overtakes` comes with the
-   next piece.)
+   only, each registered for export and erasure. (Both are built: `reminders_sent` in part 3b, `league_overtakes`
+   in part 3c.)
 6. "Overtaken in a league" as a pull request of its own, last.
 
-**Not built yet:** "overtaken in a league" (`league_overtaken`). It needs the last standing per user, friend and
-period stored (`league_overtakes`), compared by the step that ranks the leagues; a pull request of its own.
+#### Part 3c: overtaken in a league (built)
+
+`league_overtaken` (FR-NOTIF-02, setting `leagues`), the decision "Overtaken in a league stays in v1" above. A
+pull request of its own, as the owner decided (question 6 of part 3b).
+
+**The rule.** When `days:finalize` makes a day of a user final, `FinalizeDays` calls `NoticeOvertakes` in the
+same transaction, after the progress with the new next day to finalize is stored (so the day counts as final)
+and after the league result of a last day (`LeagueScores`). The league is the **week** that holds that day;
+the monthly, quarterly and half-year leagues tell nobody. The user and each friend of today
+(`LeagueFriends`) are compared:
+
+- **"Ahead" is the league screen's own comparison** (§4.9 "What a user sees"): each side's score is its stored
+  result for the week where there is one, otherwise its final days of the week from the first day of the week
+  or of the plan, against the frozen baseline; better is decided by `CompetitionScoreComparator` (exact
+  reduction, then smoke-free days, then check-ins). Level is not ahead. The code is shared
+  (`LeagueComparison`, used by `ShowLeague` too), so a notification and the screen can never disagree.
+- A friend without a plan, or a pair of which one has no final day in the week, is not compared, and nothing is
+  written.
+- Each pair is written down from both sides: the user's view of the friend, and the friend's view of the user.
+  **The first look at a pair in a week tells nobody:** nothing moved.
+- A view whose friend was not ahead and now is, and whose user has not been told this week, queues
+  `league_overtaken` for that user, naming the friend (`friendId`), worth sending for 24 hours
+  (`QueueNotifications::leagueOvertaken`). The view is then `told` for the rest of the week: **once per friend
+  and week**, however often the lead changes. A view whose lead changed otherwise is written down without
+  telling; a view that did not change is not written again.
+- **Falling behind by an own day counts**: the view of the user whose day became final is compared, too, so a
+  user who drops behind a friend by their own final day is told that the friend is ahead.
+- A new week begins without a memory: its first look tells nobody.
+
+**The table `league_overtakes`** (user_id, friend_id, period, friend_ahead, told; primary key the first three,
+an index on friend_id for its foreign key; both ids `ON DELETE CASCADE`). The two views of a pair are always
+written in the same order, the one of the smaller user id first, so that two days of the two friends that
+become final at the same moment take the row locks in the same order and the second transaction waits instead
+of deadlocking. Rows of past weeks are kept; they are small, and go with either account.
+
+**Export and deletion.** Registered like the other tables that name two users: the export lists the user's own
+views as `leagueStandings` (`period`, `friendId`, `friendAhead`, `told`; by week, then by friend id). A friend's
+view of the user is the friend's data and is not in the user's export. The eraser is `RowsOfEitherUser`
+(both columns), and the foreign keys delete the rows with either account all the same.
+
+**Known limits.**
+
+- **The cost:** per day that becomes final, the user's own final days of the week and each friend's are read
+  (one stored-result lookup and one range of day records per friend). Fine for the expected circles of
+  friends; a large one would want the friends' scores kept.
+- **The notification comes about two days after the day it is about,** because a day is final 48 hours after
+  it ended (§4.6), and a friend's days count only once final.
+- **Two days that become final in the same instant for two friends** are serialised by the row locks of the
+  two views (in the order above). The second transaction may then find the row changed since its snapshot
+  (MariaDB's snapshot isolation): it is rolled back and its day is finalized by the next run of the cron job.
 
 ---
 
