@@ -21,7 +21,7 @@ use SmokeDetector\Application\TransactionRunner;
  * A new one earns XP and counts for the badge (ReactionRewards); a changed one earns nothing.
  *
  * Only an entry the user sees in the feed at that moment can be reacted to (FeedVisibility, the rule
- * of ShowFeed), and never an own one.
+ * of ShowFeed), and never an own one: an entry of a friend who switched the feed off is "not found".
  */
 final readonly class React
 {
