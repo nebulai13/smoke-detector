@@ -7,6 +7,11 @@ import { Status } from './Notice';
 export interface PageProps {
   /** The one `h1` of the screen, and the first part of the title of the document. */
   title: string;
+  /**
+   * Another state of the same screen (the form replaced by "done", say): when it changes, the heading takes the
+   * focus again, as when the screen opened. The button that had it is gone with the form.
+   */
+  view?: string;
   children?: ReactNode;
 }
 
@@ -19,7 +24,7 @@ export interface PageProps {
  *   link of the screen before, which is gone now), so that a screen reader starts there. It does not when
  *   something in the screen has the focus already: an alert that opened with it takes the focus itself.
  */
-export function Page({ title, children }: PageProps) {
+export function Page({ title, view, children }: PageProps) {
   const { t } = useTranslation();
   const frame = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -34,7 +39,7 @@ export function Page({ title, children }: PageProps) {
     if (focused === null || focused === document.body || !(frame.current?.contains(focused) ?? false)) {
       heading.current?.focus({ preventScroll: true });
     }
-  }, [title]);
+  }, [title, view]);
 
   return (
     <main ref={frame} className="page">

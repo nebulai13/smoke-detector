@@ -61,7 +61,7 @@ export function ForgotPasswordScreen() {
   }
 
   return (
-    <Page title={t('forgot.title')}>
+    <Page title={t('forgot.title')} view={sent ? 'sent' : 'form'}>
       {/* In the page from the start, so that the words put into it later are read out. */}
       <LiveStatus>{sent ? <p>{t('forgot.sent')}</p> : null}</LiveStatus>
       {sent ? (

@@ -45,6 +45,8 @@ export function LoginScreen() {
       missing.password = t('field.password.required');
     }
     if (Object.keys(missing).length > 0) {
+      // The message of the last try is about that try, not about this one.
+      setMessage(null);
       setFields(missing);
       setChecked((count) => count + 1);
 

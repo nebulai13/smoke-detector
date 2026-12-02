@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 
 import { useServices } from '@/app/context';
 import { codePoints, PASSWORD_MAX, PASSWORD_MIN, useBusy, useFocusFirstInvalid, useLinkToken } from '@/app/hooks';
-import { explain, isProblem, type FieldErrors } from '@/app/problems';
+import { explain, isDeadLink, type FieldErrors } from '@/app/problems';
 import { Button } from '@/ui/Button';
 import { Alert, LiveStatus } from '@/ui/Notice';
 import { Page } from '@/ui/Page';
@@ -31,7 +31,8 @@ export function ResetPasswordScreen() {
   if (token === null || state === 'expired') {
     return (
       <Page title={t('reset.title')}>
-        <Alert>
+        {/* A link without a token is nothing the user did on this page: the focus stays at the heading. */}
+        <Alert takesFocus={token !== null}>
           <p>{token === null ? t('common.linkIncomplete') : t('reset.expired')}</p>
         </Alert>
         <nav className="links">
@@ -64,7 +65,7 @@ export function ResetPasswordScreen() {
           void session.refresh().catch(() => undefined);
         }
       } catch (error) {
-        if (isProblem(error, 'invalid_token')) {
+        if (isDeadLink(error)) {
           setState('expired');
 
           return;
@@ -80,7 +81,7 @@ export function ResetPasswordScreen() {
   // One frame for the form and for "done": the live region is in the page before its words arrive, so that they
   // are read out.
   return (
-    <Page title={t('reset.title')}>
+    <Page title={t('reset.title')} view={state}>
       <LiveStatus>{state === 'done' ? <p>{t('reset.done')}</p> : null}</LiveStatus>
       {state === 'done' ? (
         <nav className="links">

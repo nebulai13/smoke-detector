@@ -126,7 +126,8 @@ function Start() {
   if (start.state === 'failed') {
     return (
       <Page title={t('start.failedTitle')}>
-        <Alert>
+        {/* What failed to load is not an answer to something the user did: the focus stays at the heading. */}
+        <Alert takesFocus={false}>
           <p>{explain(start.error, t).message}</p>
         </Alert>
         <Button

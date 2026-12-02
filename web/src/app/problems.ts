@@ -32,6 +32,26 @@ type T = TFunction<'translation'>;
 
 export const isProblem = (error: unknown, type: string): error is ApiProblem => error instanceof ApiProblem && error.type === type;
 
+/**
+ * Whether the answer to a mail link's token means that this link cannot work, whatever is tried again: the token
+ * is unknown, used or expired (`invalid_token`), the server finds the token itself wrong (a 422 on the field
+ * `token`: a mail program may have added something to the link), or it cannot read the request at all (a 400
+ * `malformed_json` or `bad_request`). Trying again would send the same token.
+ */
+export function isDeadLink(error: unknown): error is ApiProblem {
+  if (!(error instanceof ApiProblem)) {
+    return false;
+  }
+  if (error.type === 'invalid_token') {
+    return true;
+  }
+  if (error.status === 400 && (error.type === 'malformed_json' || error.type === 'bad_request')) {
+    return true;
+  }
+
+  return error.status === 422 && (error.errors ?? []).some((fieldError) => fieldError.field === 'token');
+}
+
 /** Whole minutes to wait, rounded up, at least one. */
 export function minutesToWait(retryAfterSeconds: number): number {
   return Math.max(1, Math.ceil(retryAfterSeconds / 60));
