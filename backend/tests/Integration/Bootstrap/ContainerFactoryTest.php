@@ -4,23 +4,18 @@ declare(strict_types=1);
 
 namespace SmokeDetector\Tests\Integration\Bootstrap;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use Psr\Clock\ClockInterface;
-use ReflectionClass;
 use Psr\Log\LoggerInterface;
+use ReflectionClass;
 use SmokeDetector\Application\Account\ConsentRepository;
 use SmokeDetector\Application\Account\Locale;
 use SmokeDetector\Application\Account\UserRepository;
 use SmokeDetector\Application\Auth\AccessTokenIssuer;
+use SmokeDetector\Application\Auth\AccessTokenVerifier;
 use SmokeDetector\Application\Auth\Authenticate;
 use SmokeDetector\Application\Auth\InvalidAccessToken;
-use SmokeDetector\Application\Plan\BaselineHistory;
-use SmokeDetector\Application\Plan\PlanRepository;
-use SmokeDetector\Application\Plan\RuleSets;
-use SmokeDetector\Application\Privacy\UserDataRegistry;
-use SmokeDetector\Infrastructure\Repository\PdoBaselineHistory;
-use SmokeDetector\Infrastructure\Repository\PdoPlanRepository;
-use SmokeDetector\Infrastructure\Rules\FileRuleSets;
-use SmokeDetector\Application\Auth\AccessTokenVerifier;
 use SmokeDetector\Application\Auth\OneTimeTokenRepository;
 use SmokeDetector\Application\Auth\PasswordHasher;
 use SmokeDetector\Application\Auth\RefreshTokenRepository;
@@ -34,12 +29,23 @@ use SmokeDetector\Application\Mail\MailOutbox;
 use SmokeDetector\Application\Mail\MailTemplates;
 use SmokeDetector\Application\Mail\MailValuesCipher;
 use SmokeDetector\Application\Mail\SendQueuedMails;
+use SmokeDetector\Application\Notification\Device;
+use SmokeDetector\Application\Notification\NotificationSettings;
+use SmokeDetector\Application\Notification\NotificationType;
+use SmokeDetector\Application\Notification\QueuedNotification;
+use SmokeDetector\Application\Plan\BaselineHistory;
+use SmokeDetector\Application\Plan\PlanRepository;
+use SmokeDetector\Application\Plan\RuleSets;
+use SmokeDetector\Application\Privacy\UserDataRegistry;
 use SmokeDetector\Application\RateLimit\RateLimitCounters;
 use SmokeDetector\Application\TransactionRunner;
 use SmokeDetector\Bootstrap\ContainerFactory;
 use SmokeDetector\Config\ConsentVersions;
 use SmokeDetector\Config\Settings;
 use SmokeDetector\Console\Console;
+use SmokeDetector\Domain\Notification\PushToken;
+use SmokeDetector\Domain\Notification\QuietHours;
+use SmokeDetector\Domain\Notification\TimeOfDay;
 use SmokeDetector\Http\Action\HealthAction;
 use SmokeDetector\Infrastructure\Auth\Argon2idPasswordHasher;
 use SmokeDetector\Infrastructure\Auth\JwtAccessTokens;
@@ -51,20 +57,26 @@ use SmokeDetector\Infrastructure\Database\ConnectionFactory;
 use SmokeDetector\Infrastructure\Database\Database;
 use SmokeDetector\Infrastructure\Database\PdoTransactionRunner;
 use SmokeDetector\Infrastructure\Database\Sql;
-use SmokeDetector\Infrastructure\Log\StreamLogger;
 use SmokeDetector\Infrastructure\Health\FileCronHeartbeat;
+use SmokeDetector\Infrastructure\Log\StreamLogger;
 use SmokeDetector\Infrastructure\Mail\FileMailTemplates;
 use SmokeDetector\Infrastructure\Mail\InMemoryMailer;
 use SmokeDetector\Infrastructure\Mail\LazyMailer;
 use SmokeDetector\Infrastructure\Mail\SodiumMailValuesCipher;
 use SmokeDetector\Infrastructure\Mail\SymfonyMailer;
 use SmokeDetector\Infrastructure\Migration\Migrator;
+use SmokeDetector\Infrastructure\Repository\PdoBaselineHistory;
 use SmokeDetector\Infrastructure\Repository\PdoConsentRepository;
+use SmokeDetector\Infrastructure\Repository\PdoDevices;
 use SmokeDetector\Infrastructure\Repository\PdoMailOutbox;
+use SmokeDetector\Infrastructure\Repository\PdoNotificationOutbox;
 use SmokeDetector\Infrastructure\Repository\PdoOneTimeTokenRepository;
+use SmokeDetector\Infrastructure\Repository\PdoPlanRepository;
 use SmokeDetector\Infrastructure\Repository\PdoRateLimitCounters;
 use SmokeDetector\Infrastructure\Repository\PdoRefreshTokenRepository;
+use SmokeDetector\Infrastructure\Repository\PdoUserNotificationSettings;
 use SmokeDetector\Infrastructure\Repository\PdoUserRepository;
+use SmokeDetector\Infrastructure\Rules\FileRuleSets;
 use SmokeDetector\Tests\Support\CountingConnectionFactory;
 use SmokeDetector\Tests\Support\Fake\BufferedOutput;
 use SmokeDetector\Tests\Support\IntegrationTestCase;
@@ -270,9 +282,38 @@ final class ContainerFactoryTest extends IntegrationTestCase
             $commands[$command->name()] = $command->description();
         }
 
-        self::assertSame(['competitions:finalize', 'cron:run', 'days:finalize', 'housekeeping:purge', 'mail:send', 'migrate'], array_keys($commands));
-        // In this order: mail first (a link must not wait for anything), the cleanup last (HLD §5.2).
-        self::assertSame('Runs what the cron job runs every minute: mail:send, days:finalize, competitions:finalize, housekeeping:purge.', $commands['cron:run']);
+        self::assertSame(['competitions:finalize', 'cron:run', 'days:finalize', 'housekeeping:purge', 'mail:send', 'migrate', 'notifications:send'], array_keys($commands));
+        // In this order: mail first (a link must not wait for anything), the notifications after what
+        // causes them (the days and the competitions that became final), the cleanup last (HLD §5.2, §4.15).
+        self::assertSame('Runs what the cron job runs every minute: mail:send, days:finalize, competitions:finalize, notifications:send, housekeeping:purge.', $commands['cron:run']);
+    }
+
+    public function test_FR_NOTIF_05_notifications_send_works_on_the_database_and_without_push_credentials_drops_what_waits(): void
+    {
+        $console = (new ContainerFactory())->create($this->settings())->get(Console::class);
+        self::assertInstanceOf(Console::class, $console);
+        $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+        $sql = $this->sql();
+        (new PdoUserRepository($sql))->add(TestData::user(1));
+        (new PdoDevices($sql))->save(new Device(TestData::uuid(101), TestData::userId(1), PushToken::fcm('a-phone'), $now, $now));
+        // No quiet hours: the test must not depend on the hour it runs at.
+        (new PdoUserNotificationSettings($sql))->save(TestData::userId(1), new NotificationSettings(
+            true, TimeOfDay::fromInput('20:00'), true, true, true, true, true, true, new QuietHours(TimeOfDay::fromInput('00:00'), TimeOfDay::fromInput('00:00')),
+        ));
+        (new PdoNotificationOutbox($sql))->add(new QueuedNotification(
+            TestData::uuid(10), TestData::userId(1), NotificationType::Nudge, ['friendId' => TestData::uuid(2), 'friendName' => 'Bob'],
+            $now->modify('-1 minute'), $now->modify('+1 day'), $now->modify('-1 minute'), 0,
+        ));
+        $output = new BufferedOutput();
+
+        $exitCode = $console->run(['notifications:send'], $output);
+
+        // No platform has credentials yet (HLD §4.15 "The senders"): the phone is as good as no device.
+        self::assertSame([], $output->errors);
+        self::assertSame(0, $exitCode);
+        self::assertSame(['Sent 0 notifications, kept 0 for another try, dropped 1, held back 0 for the quiet hours.'], $output->lines);
+        self::assertSame(0, $sql->value('SELECT COUNT(*) FROM notifications_outbox'));
+        self::assertSame(1, $sql->value('SELECT COUNT(*) FROM devices'));
     }
 
     public function test_mail_settings_that_cannot_work_do_not_keep_the_other_commands_from_running(): void
