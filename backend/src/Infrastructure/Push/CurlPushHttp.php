@@ -13,7 +13,8 @@ use InvalidArgumentException;
  * no other, while the certificate is still checked against the name; and after connecting, before a byte
  * is sent, the address and port curl connected to are compared with the pinned ones (a second check, for a
  * host curl would read differently and look up itself). A request stopped there fails like any other
- * (PushHttpFailed, curl error 42).
+ * (PushHttpFailed, curl error 42). An answer is read up to CappedBody::MAX_BYTES; a longer one stops the
+ * transfer and is a failed try too (PushHttpFailed::answerTooLong()).
  */
 final class CurlPushHttp implements PushHttp
 {
@@ -28,14 +29,20 @@ final class CurlPushHttp implements PushHttp
         if (!curl_setopt_array($curl, $options)) {
             throw PushHttpFailed::setup();
         }
-        $body = curl_exec($curl);
-        // Also a request the check of the pinned address stopped (CURLE_ABORTED_BY_CALLBACK).
-        if (!\is_string($body)) {
-            // Only the number: curl's text of the error names the host.
+        $body = $options[CURLOPT_WRITEFUNCTION];
+        \assert($body instanceof CappedBody);
+        // Without CURLOPT_RETURNTRANSFER only true or false: the answer is in $body.
+        if (curl_exec($curl) !== true) {
+            // An answer that went over the limit shows as a write error of curl (the callback stopped it).
+            if ($body->overflowed()) {
+                throw PushHttpFailed::answerTooLong();
+            }
+            // Also a request the check of the pinned address stopped (CURLE_ABORTED_BY_CALLBACK). Only the
+            // number: curl's text of the error names the host.
             throw PushHttpFailed::transport(curl_errno($curl));
         }
 
-        return new PushResponse((int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE), $body);
+        return new PushResponse((int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE), $body->contents());
     }
 
     /**
@@ -64,7 +71,9 @@ final class CurlPushHttp implements PushHttp
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => $request->body,
             CURLOPT_HTTPHEADER => $headers,
-            CURLOPT_RETURNTRANSFER => true,
+            // The answer goes into a body of its own for each request, which stops curl at a limit: a host
+            // that answers without end must not fill the memory of the cron job.
+            CURLOPT_WRITEFUNCTION => new CappedBody(),
             // A redirect could lead anywhere, also into the server's own network.
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,

@@ -1387,7 +1387,10 @@ two hosts (a wrong `environment`). For FCM a bare 404, or a 404 with another cod
 id gets, and 403 `SENDER_ID_MISMATCH` what a token of another Firebase project gets (a wrong project or service
 account): only Google's own word for "the app is gone", `UNREGISTERED`, removes the device. The price: a device
 whose token is dead but never gets one of these answers keeps failing, and its notifications are given up or
-dropped as too old like any other failure (above). The time to live (`apns-expiration`, `ttl`, `TTL`) is what is left
+dropped as too old like any other failure (above). Plainly: a device whose push service refuses it for good with
+an answer that is not one of the "gone" answers (Web Push 401/403 after a change of the VAPID key, APNs 400
+`BadDeviceToken`, FCM 400 `INVALID_ARGUMENT`) is kept, and is tried again for each notification until that
+notification expires. The time to live (`apns-expiration`, `ttl`, `TTL`) is what is left
 until `expires_at`, 0 for a message that is too old already. A connection that fails is passed on as the
 exception of the HTTP client. A key that cannot be read fails before anybody is asked. No exception message
 holds a device token, an endpoint, a key, the client e-mail or text of an answer. The VAPID key and the keys
@@ -1403,7 +1406,11 @@ and renamed, so a reader never sees half of it. `ApnsSender` uses a stored token
 the same key id and team id, is not from the future (a clock set back) and is younger than 50 minutes;
 otherwise it signs a new one and stores it. A 403 `ExpiredProviderToken` forgets it. A file that is not
 exactly what this class writes (other keys, other types, more than 2 KB) counts as no token. A store that
-cannot be read or written never fails a send: it costs a new token, nothing more. Within one run the token is
+cannot be read or written does not fail a send by itself: the run signs a new token and uses it. But the
+next run cannot find it either and signs another, which Apple refuses within 20 minutes of the last (429
+`TooManyProviderTokenUpdates`), so those sends fail and are tried again. That is why a store that cannot be
+written is logged: one warning per sender (so per run), naming the provider token and with only the class of
+the exception as context, never the token, a path or the exception's message. Within one run the token is
 also kept in memory. Where the log goes to a `php://` stream (development, tests) nothing is kept.
 
 **Web Push without a library** (a change to the proposal of 2026-12-02, to be confirmed by the owner). The
@@ -1466,10 +1473,15 @@ address (compared as addresses with `inet_pton`, not as text) and the port of th
 take the pinned address and look the name up itself, the request is stopped there and fails like any other
 connection (`PushHttpFailed`).
 
+The answer is read up to 64 KB (`CappedBody`, curl's write callback; push services answer with a few hundred
+bytes): a host that sends more, or streams until the 10-second limit, is stopped there and the try fails
+(`PushHttpFailed::answerTooLong()`, whose message names the limit and nothing of the request or the answer), so
+no endpoint can fill the memory of the cron run and end it for everybody.
+
 **Known limits.** A slow name server of a registered endpoint can hold up one run of `notifications:send`:
 PHP's lookup (`dns_get_record`) has no time limit of its own. The steps before it (mail, day and competition
 finalization) have run by then, only `housekeeping:purge` waits, and overlapping cron runs are designed for
-(rows are taken with `SKIP LOCKED`). A response body is read whole; the 10-second limit bounds it. A name
+(rows are taken with `SKIP LOCKED`). A response body is read up to 64 KB (above). A name
 that is gone for good never removes its device: the sends to it fail until each notification is given up.
 
 **Export and deletion.** `notifications_outbox` is registered: the export lists what waits (type and time,

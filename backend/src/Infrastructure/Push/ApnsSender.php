@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use JsonException;
 use OpenSSLAsymmetricKey;
 use Psr\Clock\ClockInterface;
+use Psr\Log\LoggerInterface;
 use SensitiveParameter;
 use SmokeDetector\Application\Notification\PushMessage;
 use SmokeDetector\Application\Notification\PushResult;
@@ -26,7 +27,11 @@ use Throwable;
  * kept for 50 minutes, in this process and in ProviderTokens for the runs of the cron job that follow, and
  * dropped at once when Apple calls it expired. A stored token is used only when it was made with the same
  * key and team, is not from the future (a clock set back) and is younger than 50 minutes. A store that
- * fails costs a new token, never a message.
+ * fails does not stop a message by itself: the token is still used in this run. But the next run, which
+ * cannot find it, makes a new one, and Apple refuses a new token within 20 minutes of the last (429
+ * TooManyProviderTokenUpdates): those messages fail and are tried again later. So a failed store is logged,
+ * once per sender, as a warning with the class of the exception only (never the token, a path or the
+ * exception's message).
  *
  * What an answer means: 200 delivered; 410 (the app is gone from the device) token gone; anything else
  * failed, tried again later. 400 `BadDeviceToken` is failed too: Apple says it also of a good token sent to
@@ -45,11 +50,14 @@ final class ApnsSender implements PushSender
 
     private int $providerTokenMadeAt = 0;
 
+    private bool $storeFailureLogged = false;
+
     public function __construct(
         private readonly PushHttp $http,
         private readonly ClockInterface $clock,
         #[SensitiveParameter] private readonly ApnsCredentials $credentials,
         private readonly ProviderTokens $providerTokens,
+        private readonly LoggerInterface $logger,
     ) {
     }
 
@@ -127,20 +135,35 @@ final class ApnsSender implements PushSender
             return $this->providerToken;
         }
 
-        $this->providerToken = JWT::encode(['iss' => $this->credentials->teamId, 'iat' => $now], $key, 'ES256', $this->credentials->keyId);
+        $made = JWT::encode(['iss' => $this->credentials->teamId, 'iat' => $now], $key, 'ES256', $this->credentials->keyId);
+        $this->providerToken = $made;
         $this->providerTokenMadeAt = $now;
         try {
             $this->providerTokens->store(new ProviderToken(
-                $this->providerToken,
+                $made,
                 $this->credentials->keyId,
                 $this->credentials->teamId,
                 (new DateTimeImmutable('@0'))->setTimestamp($now),
             ));
-        } catch (Throwable) {
-            // The next run makes a token of its own.
+        } catch (Throwable $failure) {
+            // The next run makes a token of its own, which Apple may refuse: the operator has to see why.
+            $this->logStoreFailure($failure);
         }
 
-        return $this->providerToken;
+        return $made;
+    }
+
+    private function logStoreFailure(Throwable $failure): void
+    {
+        if ($this->storeFailureLogged) {
+            return;
+        }
+        $this->storeFailureLogged = true;
+        // Only the class: the message of the exception may name a path or hold the token.
+        $this->logger->warning(
+            'The APNs provider token could not be stored; the next run makes a new one, which Apple refuses within 20 minutes of the last (429 TooManyProviderTokenUpdates).',
+            ['exception' => $failure::class],
+        );
     }
 
     /**

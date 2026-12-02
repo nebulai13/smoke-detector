@@ -17,6 +17,14 @@ final class PushHttpFailed extends RuntimeException
         return new self("The push service could not be reached (curl error {$curlError}).", $curlError);
     }
 
+    /**
+     * The answer was longer than CappedBody::MAX_BYTES: the transfer was stopped there.
+     */
+    public static function answerTooLong(): self
+    {
+        return new self('The answer of the push service was longer than ' . CappedBody::MAX_BYTES . ' bytes and was not read to its end.');
+    }
+
     public static function setup(): self
     {
         return new self('curl could not be set up for the request.');

@@ -293,6 +293,7 @@ final readonly class ContainerFactory
                 $settings->push,
                 self::service($container, ClockInterface::class),
                 FileProviderTokens::besideLogFile($settings->logFile),
+                self::service($container, LoggerInterface::class),
             ),
 
             // Data export and account deletion: the tables with user data are listed in UserDataTables.
@@ -375,7 +376,7 @@ final readonly class ContainerFactory
     /**
      * The senders of the platforms that have credentials. All of them share one HTTP client.
      */
-    private static function pushSenders(PushSettings $push, ClockInterface $clock, ProviderTokens $providerTokens): PushSenders
+    private static function pushSenders(PushSettings $push, ClockInterface $clock, ProviderTokens $providerTokens, LoggerInterface $logger): PushSenders
     {
         $http = new CurlPushHttp();
         $senders = [];
@@ -386,7 +387,7 @@ final readonly class ContainerFactory
                 privateKey: $push->apns->privateKey->reveal(),
                 bundleId: $push->apns->bundleId,
                 sandbox: $push->apns->sandbox,
-            ), $providerTokens);
+            ), $providerTokens, $logger);
         }
         if ($push->fcm !== null) {
             $senders[DevicePlatform::Android->value] = new FcmSender($http, $clock, new FcmCredentials(
