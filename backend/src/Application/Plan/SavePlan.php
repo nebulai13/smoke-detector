@@ -127,7 +127,6 @@ final readonly class SavePlan
                 'The baseline can be set only once. Leave it out, or send the value of the onboarding.',
             );
         }
-        self::assertBeforeJoining($choice->lastSessionBefore, $plan->startDate);
 
         $calendar = $this->calendars->ofPlan($plan);
         $today = $calendar->today($now);
@@ -138,6 +137,8 @@ final readonly class SavePlan
         if ($choice->goal->target !== $plan->goal->target) {
             self::assertBelow($choice->goal, $calendar->baselineOn($today)->value);
         }
+        // After the target, as at the onboarding: of a wrong target and a wrong day, the target is reported.
+        self::assertBeforeJoining($choice->lastSessionBefore, $plan->startDate);
 
         // Only goal and taper speed are rules of the plan. A second change on the same day
         // replaces the entry for tomorrow, which has not counted yet.

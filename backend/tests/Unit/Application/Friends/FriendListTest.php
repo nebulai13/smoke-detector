@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmokeDetector\Tests\Unit\Application\Friends;
 
+use SmokeDetector\Application\Friends\FriendList;
 use SmokeDetector\Application\Account\AccountNotFound;
 use SmokeDetector\Application\Account\User;
 use SmokeDetector\Application\Badge\AwardedBadge;
@@ -14,6 +15,7 @@ use SmokeDetector\Application\Settings\Settings;
 use SmokeDetector\Domain\Badge\Badge;
 use SmokeDetector\Domain\Recovery\HealthMilestone;
 use SmokeDetector\Domain\Recovery\MilestoneSharing;
+use SmokeDetector\Tests\Support\Fake\CountingUserRepository;
 use SmokeDetector\Tests\Support\TestData;
 use SmokeDetector\Tests\Unit\Application\FriendsUseCaseTestCase;
 
@@ -39,6 +41,31 @@ final class FriendListTest extends FriendsUseCaseTestCase
         $overview = $this->friendList()->show($this->anna->id);
 
         self::assertSame([[], [], []], [$overview->friends, $overview->incoming, $overview->outgoing]);
+    }
+
+    public function test_NFR_01_the_accounts_of_the_friends_are_not_read_one_by_one(): void
+    {
+        $counting = new CountingUserRepository($this->users);
+        $list = new FriendList($this->transactions, $counting, $this->friendLinks, $this->progressRecords, $this->endDuels(), $this->badgeRecords, $this->milestoneRecords, $this->userSettings);
+        $anna = $this->givenNamed('Anna');
+        $this->givenFriendsMore($anna, 2);
+        $this->givenOutgoingMore($anna, 1);
+        $this->givenIncomingMore($anna, 1);
+
+        $before = $counting->reads();
+        self::assertCount(2, $list->show($anna->id)->friends);
+        $readsWithFour = $counting->reads() - $before;
+
+        $this->givenFriendsMore($anna, 20);
+        $this->givenOutgoingMore($anna, 5);
+        $this->givenIncomingMore($anna, 5);
+        $before = $counting->reads();
+        $overview = $list->show($anna->id);
+
+        // Against the database every read is a query: thirty people more must not cost a single one more.
+        self::assertSame([22, 6, 6], [count($overview->friends), count($overview->outgoing), count($overview->incoming)]);
+        self::assertSame($readsWithFour, $counting->reads() - $before);
+        self::assertLessThanOrEqual(2, $readsWithFour);
     }
 
     public function test_FR_FRND_03_friends_are_listed_by_name_with_their_aggregates(): void
