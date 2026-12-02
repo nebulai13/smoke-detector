@@ -35,9 +35,10 @@ final readonly class Plan
 
     /**
      * What the user may change later (FR-ACC-06, FR-PLAN-03). Everything else stays as it is. The day
-     * before joining is replaced like the rest: a plan sent without one has none.
+     * before joining is replaced like the rest: null takes it away. It has no default, so that every
+     * caller says what becomes of it, and none takes it away by leaving it out.
      */
-    public function changedTo(Goal $goal, TaperSpeed $taperSpeed, ProductType $defaultProduct, ?LocalDate $lastSessionBefore = null): self
+    public function changedTo(Goal $goal, TaperSpeed $taperSpeed, ProductType $defaultProduct, ?LocalDate $lastSessionBefore): self
     {
         return new self($this->userId, $goal, $taperSpeed, $defaultProduct, $this->startDate, $this->rulesVersion, $lastSessionBefore);
     }
