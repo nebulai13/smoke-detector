@@ -1533,6 +1533,94 @@ Not built yet (they belong to the screens): a timer that tries again while the b
 and the server cannot be reached, asking the browser to keep the storage (`storage.persist()`), and
 emptying the list of sent ids.
 
+### 6.2 Web client: the screens (step 8)
+
+The screens are built on the draft in `docs/BRAND.md` (decided by the owner on 2026-11-25). Step 8 is built
+in slices, each with its tests first:
+
+| Slice | Content | State |
+|---|---|---|
+| 1 | The shell and the account screens: login, registration, the page behind the confirmation link, asking for a password reset, the page behind the reset link | Built |
+| 2 | Onboarding (plan and baseline) and the dashboard, with logging and the check-in | Next |
+| 3 | Friends, duels and leagues | |
+| 4 | Badges, health milestones, the feed, reactions and nudges | |
+| 5 | Settings, data export and account deletion, PWA and Web Push | |
+
+**The shell.** `AppShell` takes the services (session and API, `createServices`) and the language. It lives
+under a router of `react-router`: `BrowserRouter` in the browser (`App.tsx`), `MemoryRouter` in the tests.
+Before anything else it restores the session from the refresh cookie. Meanwhile it shows only "Loading".
+Without a connection (or with a 5xx) it says so and offers "Try again". Then it shows the routes and follows
+`session.onChange`: a session that ends while the app is open (logout, a refused renewal, another tab) leads
+to the login. It sets `document.documentElement.lang`. The browser's language is German when a German locale
+comes before an English one in `navigator.languages`, English otherwise.
+
+**Routes and guards.**
+
+| Route | Screen | Who |
+|---|---|---|
+| `/` | Home (for now the name and "Log out"; the dashboard comes with slice 2) | Signed in; otherwise to `/login` |
+| `/login` | Login, with "Send the confirmation link again" after a refusal | Signed out; otherwise to `/` |
+| `/register` | Registration, then "Look into your inbox" with "Send the link again" | Signed out; otherwise to `/` |
+| `/verify-email?token=…` | Asks for the password of the sign-up, confirms and signs in | Everybody (another person's link opened in a signed-in browser is not dropped silently, and the open session is not used for it) |
+| `/forgot-password` | Asks for a reset link | Everybody |
+| `/reset-password?token=…` | Sets the new password; then leads to the login | Everybody |
+| anything else | "Page not found" with a link to the start | Everybody |
+
+Confirming the address answers with a session, like a login. The core's `Session` has a method for it
+(`verifyEmail`), which adopts the answer the way `logIn` does. A refresh after the confirmation would not
+do: a logout still owed to the server would end the new session.
+
+**Where things live** (`web/src/`):
+
+| Folder | What |
+|---|---|
+| `app/` | The shell (`AppShell.tsx`), the services, the consent versions (`consents.ts`), the words for errors (`problems.ts`), small hooks (one request at a time, the token of a link) |
+| `screens/` | One file per screen |
+| `ui/` | Small shared pieces: page frame, text field, checkbox, button, alert and status notices, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
+| `i18n/` | The words in German and English (`de.ts`, `en.ts`), with the same keys (the compiler checks), i18next |
+
+**Rules for every screen.**
+
+- **Words from the app, never from the server.** Errors are turned into words in one place
+  (`app/problems.ts`): by status, `type` and the `code` of each field, never by `title`, `message` or
+  `detail`. A field error is shown at its field. A wait (`rate_limited`) is said in whole minutes, rounded
+  up from `Retry-After`.
+- **Tokens leave the address bar.** The page behind a mail link reads `token` once and replaces the address
+  without it (replace, not push): it is not in the history, in a screenshot or in what the browser offers to
+  complete.
+- **No request to another origin.** No fonts, scripts or images from elsewhere (GDPR). The font is a
+  rounded system stack (`ui-rounded`, "SF Pro Rounded", "Nunito" if installed, `system-ui`, …).
+- **One request at a time.** While a request is on its way its button is disabled; a second click sends
+  nothing. Passwords are sent exactly as typed.
+- **Accessibility** (NFR-09). One `h1` per screen, which takes the focus when the screen opens. Every field
+  has a label; its hint and its error are tied to it with `aria-describedby`, and an error sets
+  `aria-invalid`. Errors are `role="alert"`, neutral notices `role="status"`. Fields carry `autocomplete`
+  and `required`. Forms have `noValidate`, so the browser's own messages do not hide the app's. Focus rings
+  are visible, touch targets are at least 44 px (48 px used), animations stop under
+  `prefers-reduced-motion`. The layout is one phone-width column.
+- **Never red** (BRAND.md). Problems use the neutral grey of `--neutral-over`. White text on `--air` is
+  only 3.3:1, so in light mode filled buttons and links use `--air-deep` (5.3:1 and 5.1:1).
+
+**The registration and the consent texts** (FR-ACC-02, LEG-03). The page asks `GET /legal/consents` first.
+When the versions in force differ from the ones of this build (`CONSENT_TEXT_VERSIONS` in
+`app/consents.ts`), or the registration answers `outdated_version`, the page offers "Load the page again"
+instead of the form. None of the three boxes is ticked for the user. Each consent is sent with the version
+of its text. The registration also sends the language of the app as `locale` and the browser's time zone.
+
+**Open points.**
+
+- **The consent texts are drafts** (version `draft-1` for all three). They were written for the build and
+  must be reviewed by the owner and a lawyer before any release. The privacy policy cannot be linked until
+  the legal pages exist (step 11); until then the page says that it will be linked there. A change of
+  wording needs a new version in `app/consents.ts`, in both languages, and on the server.
+- **The avatar** is a fixed preset (`avatar-01`) at registration until the profile screen lets the user
+  choose one.
+- **Nunito is not self-hosted.** `BRAND.md` names Nunito from Google Fonts; loading it from there is a
+  request to another origin. Self-hosting the font files is open; until then the system's rounded font is
+  used.
+- **No artwork for Dex.** `ui/DexPlaceholder.tsx` stands in for the mascot until the artwork and its moods
+  exist.
+
 ---
 
 ## 7. Cross-cutting concerns
