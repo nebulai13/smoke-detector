@@ -62,6 +62,31 @@ final class MilestoneSharingTest extends TestCase
         ];
     }
 
+    public function test_FR_GAME_09_a_stored_value_is_read_as_the_setting_it_names(): void
+    {
+        foreach (MilestoneSharing::cases() as $sharing) {
+            self::assertSame($sharing, MilestoneSharing::stored($sharing->value));
+        }
+    }
+
+    #[DataProvider('unknownValues')]
+    public function test_FR_FRND_03_a_stored_value_the_code_does_not_know_is_read_as_private(string $value): void
+    {
+        // Decided by the owner on 2026-11-23: not an error, and never more than was chosen.
+        self::assertSame(MilestoneSharing::Private, MilestoneSharing::stored($value));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function unknownValues(): iterable
+    {
+        yield 'a setting of a later version' => ['close_friends'];
+        yield 'nothing' => [''];
+        yield 'another spelling of a known one' => ['ALL'];
+        yield 'a known one with a space' => ['all '];
+    }
+
     public function test_FR_GAME_09_two_weeks_is_the_span_of_the_circulation_milestone(): void
     {
         // The setting is named after a span. If the milestones change, the name must still be true.

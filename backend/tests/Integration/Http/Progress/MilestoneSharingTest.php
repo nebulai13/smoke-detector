@@ -60,6 +60,33 @@ final class MilestoneSharingTest extends HttpTestCase
         self::assertSame(['Anna' => ['heart_rate', 'carbon_monoxide'], 'Dora' => ['circulation'], 'Erik' => []], $this->milestonesSeenBy($bob));
     }
 
+    public function test_FR_FRND_03_a_stored_setting_the_code_does_not_know_counts_as_private(): void
+    {
+        [$anna, $bob, $dora] = $this->threeFriendsInDecember();
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all'], $this->authorization($anna))->status());
+
+        self::assertSame(['Anna: carbon_monoxide', 'Anna: heart_rate', 'Dora: circulation'], $this->milestonesInTheFeedOf($bob));
+
+        // The API stores no such value: a later version did, or a hand on the database.
+        $this->sql()->execute('INSERT INTO user_settings (user_id, milestone_sharing) VALUES (?, ?)', [$dora->id->value, 'close_friends']);
+
+        // Bob's list still answers. It shows nothing of Dora, and the others as they chose.
+        self::assertSame(['Anna' => ['heart_rate', 'carbon_monoxide'], 'Dora' => [], 'Erik' => []], $this->milestonesSeenBy($bob));
+        // His feed answers too, without her milestone.
+        self::assertSame(['Anna: carbon_monoxide', 'Anna: heart_rate'], $this->milestonesInTheFeedOf($bob));
+        // Dora is told what counts, in the app and in her export, and she keeps her milestones.
+        self::assertSame(['milestoneSharing' => 'private'], $this->call('GET', '/me/settings', headers: $this->authorization($dora))->json());
+        self::assertSame(200, $this->call('GET', '/me/health-milestones', headers: $this->authorization($dora))->status());
+        $export = $this->call('GET', '/me/export', headers: $this->authorization($dora))->json();
+        self::assertSame(['milestoneSharing' => 'private'], $export['settings'] ?? null);
+        self::assertContains('circulation', array_column((array) ($export['healthMilestones'] ?? null), 'key'));
+
+        // A new choice replaces the value.
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'from_two_weeks'], $this->authorization($dora))->status());
+        self::assertSame(['Anna' => ['heart_rate', 'carbon_monoxide'], 'Dora' => ['circulation'], 'Erik' => []], $this->milestonesSeenBy($bob));
+        self::assertContains('Dora: circulation', $this->milestonesInTheFeedOf($bob));
+    }
+
     public function test_FR_FRND_03_no_time_of_a_milestone_reaches_a_friend(): void
     {
         [$anna, $bob] = $this->threeFriendsInDecember();
@@ -211,6 +238,28 @@ final class MilestoneSharingTest extends HttpTestCase
             'milestones',
             'name',
         );
+    }
+
+    /**
+     * @return list<string> "Name: milestone" for every health milestone of another user in the user's feed, in
+     *                      alphabetical order.
+     */
+    private function milestonesInTheFeedOf(User $user): array
+    {
+        $response = $this->call('GET', '/feed', headers: $this->authorization($user));
+        self::assertSame(200, $response->status());
+        $seen = [];
+        foreach ((array) ($response->json()['entries'] ?? null) as $entry) {
+            if (self::at((array) $entry, 'type') === 'health_milestone' && self::at((array) $entry, 'mine') === false) {
+                [$name, $milestone] = [self::at((array) $entry, 'user', 'displayName'), self::at((array) $entry, 'milestone')];
+                self::assertIsString($name);
+                self::assertIsString($milestone);
+                $seen[] = $name . ': ' . $milestone;
+            }
+        }
+        sort($seen);
+
+        return $seen;
     }
 
     private function named(string $name): User
