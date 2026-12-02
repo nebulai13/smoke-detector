@@ -1523,7 +1523,11 @@ TypeScript in `web/src/core/`, no React in it:
   never hold its lock for ever.
 - A request that comes back unauthorized after the user logged out never renews the token.
 - **Every user has a logbook of their own** on the device (the database is named after the user id). What
-  one user has not sent yet is never sent with another user's token, also on a shared computer.
+  one user has not sent yet is never sent with another user's token, also on a shared computer: the API a
+  logbook sends with is bound to its user (`createApi({ asUser })`), and a request whose token names another
+  user (the `sub` of the JWT, read without checking it) is not sent (`WrongAccountError`). It is checked where
+  the token is attached, so a token renewed in the middle of a sync is checked too. A token that cannot be
+  read stops nothing.
 - **Tabs take turns** (Web Locks): a sync of one tab waits for the sync of another, so an old item cannot
   reach the server after its correction. Reading a batch and marking it as sent is one database
   transaction, so a log that is deleted at the very moment it goes out gets its deletion queued. A log
@@ -1574,7 +1578,8 @@ says `lang="en"`: its only words then are the title "Smoke Detector", which is E
 | anything else | "Page not found" with a link to the start | Everybody |
 
 **The account gate** (`app/AccountGate.tsx`). The signed-in routes share one layout route. Once the session is
-restored, it loads `GET /me` once (again only after a new login); meanwhile it shows "Loading", and when that fails
+restored, it loads `GET /me` once (again after a new login, and when the session's token names another user than
+the account shown: see "Changed after the audits of 2026-12-02"); meanwhile it shows "Loading", and when that fails
 it says why (in the words of `explain()`) with "Try again" and shows no screen. Without a plan (`onboardingComplete`
 false) every signed-in route leads to `/onboarding`; with a plan `/onboarding` leads to `/`. A `plan_required`
 (409) of the dashboard marks the account as without a plan, which leads to the onboarding too. `PUT /me/plan`
@@ -1612,7 +1617,7 @@ visit and the one after it never send the same outbox at once. If the dashboard 
 **The check-in** (FR-LOG-04). "Done for today" first sends what waits; if something still waits it says "no
 connection" and checks nothing in. Then `POST /days/{date}/check-in`; the answer's day and progress are shown, and
 its events in a status region "Checked in" (a type this version does not know is left out). `day_finalized` says
-"This day is already closed." and loads the dashboard again. A checked-in day says so instead of the button. Once
+"This day is already closed.", takes that day out of "Still open" and loads the dashboard again. A checked-in day says so instead of the button. Once
 today's date is known, `GET /days` asks for the two days before it (worked out from the server's date string, never
 from the device's clock or zone); the days among them that are open and not checked in are offered under "Still
 open" ("Yesterday", the day before by its date, with day and month from `Intl` in UTC; English uses the British
@@ -1622,8 +1627,48 @@ order, "30 November"). A failure of that request is silent.
 (numbers formatted for the language), a progress bar "XP to the next level", and a note while `provisional`.
 
 **Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
-something still waits it asks ("Log out anyway?", an `alertdialog`, the focus on "Stay logged in"). Logging out
+something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
 empties the logbook of the account on this device (`logbook.clear()`) before `session.logOut()`.
+
+**Changed after the audits of 2026-12-02.**
+
+1. *Another account in the same browser* (NFR-03). All tabs share the refresh cookie, so after somebody else logs in
+   in another tab, this tab's next access token is theirs. `Session.userId()` says whose the token is (the JWT's
+   `sub`, decoded without a check; `null` when it cannot be read, which changes nothing) and `onUserChange` tells
+   when that changes. The account gate then loads `GET /me` again and builds the whole signed-in area anew for that
+   account (keyed by its id: its logbook, its last product). Every request of an account's dashboard, days, check-in
+   and logbook goes through an API bound to that account (`services.apiFor(userId)`), which refuses to send with
+   another user's token, also after a renewal in the middle of a sync: the logs stay in that account's outbox and go
+   out when it is signed in again.
+2. *A browser that keeps no data* (IndexedDB cannot be opened, e.g. some private windows). A log says "This browser
+   does not let the app keep your logs. Is it in private mode?" in an alert and is not counted. The dashboard asks
+   for the logbook at each use instead of keeping a rejected one. An error of the logbook does not stop a logout
+   (nothing waits in a logbook that cannot be opened).
+3. *Check-in answers.* `day_in_future` and `day_before_start` say "This day cannot be checked in."; `plan_required`
+   leads to the onboarding; an earlier day that answers `day_finalized` leaves "Still open".
+4. *Refused logs* with a reason this version does not know are said with the general words (`rejection.unknown`).
+5. *Accessibility* (NFR-09). The count ("3 of 5") is one polite, atomic live region inside "Today's count", the same
+   element across changes. Escape closes the product list and gives the focus back to "Something else"; after a
+   product is chosen and after "Undo" the big "+1" button has the focus. The question before logging out is a modal
+   for the keyboard: Tab and Shift+Tab stay inside, Escape closes it from anywhere in it, and the focus goes back
+   to "Log out". The log buttons are disabled while a logout is under way.
+6. *Slice 1.* On the reset page and on the confirmation page a 422 on the field `token` and a 400
+   `malformed_json`/`bad_request` are handled like `invalid_token` (`isDeadLink` in `problems.ts`): the link does
+   not work, with the way to a new one and no form to try again. After "new password set" and after "link sent" the
+   focus is on the heading (`Page`'s `view`). The alert for a link without a token, the shell's "cannot start" and
+   the account gate's alert do not take the focus. On the login and the confirmation page a submit stopped by a
+   field check clears the alert of the try before.
+
+**Known limits** (accepted after the audits; not built):
+
+- After a restart with logs that were not sent and a sync that fails, the count does not include them; the line
+  "N logs waiting to be sent" shows them.
+- A tab left open over midnight shows the day before until it comes to the front again or a log is sent.
+- A dashboard answer and a sync answer that cross can show one too many for a moment, until the next answer.
+- "Undo" has no time limit. An undo of a log whose day became final meanwhile is refused by the server and said as
+  "A log was not counted".
+- Two tabs of one account can show a count that is short until the next reload (each tab adds only its own logs
+  on top of the server's day).
 
 **Not built yet** (slice 2): back-dating a log, a list of today's logs to delete older ones (only the last log of
 the visit can be undone), `lastSessionBefore` in the onboarding, and changing the plan.
