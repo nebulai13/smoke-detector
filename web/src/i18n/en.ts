@@ -108,6 +108,8 @@ export const en = {
     checkIn: 'Done for today',
     checkedIn: 'Checked in for today.',
     dayClosed: 'This day is already closed.',
+    cannotCheckIn: 'This day cannot be checked in.',
+    noStorage: 'This browser does not let the app keep your logs. Is it in private mode?',
     celebration: 'Checked in',
     openTitle: 'Still open',
     openYesterday: 'Yesterday: {{smoked}} of {{limit}}',

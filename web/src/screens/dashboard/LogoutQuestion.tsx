@@ -4,7 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/ui/Button';
 
 // Logging out with logs that could not be sent (NFR-03): they are lost with the logout, so it asks first. The
-// safe answer ("Stay logged in") has the focus; Escape gives it too.
+// safe answer ("Stay logged in") has the focus; Escape gives it too, wherever the focus is in the question.
+//
+// A modal for the keyboard (NFR-09): Tab and Shift+Tab go round the buttons of the question and never out to the
+// page behind it. Where the focus goes after "Stay logged in" is the screen's business (back to "Log out").
 
 interface LogoutQuestionProps {
   waiting: number;
@@ -33,7 +36,29 @@ export function LogoutQuestion({ waiting, onStay, onLeave }: LogoutQuestionProps
         aria-describedby={text}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
+            event.preventDefault();
             onStay();
+
+            return;
+          }
+          if (event.key !== 'Tab') {
+            return;
+          }
+          const stops = [...(box.current?.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input, select, textarea') ?? [])];
+          const first = stops[0];
+          const last = stops.at(-1);
+          if (first === undefined || last === undefined) {
+            event.preventDefault();
+
+            return;
+          }
+          const at = document.activeElement;
+          if (event.shiftKey && (at === first || !stops.includes(at as HTMLElement))) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && (at === last || !stops.includes(at as HTMLElement))) {
+            event.preventDefault();
+            first.focus();
           }
         }}
       >

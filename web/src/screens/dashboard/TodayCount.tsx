@@ -15,7 +15,10 @@ export function TodayCount({ today }: { today: Day }) {
       <h2 id={heading} className="count__title">
         {t('dashboard.countTitle')}
       </h2>
-      <p className="count__number">{t('dashboard.count', { smoked: today.count, limit: today.limit })}</p>
+      {/* Read out when it changes, as a whole ("4 of 5", not "4"); the same element all along (NFR-09). */}
+      <p className="count__number" aria-live="polite" aria-atomic="true">
+        {t('dashboard.count', { smoked: today.count, limit: today.limit })}
+      </p>
       <p className="count__words">{wordsFor(today, t)}</p>
     </section>
   );

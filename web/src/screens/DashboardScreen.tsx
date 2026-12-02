@@ -5,6 +5,7 @@ import { useAccount, useServices } from '@/app/context';
 import { useBusy } from '@/app/hooks';
 import { explain, isProblem } from '@/app/problems';
 import { lastProduct, rememberProduct } from '@/app/products';
+import { LogbookUnavailable } from '@/app/services';
 import { useToday, type DayEvent } from '@/app/useToday';
 import type { ProductType } from '@/core/logging/logbook';
 import { Button } from '@/ui/Button';
@@ -38,13 +39,25 @@ export function DashboardScreen() {
   const [question, setQuestion] = useState<number | null>(null);
   const checking = useBusy();
   const leaving = useBusy();
-  const logOutButton = useRef<HTMLDivElement>(null);
+  // From "Log out anyway" on: nothing more is logged (the logbook is being emptied).
+  const [leavingAnyway, setLeavingAnyway] = useState(false);
+  const logOutButton = useRef<HTMLButtonElement>(null);
+  const logButton = useRef<HTMLButtonElement>(null);
 
   function log(chosen: ProductType) {
     setMessage(null);
     setProduct(chosen);
     rememberProduct(me.id, chosen);
-    day.log(chosen).catch(() => {
+    day.log(chosen).catch((error: unknown) => {
+      // Not kept, so not counted: the browser keeps no data (a private window), or refused to store this one.
+      setMessage(error instanceof LogbookUnavailable || error instanceof DOMException ? t('dashboard.noStorage') : t('problem.unexpected'));
+    });
+  }
+
+  function undo() {
+    // The Undo button goes away: the keyboard goes on at the big button (NFR-09).
+    logButton.current?.focus();
+    day.undo().catch(() => {
       setMessage(t('problem.unexpected'));
     });
   }
@@ -55,22 +68,47 @@ export function DashboardScreen() {
       try {
         setEvents(await day.checkIn(date));
       } catch (error) {
-        setMessage(isProblem(error, 'day_finalized') ? t('dashboard.dayClosed') : explain(error, t).message);
+        if (isProblem(error, 'plan_required')) {
+          // The server has no plan for this account: the onboarding, not an error.
+          toOnboarding();
+
+          return;
+        }
+        if (isProblem(error, 'day_finalized')) {
+          setMessage(t('dashboard.dayClosed'));
+        } else if (isProblem(error, 'day_in_future') || isProblem(error, 'day_before_start')) {
+          // Trying again cannot help.
+          setMessage(t('dashboard.cannotCheckIn'));
+        } else {
+          setMessage(explain(error, t).message);
+        }
       }
     });
   }
 
   async function leave() {
+    setLeavingAnyway(true);
     try {
       await day.clear();
-    } finally {
-      await session.logOut();
+    } catch {
+      // A logbook that cannot be opened (a browser that keeps no data) holds nothing to clear: it must not stop the
+      // logout.
+    }
+    await session.logOut();
+  }
+
+  /** How many logs still wait after a last try to send them; none when the logbook cannot even be opened. */
+  async function stillWaiting(): Promise<number> {
+    try {
+      return await day.sendBeforeLogout();
+    } catch {
+      return 0;
     }
   }
 
   async function logOut() {
     await leaving.run(async () => {
-      const waiting = await day.sendBeforeLogout();
+      const waiting = await stillWaiting();
       if (waiting > 0) {
         setQuestion(waiting);
 
@@ -100,16 +138,23 @@ export function DashboardScreen() {
         </Alert>
       )}
       {today === null ? null : <TodayCount today={today} />}
-      <LogButtons product={product} onLog={log} />
+      <LogButtons product={product} onLog={log} logButton={logButton} disabled={leaving.busy || leavingAnyway} />
       <div className="live" aria-live="polite">
         {day.pending > 0 ? <p className="muted">{t('dashboard.waiting', { count: day.pending })}</p> : null}
       </div>
       {day.canUndo ? (
-        <Button variant="quiet" onClick={() => void day.undo()}>
+        <Button variant="quiet" onClick={undo}>
           {t('dashboard.undo')}
         </Button>
       ) : null}
-      <Rejections rejections={day.rejections} onDismiss={(id) => void day.dismiss(id)} />
+      <Rejections
+        rejections={day.rejections}
+        onDismiss={(id) => {
+          day.dismiss(id).catch(() => {
+            setMessage(t('problem.unexpected'));
+          });
+        }}
+      />
       {today === null || day.loadError !== null ? null : today.checkedIn ? (
         <p className="checked-in">{t('dashboard.checkedIn')}</p>
       ) : (
@@ -120,8 +165,8 @@ export function DashboardScreen() {
       <LiveStatus label={t('dashboard.celebration')}>{events === null ? null : <Celebration events={events} />}</LiveStatus>
       {today === null ? null : <OpenDays today={today.date} days={day.openDays} busy={checking.busy} onCheckIn={(date) => void checkIn(date)} />}
       {day.progress === null ? null : <ProgressPanel progress={day.progress} />}
-      <div ref={logOutButton} className="links">
-        <Button variant="quiet" busy={leaving.busy} onClick={() => void logOut()}>
+      <div className="links">
+        <Button ref={logOutButton} variant="quiet" busy={leaving.busy || leavingAnyway} onClick={() => void logOut()}>
           {t('account.logOut')}
         </Button>
       </div>
@@ -130,7 +175,7 @@ export function DashboardScreen() {
           waiting={question}
           onStay={() => {
             setQuestion(null);
-            logOutButton.current?.querySelector('button')?.focus();
+            logOutButton.current?.focus();
           }}
           onLeave={() => {
             setQuestion(null);

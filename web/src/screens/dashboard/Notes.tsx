@@ -18,7 +18,7 @@ export function Rejections({ rejections, onDismiss }: { rejections: Rejected[]; 
         <ul className="rejections">
           {rejections.map((rejection) => (
             <li key={rejection.id} className="notice rejection">
-              <p>{t(`rejection.${rejection.reason}`)}</p>
+              <p>{rejectionWords(rejection.reason, t)}</p>
               <Button
                 variant="quiet"
                 onClick={() => {
@@ -33,6 +33,24 @@ export function Rejections({ rejections, onDismiss }: { rejections: Rejected[]; 
       )}
     </div>
   );
+}
+
+/** The words for why a log was refused; a reason this version does not know gets the general words. */
+export function rejectionWords(reason: string, t: TFunction<'translation'>): string {
+  switch (reason) {
+    case 'day_finalized':
+      return t('rejection.day_finalized');
+    case 'in_future':
+      return t('rejection.in_future');
+    case 'before_start':
+      return t('rejection.before_start');
+    case 'day_full':
+      return t('rejection.day_full');
+    case 'not_yours':
+      return t('rejection.not_yours');
+    default:
+      return t('rejection.unknown');
+  }
 }
 
 /** The words for an event, or `null` for a type this version does not know (the contract: ignore it). */

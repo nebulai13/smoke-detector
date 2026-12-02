@@ -108,6 +108,8 @@ export const de: Messages = {
     checkIn: 'Fertig für heute',
     checkedIn: 'Für heute eingecheckt.',
     dayClosed: 'Dieser Tag ist schon abgeschlossen.',
+    cannotCheckIn: 'Für diesen Tag ist kein Check-in möglich.',
+    noStorage: 'Dieser Browser lässt die App deine Einträge nicht speichern. Ist er im privaten Modus?',
     celebration: 'Eingecheckt',
     openTitle: 'Noch offen',
     openYesterday: 'Gestern: {{smoked}} von {{limit}}',
