@@ -363,6 +363,25 @@ final class DayBadgesTest extends LoggingUseCaseTestCase
         self::assertSame([['badge_earned', $this->anna->id->value, [], '2026-11-16 23:00:00', '2026-11-17 23:00:00']], $this->queued());
     }
 
+    public function test_FR_NOTIF_02_a_day_that_justifies_only_badges_already_held_writes_no_notification(): void
+    {
+        $this->givenOnboarded($this->anna, '2026-11-14');
+        $this->givenChecked('2026-11-14', 3);
+        $this->givenChecked('2026-11-15', 3);
+        $this->clock->travelTo(TestData::time('2026-11-16 23:00:00'));
+        $this->finalizeDays()->execute();
+        // The cron job sent the notification of the first check-in.
+        $this->notifications->delete($this->notifications->all()[0]->id);
+
+        // The 15th is a checked-in day too: it justifies the badge Anna holds, and nothing new.
+        $this->clock->travelTo(TestData::time('2026-11-17 23:00:00'));
+        $this->finalizeDays()->execute();
+
+        self::assertNotNull($this->dayRecords->find($this->anna->id, self::date('2026-11-15'))?->result);
+        self::assertSame(['first_check_in'], $this->badgeKeysOf($this->anna));
+        self::assertSame([], $this->queued());
+    }
+
     public function test_FR_NOTIF_02_a_day_that_earns_no_new_badge_writes_no_notification(): void
     {
         $this->givenOnboarded($this->anna, '2026-11-14');
