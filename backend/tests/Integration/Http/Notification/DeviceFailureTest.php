@@ -8,6 +8,7 @@ use RuntimeException;
 use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Notification\Device;
 use SmokeDetector\Application\Notification\Devices;
+use SmokeDetector\Domain\Notification\PushToken;
 use SmokeDetector\Tests\Support\HttpTestCase;
 use SmokeDetector\Tests\Support\TestData;
 
@@ -37,6 +38,10 @@ final class DeviceFailureTest extends HttpTestCase
                 }
 
                 public function remove(string $deviceId, UserId $userId): void
+                {
+                }
+
+                public function removeWithToken(string $deviceId, UserId $userId, PushToken $token): void
                 {
                 }
             },

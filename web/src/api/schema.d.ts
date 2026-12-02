@@ -1242,6 +1242,20 @@ export interface components {
             /** @description The devices registered for push notifications, the one registered longest ago first. Without the token: it is a credential for pushing to the device and is never sent to any client. */
             devices: components["schemas"]["ExportedDevice"][];
             notificationSettings: components["schemas"]["NotificationSettings"];
+            /** @description The push notifications to the user that wait to be sent, oldest first. Usually empty: a notification goes out within a minute or two and is deleted from the server then. One can wait longer for the end of the quiet hours. */
+            queuedNotifications: components["schemas"]["ExportedQueuedNotification"][];
+        };
+        ExportedQueuedNotification: {
+            /**
+             * @description Which notification it is. Whom or what it is about is not exported here: that is in the friends, duels, badges and nudges of this document.
+             * @enum {string}
+             */
+            type: "check_in_reminder" | "streak_at_risk" | "duel_invitation" | "duel_started" | "duel_result" | "league_overtaken" | "reaction" | "nudge" | "badge_earned";
+            /**
+             * Format: date-time
+             * @description When the notification was queued, which is the time of what caused it.
+             */
+            createdAt: string;
         };
         ExportedDevice: {
             /**

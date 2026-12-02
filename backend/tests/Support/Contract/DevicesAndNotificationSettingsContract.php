@@ -141,6 +141,35 @@ trait DevicesAndNotificationSettingsContract
         self::assertEquals($annas, $this->devices()->find(TestData::uuid(101)));
     }
 
+    public function test_FR_NOTIF_01_a_device_whose_token_is_gone_is_removed_only_while_it_is_that_users_with_that_token(): void
+    {
+        $this->givenUsers(TestData::userId(1), TestData::userId(2));
+        $phone = self::device(101, 1, PushToken::fcm('renewed'), '2026-11-17 12:00:00');
+        $tablet = self::device(102, 2, PushToken::fcm('the-tablet'), '2026-11-17 12:00:00');
+        $browser = self::device(103, 1, PushToken::webPush('https://push.example.net/send/abc', 'new-key', 'new-auth'), '2026-11-17 12:00:00');
+        $other = self::device(104, 1, PushToken::fcm('another'), '2026-11-17 12:00:00');
+        foreach ([$phone, $tablet, $browser, $other] as $device) {
+            $this->devices()->save($device);
+        }
+
+        // A push service said "gone" of what was registered when it was asked. One statement that names the
+        // device, the user and the token: what was registered again or by somebody else meanwhile stays.
+        $this->devices()->removeWithToken(TestData::uuid(101), TestData::userId(1), PushToken::fcm('the-old-token'));
+        $this->devices()->removeWithToken(TestData::uuid(102), TestData::userId(1), PushToken::fcm('the-tablet'));
+        $this->devices()->removeWithToken(TestData::uuid(104), TestData::userId(1), PushToken::fcm('renewed'));
+        $this->devices()->removeWithToken(TestData::uuid(999), TestData::userId(1), PushToken::fcm('renewed'));
+
+        self::assertEquals([$phone, $browser, $other], $this->devices()->ofUser(TestData::userId(1)));
+        self::assertEquals([$tablet], $this->devices()->ofUser(TestData::userId(2)));
+
+        // The token of a browser is its endpoint: an endpoint that is gone is gone with whatever keys.
+        $this->devices()->removeWithToken(TestData::uuid(103), TestData::userId(1), PushToken::webPush('https://push.example.net/send/abc', 'old-key', 'old-auth'));
+        $this->devices()->removeWithToken(TestData::uuid(101), TestData::userId(1), PushToken::fcm('renewed'));
+
+        self::assertEquals([$other], $this->devices()->ofUser(TestData::userId(1)));
+        self::assertEquals([$tablet], $this->devices()->ofUser(TestData::userId(2)));
+    }
+
     public function test_FR_NOTIF_01_the_longest_tokens_are_stored_whole(): void
     {
         $this->givenUsers(TestData::userId(1));

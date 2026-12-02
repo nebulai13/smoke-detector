@@ -168,7 +168,7 @@ final class AuthSchemaTest extends IntegrationTestCase
                 // A reaction goes with its entry and with the user who reacted.
                 ['tbl' => 'feed_reactions', 'col' => 'event_id', 'parent' => 'feed_events', 'parent_col' => 'id', 'on_delete' => 'CASCADE'], $row('feed_reactions'),
                 $row('friendships', 'user_a'), $row('friendships', 'user_b'),
-                $row('invite_codes'), $row('league_results'), $row('mail_outbox'), $row('notification_settings'),
+                $row('invite_codes'), $row('league_results'), $row('mail_outbox'), $row('notifications_outbox'), $row('notification_settings'),
                 // A nudge goes with its sender and with its receiver.
                 $row('nudges', 'from_user_id'), $row('nudges', 'to_user_id'),
                 $row('one_time_tokens'), $row('plans'),

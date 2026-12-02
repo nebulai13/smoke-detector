@@ -7,6 +7,7 @@ namespace SmokeDetector\Tests\Support\InMemory;
 use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Notification\Device;
 use SmokeDetector\Application\Notification\Devices;
+use SmokeDetector\Domain\Notification\PushToken;
 
 /**
  * The devices that may receive push, in memory. Behaves like the PDO one (both pass
@@ -49,6 +50,14 @@ final class InMemoryDevices implements Devices, InMemoryState
     public function remove(string $deviceId, UserId $userId): void
     {
         if (($this->devices[$deviceId] ?? null)?->userId->value === $userId->value) {
+            unset($this->devices[$deviceId]);
+        }
+    }
+
+    public function removeWithToken(string $deviceId, UserId $userId, PushToken $token): void
+    {
+        $device = $this->devices[$deviceId] ?? null;
+        if ($device?->userId->value === $userId->value && $device->token->hash() === $token->hash()) {
             unset($this->devices[$deviceId]);
         }
     }

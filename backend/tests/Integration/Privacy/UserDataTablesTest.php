@@ -195,6 +195,8 @@ final class UserDataTablesTest extends IntegrationTestCase
         'notification_settings.badges' => 'notificationSettings.badges',
         'notification_settings.quiet_from' => 'notificationSettings.quietHours.from',
         'notification_settings.quiet_until' => 'notificationSettings.quietHours.until',
+        'notifications_outbox.type' => 'queuedNotifications.*.type',
+        'notifications_outbox.created_at' => 'queuedNotifications.*.createdAt',
     ];
 
     /** Stored columns that are deliberately not in the export, and why. */
@@ -242,6 +244,12 @@ final class UserDataTablesTest extends IntegrationTestCase
         'devices.token' => 'A credential for pushing to that device (HLD §4.15): it is never sent to any client. The export says that the device is registered, as it lists sessions without their secrets.',
         'devices.token_hash' => 'Worked out from the token, to keep a token to one device.',
         'notification_settings.user_id' => 'The user\'s own id, which is profile.id.',
+        'notifications_outbox.id' => 'An internal row number without meaning outside the database.',
+        'notifications_outbox.user_id' => 'The user\'s own id, which is profile.id.',
+        'notifications_outbox.params' => 'Who and what the notification is about: the id and the name of another user, a duel, a badge. What it tells is in the app (friends, duels, badges, nudges); the name of somebody else is not this user\'s data to carry away twice.',
+        'notifications_outbox.expires_at' => 'Until when the sender tries: the schedule of the cron job, which says nothing about the user.',
+        'notifications_outbox.not_before' => 'When the sender tries next: the schedule of the cron job, which says nothing about the user.',
+        'notifications_outbox.attempts' => 'How often a push service failed: the state of the sender, which says nothing about the user.',
         'nudges.day' => 'The local day of the sender: the date of createdAt in the zone of the sender\'s account. It only keeps a nudge to one per friend and day and says nothing more.',
     ];
 
@@ -430,6 +438,11 @@ final class UserDataTablesTest extends IntegrationTestCase
                     'checkInReminder' => true, 'reminderTime' => '07:15', 'streakAtRisk' => false, 'duels' => true, 'leagues' => true,
                     'reactions' => true, 'nudges' => false, 'badges' => true, 'quietHours' => ['from' => '21:30', 'until' => '06:05'],
                 ],
+                // Which notifications wait to be sent, and since when, the oldest first. Not whom they are about.
+                'queuedNotifications' => [
+                    ['type' => 'badge_earned', 'createdAt' => '2026-11-17T11:40:00Z'],
+                    ['type' => 'nudge', 'createdAt' => '2026-11-17T11:57:00Z'],
+                ],
             ],
             $export,
         );
@@ -458,6 +471,7 @@ final class UserDataTablesTest extends IntegrationTestCase
                     'checkInReminder' => true, 'reminderTime' => '20:00', 'streakAtRisk' => true, 'duels' => true, 'leagues' => true,
                     'reactions' => true, 'nudges' => true, 'badges' => true, 'quietHours' => ['from' => '22:00', 'until' => '08:00'],
                 ],
+                'queuedNotifications' => [],
             ],
             $export,
         );
