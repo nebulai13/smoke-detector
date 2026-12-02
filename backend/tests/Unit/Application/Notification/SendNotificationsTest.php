@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmokeDetector\Tests\Unit\Application\Notification;
 
+use Error;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -11,6 +12,7 @@ use SmokeDetector\Application\Account\Locale;
 use SmokeDetector\Application\Account\TimeZone;
 use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Notification\Device;
+use SmokeDetector\Application\Notification\Devices;
 use SmokeDetector\Application\Notification\NotificationSendReport;
 use SmokeDetector\Application\Notification\NotificationSettings;
 use SmokeDetector\Application\Notification\NotificationType;
@@ -746,7 +748,8 @@ final class SendNotificationsTest extends TestCase
             public function find(UserId $userId): NotificationSettings
             {
                 if ($userId->value === TestData::uuid(1)) {
-                    throw new RuntimeException('Deadlock found for user ' . $userId->value);
+                    // Not only what a database throws: a bug that shows for one row is one row's problem too.
+                    throw new Error('Cannot handle user ' . $userId->value);
                 }
 
                 return $this->inner->find($userId);
@@ -765,10 +768,94 @@ final class SendNotificationsTest extends TestCase
         // Anna's stays as the run took it: set aside for ten minutes, no try counted. Then it is taken again.
         self::assertEquals([TestData::queuedNotification(10, 1, createdAt: '2026-11-17 11:00:00', notBefore: '2026-11-17 12:10:00', attempts: 1)], $this->outbox->all());
         self::assertSame(
-            [['level' => 'error', 'context' => ['type' => 'nudge', 'exception' => RuntimeException::class]]],
+            [['level' => 'error', 'context' => ['type' => 'nudge', 'exception' => Error::class]]],
             array_map(static fn (array $record): array => ['level' => $record['level'], 'context' => $record['context']], $this->logger->records),
         );
         self::assertStringNotContainsString(TestData::uuid(1), $this->logger->text());
+    }
+
+    public function test_FR_NOTIF_05_when_one_token_is_gone_and_the_other_device_failed_the_notification_is_tried_again_for_what_is_left(): void
+    {
+        $this->fcm->answers[self::PHONE] = PushResult::TokenGone;
+        $this->webPush->answers[self::BROWSER] = PushResult::Failed;
+        $this->given(TestData::queuedNotification(10));
+
+        // Nobody has it yet, and there is still a device that could.
+        self::assertEquals(new NotificationSendReport(retried: 1), $this->sender()->execute());
+
+        self::assertEquals([TestData::queuedNotification(10, notBefore: '2026-11-17 12:01:00', attempts: 1)], $this->outbox->all());
+        self::assertSame([TestData::uuid(102)], array_map(static fn (Device $device): string => $device->id, $this->devices->all()));
+
+        // The next try goes to the browser alone.
+        $this->clock->advanceSeconds(60);
+        $this->webPush->answers = [];
+        self::assertEquals(new NotificationSendReport(sent: 1), $this->sender()->execute());
+        self::assertSame([self::PHONE], $this->fcm->tokens());
+    }
+
+    public function test_FR_NOTIF_05_a_gone_device_that_cannot_be_removed_does_not_send_the_notification_a_second_time(): void
+    {
+        // The phone takes it. The browser's token is gone, and the database fails when the device is removed.
+        $this->webPush->answers[self::BROWSER] = PushResult::TokenGone;
+        $failingToRemove = new class ($this->devices) implements Devices {
+            public function __construct(private readonly Devices $inner)
+            {
+            }
+
+            public function find(string $deviceId): ?Device
+            {
+                return $this->inner->find($deviceId);
+            }
+
+            public function ofUser(UserId $userId): array
+            {
+                return $this->inner->ofUser($userId);
+            }
+
+            public function save(Device $device): void
+            {
+                $this->inner->save($device);
+            }
+
+            public function remove(string $deviceId, UserId $userId): void
+            {
+                $this->inner->remove($deviceId, $userId);
+            }
+
+            public function removeWithToken(string $deviceId, UserId $userId, PushToken $token): void
+            {
+                throw new RuntimeException('Deadlock found when removing device ' . $deviceId);
+            }
+        };
+        $this->given(TestData::queuedNotification(10));
+
+        $report = $this->sender(devices: $failingToRemove)->execute();
+
+        // The phone has it: done. Not kept for a later run, which would show it on the phone again.
+        self::assertEquals(new NotificationSendReport(sent: 1), $report);
+        self::assertSame([], $this->outbox->all());
+        // The device stays for now; the next notification finds its token gone again.
+        self::assertCount(2, $this->devices->all());
+        self::assertSame(
+            [['level' => 'warning', 'context' => ['type' => 'nudge', 'platform' => 'web', 'exception' => RuntimeException::class]]],
+            array_map(static fn (array $record): array => ['level' => $record['level'], 'context' => $record['context']], $this->logger->records),
+        );
+        self::assertStringNotContainsString(TestData::uuid(102), $this->logger->text());
+    }
+
+    public function test_FR_NOTIF_03_whether_the_two_are_still_friends_is_asked_when_the_quiet_hours_are_over(): void
+    {
+        // 23:30 in Berlin. The friendship ended an hour ago; by the morning the two may be friends again.
+        $this->clock->travelTo(TestData::time('2026-11-17 22:30:00'));
+        $this->transactions->run(fn () => $this->links->delete(TestData::userId(1), TestData::userId(9)));
+        $this->given(TestData::queuedNotification(10, createdAt: '2026-11-17 22:00:00'));
+
+        self::assertEquals(new NotificationSendReport(deferred: 1), $this->sender()->execute());
+        self::assertCount(1, $this->outbox->all());
+
+        $this->givenFriends(1, 9);
+        $this->clock->travelTo(TestData::time('2026-11-18 07:00:00'));
+        self::assertEquals(new NotificationSendReport(sent: 1), $this->sender()->execute());
     }
 
     public function test_FR_NOTIF_05_a_sent_notification_that_cannot_be_deleted_counts_as_sent_and_is_logged(): void
@@ -787,7 +874,7 @@ final class SendNotificationsTest extends TestCase
         self::assertSame([['level' => 'warning', 'context' => ['type' => 'nudge', 'exception' => RuntimeException::class]]], array_map(static fn (array $record): array => ['level' => $record['level'], 'context' => $record['context']], $this->logger->records));
     }
 
-    private function sender(?PushSenders $senders = null, ?UserNotificationSettings $settings = null): SendNotifications
+    private function sender(?PushSenders $senders = null, ?UserNotificationSettings $settings = null, ?Devices $devices = null): SendNotifications
     {
         return new SendNotifications(
             $this->transactions,
@@ -796,7 +883,7 @@ final class SendNotificationsTest extends TestCase
             $this->users,
             $settings ?? $this->settings,
             $this->links,
-            $this->devices,
+            $devices ?? $this->devices,
             $this->texts,
             $senders ?? new PushSenders(['ios' => $this->apns, 'android' => $this->fcm, 'web' => $this->webPush]),
             $this->logger,
