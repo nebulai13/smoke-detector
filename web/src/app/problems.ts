@@ -9,7 +9,7 @@ import { ApiProblem, NetworkError } from '@/core/api/errors';
 export { ApiProblem, NetworkError };
 
 /** The fields the screens have, with words of their own for each code of the contract. */
-export type FieldName = 'email' | 'displayName' | 'password';
+export type FieldName = 'email' | 'displayName' | 'password' | 'startingBaseline' | 'target';
 
 export type FieldErrors = Partial<Record<FieldName, string>>;
 
@@ -85,6 +85,32 @@ function fieldWords(t: T, field: FieldName, code: string): string {
           return t('field.password.too_long');
         case 'invalid_format':
           return t('field.password.invalid_format');
+        default:
+          return t('field.other');
+      }
+    case 'startingBaseline':
+      switch (code) {
+        case 'required':
+          return t('field.startingBaseline.required');
+        case 'wrong_type':
+        case 'out_of_range':
+          return t('field.startingBaseline.out_of_range');
+        case 'baseline_already_set':
+          return t('field.startingBaseline.baseline_already_set');
+        default:
+          return t('field.other');
+      }
+    case 'target':
+      switch (code) {
+        case 'required':
+          return t('field.target.required');
+        case 'wrong_type':
+          return t('field.target.wrong_type');
+        case 'out_of_range':
+        case 'must_be_below_baseline':
+          return t('field.target.must_be_below_baseline');
+        case 'goal_target_mismatch':
+          return t('field.target.goal_target_mismatch');
         default:
           return t('field.other');
       }

@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { DexPlaceholder } from './DexPlaceholder';
+import { Status } from './Notice';
 
 export interface PageProps {
   /** The one `h1` of the screen, and the first part of the title of the document. */
@@ -46,6 +47,17 @@ export function Page({ title, children }: PageProps) {
         </header>
         {children}
       </div>
+    </main>
+  );
+}
+
+/** A whole screen that only says it is loading (before the screen it waits for can show anything). */
+export function LoadingPage({ text }: { text: string }) {
+  return (
+    <main className="page page--loading">
+      <Status>
+        <p>{text}</p>
+      </Status>
     </main>
   );
 }
