@@ -43,6 +43,8 @@ use SmokeDetector\Application\Mail\Mailer;
 use SmokeDetector\Application\Mail\MailOutbox;
 use SmokeDetector\Application\Mail\MailTemplates;
 use SmokeDetector\Application\Mail\MailValuesCipher;
+use SmokeDetector\Application\Notification\Devices;
+use SmokeDetector\Application\Notification\UserNotificationSettings;
 use SmokeDetector\Application\Nudge\Nudges;
 use SmokeDetector\Application\Plan\BaselineHistory;
 use SmokeDetector\Application\Plan\PlanHistory;
@@ -96,6 +98,7 @@ use SmokeDetector\Infrastructure\Repository\PdoBaselineHistory;
 use SmokeDetector\Infrastructure\Repository\PdoBlocks;
 use SmokeDetector\Infrastructure\Repository\PdoConsentRepository;
 use SmokeDetector\Infrastructure\Repository\PdoDayRecords;
+use SmokeDetector\Infrastructure\Repository\PdoDevices;
 use SmokeDetector\Infrastructure\Repository\PdoDuels;
 use SmokeDetector\Infrastructure\Repository\PdoFeedEvents;
 use SmokeDetector\Infrastructure\Repository\PdoNudges;
@@ -113,6 +116,7 @@ use SmokeDetector\Infrastructure\Repository\PdoRateLimitCounters;
 use SmokeDetector\Infrastructure\Repository\PdoRefreshTokenRepository;
 use SmokeDetector\Infrastructure\Repository\PdoSmokeLogs;
 use SmokeDetector\Infrastructure\Repository\PdoUserRepository;
+use SmokeDetector\Infrastructure\Repository\PdoUserNotificationSettings;
 use SmokeDetector\Infrastructure\Repository\PdoUserSettings;
 use SmokeDetector\Infrastructure\Repository\PdoXpLedger;
 use SmokeDetector\Infrastructure\Repository\PdoZoneHistory;
@@ -251,6 +255,9 @@ final readonly class ContainerFactory
             Reactions::class => autowire(PdoReactions::class),
             // Nudges (HLD §4.14)
             Nudges::class => autowire(PdoNudges::class),
+            // Notifications (HLD §4.15): the devices that may receive push, and the settings.
+            Devices::class => autowire(PdoDevices::class),
+            UserNotificationSettings::class => autowire(PdoUserNotificationSettings::class),
 
             // Data export and account deletion: the tables with user data are listed in UserDataTables.
             UserDataRegistry::class => factory(static fn (UserDataTables $tables): UserDataRegistry => $tables->registry()),
