@@ -2295,6 +2295,7 @@ components:
         - blockedUsers
         - duels
         - leagueResults
+        - leagueStandings
         - badges
         - healthMilestones
         - settings
@@ -2406,6 +2407,14 @@ components:
           description: The user's final results of the league periods, oldest first.
           items:
             $ref: "#/components/schemas/ExportedLeagueResult"
+        leagueStandings:
+          type: array
+          description: >
+            For "overtaken in a league": the user's view of each friend in the weekly leagues, whether the
+            friend was ahead when the final days of both were last compared, and whether the user was told
+            that week that the friend moved ahead. By week, then by friend id.
+          items:
+            $ref: "#/components/schemas/ExportedLeagueStanding"
         badges:
           type: array
           description: The badges of the user, in the order of `BadgeKey`.
@@ -4081,6 +4090,23 @@ components:
               xp:
                 type: integer
                 minimum: 0
+    ExportedLeagueStanding:
+      type: object
+      additionalProperties: false
+      required: [period, friendId, friendAhead, told]
+      properties:
+        period:
+          type: string
+          description: The key of the week, such as `2026-W47`.
+        friendId:
+          type: string
+          format: uuid
+        friendAhead:
+          type: boolean
+          description: Whether the friend was ahead (level is not ahead) when the final days were last compared.
+        told:
+          type: boolean
+          description: Whether the user was told that week that this friend moved ahead. Once per friend and week.
     ExportedLeagueResult:
       type: object
       additionalProperties: false

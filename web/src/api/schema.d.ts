@@ -1232,6 +1232,8 @@ export interface components {
             duels: components["schemas"]["ExportedDuel"][];
             /** @description The user's final results of the league periods, oldest first. */
             leagueResults: components["schemas"]["ExportedLeagueResult"][];
+            /** @description For "overtaken in a league": the user's view of each friend in the weekly leagues, whether the friend was ahead when the final days of both were last compared, and whether the user was told that week that the friend moved ahead. By week, then by friend id. */
+            leagueStandings: components["schemas"]["ExportedLeagueStanding"][];
             /** @description The badges of the user, in the order of `BadgeKey`. */
             badges: components["schemas"]["Badge"][];
             /** @description The health milestones the user has reached at some time, as stored for what friends may see, in the order of `HealthMilestoneKey`. */
@@ -2099,6 +2101,16 @@ export interface components {
                 you: boolean;
                 xp: number;
             }[];
+        };
+        ExportedLeagueStanding: {
+            /** @description The key of the week, such as `2026-W47`. */
+            period: string;
+            /** Format: uuid */
+            friendId: string;
+            /** @description Whether the friend was ahead (level is not ahead) when the final days were last compared. */
+            friendAhead: boolean;
+            /** @description Whether the user was told that week that this friend moved ahead. Once per friend and week. */
+            told: boolean;
         };
         /** @description The user's own final result of a period, as it was scored, and the rank once it is decided. */
         ExportedLeagueResult: {
