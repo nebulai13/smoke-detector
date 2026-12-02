@@ -408,6 +408,21 @@ final class SavePlanTest extends AccountUseCaseTestCase
         self::assertEquals(LocalDate::fromString('1900-01-01'), $this->plans->find($other->id)?->lastSessionBefore);
     }
 
+    public function test_FR_ACC_06_of_a_wrong_target_and_a_wrong_day_the_target_is_reported_at_the_onboarding_and_later(): void
+    {
+        // The use case reports one error. Which one must not depend on whether the plan is new.
+        $bothWrong = static fn (?int $baseline): PlanChoice => new PlanChoice($baseline, Goal::reduceTo(12), TaperSpeed::Normal, ProductType::Cigarette, LocalDate::fromString('2026-11-20'));
+        $user = $this->givenUser();
+        $this->assertRejected($user, $bothWrong(12), 'target', ErrorCode::MustBeBelowBaseline);
+        $this->assertNothingStored();
+
+        $this->savePlan()->execute($user->id, self::choice());
+        $this->assertRejected($user, $bothWrong(null), 'target', ErrorCode::MustBeBelowBaseline);
+        // With the target right, the day is the error that is left.
+        $this->assertRejected($user, new PlanChoice(null, Goal::reduceTo(5), TaperSpeed::Normal, ProductType::Cigarette, LocalDate::fromString('2026-11-20')), 'lastSessionBefore', ErrorCode::OutOfRange);
+        $this->assertRejected($user, new PlanChoice(null, Goal::reduceTo(4), TaperSpeed::Normal, ProductType::Cigarette, LocalDate::fromString('2026-11-20')), 'lastSessionBefore', ErrorCode::OutOfRange);
+    }
+
     public function test_FR_GAME_09_the_day_can_be_stated_changed_or_taken_away_later_and_stays_before_the_first_day(): void
     {
         $user = $this->givenUser();
