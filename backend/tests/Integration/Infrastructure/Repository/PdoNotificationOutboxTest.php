@@ -43,7 +43,7 @@ final class PdoNotificationOutboxTest extends IntegrationTestCase
             10,
             1,
             NotificationType::DuelInvitation,
-            ['friendId' => TestData::uuid(2), 'friendName' => 'Zoë 🔥', 'duelId' => TestData::uuid(700)],
+            ['friendId' => TestData::uuid(2), 'duelId' => TestData::uuid(700)],
             '2026-11-17 11:58:03',
             '2026-11-20 11:58:03',
             '2026-11-17 12:03:03',
@@ -53,8 +53,7 @@ final class PdoNotificationOutboxTest extends IntegrationTestCase
         $rows = $this->sql()->rows('SELECT * FROM notifications_outbox');
         self::assertCount(1, $rows);
         self::assertIsString($rows[0]['params']);
-        // JSON, whatever way the letters are written in it.
-        self::assertSame(['friendId' => TestData::uuid(2), 'friendName' => 'Zoë 🔥', 'duelId' => TestData::uuid(700)], json_decode($rows[0]['params'], true));
+        self::assertSame('{"friendId":"' . TestData::uuid(2) . '","duelId":"' . TestData::uuid(700) . '"}', $rows[0]['params']);
         self::assertSame(
             [
                 'id' => TestData::uuid(10), 'user_id' => TestData::uuid(1), 'type' => 'duel_invitation',
@@ -68,7 +67,7 @@ final class PdoNotificationOutboxTest extends IntegrationTestCase
     {
         $this->givenUsers(TestData::userId(1));
 
-        $this->transaction(fn () => $this->notificationOutbox()->add(TestData::queuedNotification(10, type: NotificationType::CheckInReminder, params: [])));
+        $this->transaction(fn () => $this->notificationOutbox()->add(TestData::queuedNotification(10, type: NotificationType::CheckInReminder)));
 
         self::assertSame(['{}'], $this->sql()->column('SELECT params FROM notifications_outbox'));
     }
@@ -105,6 +104,40 @@ final class PdoNotificationOutboxTest extends IntegrationTestCase
         self::assertSame([], $this->transaction(fn (): array => $this->notificationOutbox()->claimDue($now, 10, $lease)));
     }
 
+    public function test_FR_NOTIF_05_a_row_this_release_cannot_read_is_left_alone_and_does_not_stop_the_others(): void
+    {
+        $this->givenUsers(TestData::userId(1));
+        $good = TestData::queuedNotification(15, createdAt: '2026-11-17 11:30:00');
+        $this->transaction(fn () => $this->notificationOutbox()->add($good));
+        // Older than the good one, so each of them comes first: after a rollback to an older release, a
+        // restored backup, a change by hand.
+        $unreadable = [
+            10 => ['from_the_future', '{}'],
+            11 => ['nudge', '{"friendId":"' . TestData::uuid(9) . '"'],
+            12 => ['nudge', '{"friendId":"' . TestData::uuid(9) . '","friendName":"Bob"}'],
+            13 => ['nudge', '{}'],
+            14 => ['badge_earned', '["' . TestData::uuid(9) . '"]'],
+        ];
+        foreach ($unreadable as $number => [$type, $params]) {
+            $this->sql()->execute(
+                'INSERT INTO notifications_outbox (id, user_id, type, params, created_at, expires_at, not_before, attempts) VALUES (?, ?, ?, ?, ?, ?, ?, 0)',
+                [TestData::uuid($number), TestData::uuid(1), $type, $params, '2026-11-17 11:00:00', '2026-11-18 11:00:00', '2026-11-17 11:00:00'],
+            );
+        }
+
+        $taken = $this->transaction(fn (): array => $this->notificationOutbox()->claimDue(TestData::time('2026-11-17 12:00:00'), 3, TestData::time('2026-11-17 12:10:00')));
+
+        self::assertEquals([$good], $taken);
+        // Not set aside, not deleted: they wait for a release that can read them, until they are too old.
+        self::assertSame(
+            array_map(TestData::uuid(...), array_keys($unreadable)),
+            $this->sql()->column("SELECT id FROM notifications_outbox WHERE not_before = '2026-11-17 11:00:00' ORDER BY id"),
+        );
+
+        // Too old, they go like any other.
+        self::assertSame(6, $this->transaction(fn (): int => $this->notificationOutbox()->deleteExpired(TestData::time('2026-11-18 12:00:00'))));
+    }
+
     public function test_FR_ACC_08_no_notification_outlives_its_account(): void
     {
         $this->givenUsers(TestData::userId(1), TestData::userId(2));
@@ -126,7 +159,7 @@ final class PdoNotificationOutboxTest extends IntegrationTestCase
     protected function storedNotifications(): array
     {
         $notifications = [];
-        foreach ($this->sql()->rows('SELECT * FROM notifications_outbox ORDER BY id') as $row) {
+        foreach ($this->sql()->rows("SELECT * FROM notifications_outbox WHERE type <> 'from_the_future' ORDER BY id") as $row) {
             self::assertIsString($row['id']);
             self::assertIsString($row['user_id']);
             self::assertIsString($row['type']);

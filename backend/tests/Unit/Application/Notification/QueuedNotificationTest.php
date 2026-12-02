@@ -59,39 +59,88 @@ final class QueuedNotificationTest extends TestCase
         }
     }
 
-    public function test_FR_NOTIF_04_a_notification_carries_who_and_what_it_is_about_and_nothing_else(): void
+    public function test_FR_NOTIF_04_a_notification_names_a_friend_or_a_duel_by_id_and_each_type_says_which(): void
     {
-        self::assertSame(['friendId', 'friendName', 'duelId', 'badge'], QueuedNotification::PARAMS);
+        // Ids only. No name (it is read when the notification is sent, from who is a friend then), no key
+        // of a badge (some say how long a streak is), no count, no limit, no time.
+        self::assertSame(['friendId', 'duelId'], QueuedNotification::PARAMS);
+        self::assertSame(
+            [
+                'check_in_reminder' => [],
+                'streak_at_risk' => [],
+                'duel_invitation' => ['friendId', 'duelId'],
+                'duel_started' => ['friendId', 'duelId'],
+                'duel_result' => ['friendId', 'duelId'],
+                'league_overtaken' => ['friendId'],
+                'reaction' => ['friendId'],
+                'nudge' => ['friendId'],
+                'badge_earned' => [],
+            ],
+            array_combine(
+                array_map(static fn (NotificationType $type): string => $type->value, NotificationType::cases()),
+                array_map(static fn (NotificationType $type): array => $type->params(), NotificationType::cases()),
+            ),
+        );
 
-        $all = ['friendId' => TestData::uuid(2), 'friendName' => 'Bob', 'duelId' => TestData::uuid(700), 'badge' => 'first_week'];
-        self::assertSame($all, TestData::queuedNotification(10, params: $all)->params);
-        self::assertSame([], TestData::queuedNotification(10, params: [])->params);
+        foreach (NotificationType::cases() as $type) {
+            $params = TestData::notificationParams($type, 2, 700);
+
+            self::assertSame($params, TestData::queuedNotification(10, type: $type, params: $params)->params, $type->value);
+        }
+        // In the order of the list, whatever order they were given in.
+        self::assertSame(
+            ['friendId' => TestData::uuid(2), 'duelId' => TestData::uuid(700)],
+            TestData::queuedNotification(10, type: NotificationType::DuelInvitation, params: ['duelId' => TestData::uuid(700), 'friendId' => TestData::uuid(2)])->params,
+        );
     }
 
     /**
      * @param array<array-key, mixed> $params
      */
     #[DataProvider('forbiddenParams')]
-    public function test_FR_NOTIF_04_a_notification_cannot_carry_a_count_a_limit_a_time_or_anything_unnamed(array $params): void
+    public function test_FR_NOTIF_04_a_notification_cannot_carry_anything_but_the_ids_its_type_names(NotificationType $type, array $params): void
     {
-        $this->expectException(LogicException::class);
+        $failure = null;
+        try {
+            /** @phpstan-ignore argument.type (the wrong types are the point) */
+            TestData::queuedNotification(10, type: $type, params: $params);
+        } catch (LogicException $caught) {
+            $failure = $caught;
+        }
 
-        /** @phpstan-ignore argument.type (the wrong types are the point) */
-        TestData::queuedNotification(10, params: $params);
+        self::assertNotNull($failure);
+        // The message says which name, never a value.
+        foreach ($params as $value) {
+            if (is_string($value) && $value !== '') {
+                self::assertStringNotContainsString($value, $failure->getMessage());
+            }
+        }
     }
 
     /**
-     * @return iterable<string, array{array<array-key, mixed>}>
+     * @return iterable<string, array{NotificationType, array<array-key, mixed>}>
      */
     public static function forbiddenParams(): iterable
     {
-        yield 'a count' => [['sessions' => '3']];
-        yield 'a limit' => [['friendName' => 'Bob', 'dailyLimit' => '10']];
-        yield 'a time of a log' => [['smokedAt' => '2026-11-17T07:15:00Z']];
-        yield 'a health milestone' => [['milestone' => 'lungs_3_days']];
-        yield 'a known name with a number' => [['badge' => 7]];
-        yield 'a known name with nothing' => [['friendName' => '']];
-        yield 'a list' => [['Bob']];
+        $friend = ['friendId' => TestData::uuid(2)];
+
+        yield 'a count' => [NotificationType::Nudge, $friend + ['sessions' => '3']];
+        yield 'a limit' => [NotificationType::CheckInReminder, ['dailyLimit' => '10']];
+        yield 'a time of a log' => [NotificationType::StreakAtRisk, ['smokedAt' => '2026-11-17T07:15:00Z']];
+        yield 'a health milestone' => [NotificationType::BadgeEarned, ['milestone' => 'lungs_3_days']];
+        yield 'the key of a badge: some say how long a streak is' => [NotificationType::BadgeEarned, ['badge' => 'under_limit_streak_30']];
+        yield 'a name' => [NotificationType::Nudge, $friend + ['friendName' => 'Bob']];
+        yield 'a friend for a type that names none' => [NotificationType::BadgeEarned, $friend];
+        yield 'a duel for a type that names none' => [NotificationType::Nudge, $friend + ['duelId' => TestData::uuid(700)]];
+        yield 'no friend for a type that names one' => [NotificationType::Nudge, []];
+        yield 'no duel for a type that names one' => [NotificationType::DuelResult, $friend];
+        yield 'a number for an id' => [NotificationType::Nudge, ['friendId' => 7]];
+        yield 'nothing for an id' => [NotificationType::Nudge, ['friendId' => '']];
+        yield 'a count where an id belongs' => [NotificationType::Nudge, ['friendId' => '12']];
+        yield 'a word where an id belongs' => [NotificationType::Reaction, ['friendId' => 'under_limit_streak_30']];
+        yield 'an id with something after it' => [NotificationType::Nudge, ['friendId' => TestData::uuid(2) . ' 12 sessions']];
+        yield 'an id over two lines' => [NotificationType::Nudge, ['friendId' => TestData::uuid(2) . "\n"]];
+        yield 'a list' => [NotificationType::Nudge, [TestData::uuid(2)]];
     }
 
     private static function settingsWithout(string $off): NotificationSettings

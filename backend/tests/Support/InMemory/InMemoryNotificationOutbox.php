@@ -74,6 +74,15 @@ final class InMemoryNotificationOutbox implements NotificationOutbox, InMemorySt
         unset($this->notifications[$id]);
     }
 
+    public function deleteExpired(DateTimeImmutable $now): int
+    {
+        $this->transactions?->assertActive('NotificationOutbox::deleteExpired()');
+        $old = array_filter($this->notifications, static fn (QueuedNotification $notification): bool => $notification->expiresAt <= $now);
+        $this->notifications = array_diff_key($this->notifications, $old);
+
+        return count($old);
+    }
+
     /**
      * @return list<QueuedNotification> In the order they were added.
      */

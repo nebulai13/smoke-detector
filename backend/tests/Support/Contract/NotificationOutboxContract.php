@@ -40,15 +40,15 @@ trait NotificationOutboxContract
     public function test_FR_NOTIF_05_a_queued_notification_is_stored_as_it_was_given(): void
     {
         $this->givenUsers(TestData::userId(1), TestData::userId(2));
-        $first = TestData::queuedNotification(10, 1, NotificationType::DuelInvitation, ['friendId' => TestData::uuid(2), 'friendName' => 'Zoë "Ž" 🔥', 'duelId' => TestData::uuid(700)], '2026-11-17 11:58:03', '2026-11-20 11:58:03', '2026-11-17 12:03:03', 2);
-        $second = TestData::queuedNotification(11, 2, NotificationType::BadgeEarned, ['badge' => 'first_week']);
-        $third = TestData::queuedNotification(12, 2, NotificationType::CheckInReminder, []);
+        $first = TestData::queuedNotification(10, 1, NotificationType::DuelInvitation, ['friendId' => TestData::uuid(2), 'duelId' => TestData::uuid(701)], '2026-11-17 11:58:03', '2026-11-20 11:58:03', '2026-11-17 12:03:03', 2);
+        $second = TestData::queuedNotification(11, 2, NotificationType::Nudge, ['friendId' => TestData::uuid(1)]);
+        $third = TestData::queuedNotification(12, 2, NotificationType::CheckInReminder);
 
         $this->queueNotifications($first, $second, $third);
         // Two notifications of one type for one account are two rows.
-        $this->queueNotifications(TestData::queuedNotification(13, 2, NotificationType::CheckInReminder, []));
+        $this->queueNotifications(TestData::queuedNotification(13, 2, NotificationType::CheckInReminder));
 
-        self::assertEquals([$first, $second, $third, TestData::queuedNotification(13, 2, NotificationType::CheckInReminder, [])], $this->storedNotifications());
+        self::assertEquals([$first, $second, $third, TestData::queuedNotification(13, 2, NotificationType::CheckInReminder)], $this->storedNotifications());
     }
 
     public function test_FR_NOTIF_05_every_type_can_be_stored(): void
@@ -56,7 +56,7 @@ trait NotificationOutboxContract
         $this->givenUsers(TestData::userId(1));
         $all = [];
         foreach (NotificationType::cases() as $index => $type) {
-            $all[] = TestData::queuedNotification(10 + $index, 1, $type, []);
+            $all[] = TestData::queuedNotification(10 + $index, 1, $type);
         }
 
         $this->queueNotifications(...$all);
@@ -138,6 +138,23 @@ trait NotificationOutboxContract
         $this->notificationOutbox()->delete(TestData::uuid(99));
 
         self::assertEquals([TestData::queuedNotification(11)], $this->storedNotifications());
+    }
+
+    public function test_FR_NOTIF_05_notifications_that_are_too_old_are_deleted_whatever_their_type_and_state(): void
+    {
+        $this->givenUsers(TestData::userId(1), TestData::userId(2));
+        $old = TestData::queuedNotification(10, 1, NotificationType::DuelInvitation, createdAt: '2026-11-14 11:00:00', expiresAt: '2026-11-17 11:59:59', notBefore: '2026-11-17 13:00:00', attempts: 7);
+        // Worth sending until 12:00:00: not at 12:00:00 any more.
+        $oldNow = TestData::queuedNotification(11, 2, NotificationType::BadgeEarned, createdAt: '2026-11-16 12:00:00', expiresAt: '2026-11-17 12:00:00');
+        $young = TestData::queuedNotification(12, 1, NotificationType::CheckInReminder, createdAt: '2026-11-17 11:00:00', expiresAt: '2026-11-17 12:00:01');
+        $this->queueNotifications($old, $oldNow, $young);
+
+        $deleted = $this->transaction(fn (): int => $this->notificationOutbox()->deleteExpired(TestData::time('2026-11-17 12:00:00')));
+
+        self::assertSame(2, $deleted);
+        self::assertEquals([$young], $this->storedNotifications());
+        // Nothing left to delete: it can run as often as wanted.
+        self::assertSame(0, $this->transaction(fn (): int => $this->notificationOutbox()->deleteExpired(TestData::time('2026-11-17 12:00:00'))));
     }
 
     private function queueNotifications(QueuedNotification ...$notifications): void

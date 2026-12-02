@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use SmokeDetector\Application\Account\Locale;
 use SmokeDetector\Application\Account\TimeZone;
+use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Notification\Device;
 use SmokeDetector\Application\Notification\NotificationSendReport;
 use SmokeDetector\Application\Notification\NotificationSettings;
@@ -18,6 +19,7 @@ use SmokeDetector\Application\Notification\PushResult;
 use SmokeDetector\Application\Notification\PushSenders;
 use SmokeDetector\Application\Notification\QueuedNotification;
 use SmokeDetector\Application\Notification\SendNotifications;
+use SmokeDetector\Application\Notification\UserNotificationSettings;
 use SmokeDetector\Domain\Notification\PushToken;
 use SmokeDetector\Domain\Notification\QuietHours;
 use SmokeDetector\Domain\Notification\TimeOfDay;
@@ -26,6 +28,7 @@ use SmokeDetector\Tests\Support\Fake\ListingNotificationTexts;
 use SmokeDetector\Tests\Support\Fake\RecordingLogger;
 use SmokeDetector\Tests\Support\Fake\ScriptedPushSender;
 use SmokeDetector\Tests\Support\InMemory\InMemoryDevices;
+use SmokeDetector\Tests\Support\InMemory\InMemoryFriendLinks;
 use SmokeDetector\Tests\Support\InMemory\InMemoryNotificationOutbox;
 use SmokeDetector\Tests\Support\InMemory\InMemoryTransactionRunner;
 use SmokeDetector\Tests\Support\InMemory\InMemoryUserNotificationSettings;
@@ -37,7 +40,8 @@ use SmokeDetector\Tests\Support\TestData;
  * FR-NOTIF-03, FR-NOTIF-04, FR-NOTIF-05). The clock stands at 2026-11-17 12:00:00 UTC, which is 13:00
  * for a user in Berlin, and only moves when a push service takes time.
  *
- * User 1 is Anna, in Berlin, with German texts, an Android phone and a browser.
+ * User 1 is Anna, in Berlin, with German texts, an Android phone and a browser. User 9 is Bob, her friend:
+ * unless a test says otherwise, a notification is a nudge from him.
  */
 final class SendNotificationsTest extends TestCase
 {
@@ -51,6 +55,7 @@ final class SendNotificationsTest extends TestCase
     private InMemoryUserRepository $users;
     private InMemoryUserNotificationSettings $settings;
     private InMemoryDevices $devices;
+    private InMemoryFriendLinks $links;
     private ListingNotificationTexts $texts;
     private ScriptedPushSender $apns;
     private ScriptedPushSender $fcm;
@@ -65,6 +70,7 @@ final class SendNotificationsTest extends TestCase
         $this->users = new InMemoryUserRepository($this->transactions);
         $this->settings = new InMemoryUserNotificationSettings($this->transactions);
         $this->devices = new InMemoryDevices($this->transactions);
+        $this->links = new InMemoryFriendLinks($this->transactions);
         $this->texts = new ListingNotificationTexts();
         $this->apns = new ScriptedPushSender($this->clock, $this->transactions);
         $this->fcm = new ScriptedPushSender($this->clock, $this->transactions);
@@ -72,6 +78,8 @@ final class SendNotificationsTest extends TestCase
         $this->logger = new RecordingLogger();
 
         $this->givenUser(1);
+        $this->givenUser(9, name: 'Bob');
+        $this->givenFriends(1, 9);
         $this->givenDevice(101, 1, PushToken::fcm(self::PHONE), '2026-11-02 08:00:00');
         $this->givenDevice(102, 1, PushToken::webPush('https://push.example.net/send/annas-browser', 'annas-key', 'annas-auth'), '2026-11-03 08:00:00');
     }
@@ -79,9 +87,8 @@ final class SendNotificationsTest extends TestCase
     public function test_FR_NOTIF_01_a_due_notification_is_written_in_the_users_language_sent_to_each_device_and_deleted(): void
     {
         $this->givenDevice(103, 1, PushToken::apns(str_repeat('ab', 32)), '2026-11-04 08:00:00');
-        $this->givenUser(2, locale: Locale::En);
-        $this->givenDevice(201, 2, PushToken::fcm('token-of-bobs-phone'), '2026-11-02 08:00:00');
-        $this->given(TestData::queuedNotification(10, 1, NotificationType::DuelInvitation, ['friendId' => TestData::uuid(2), 'friendName' => 'Bob', 'duelId' => TestData::uuid(700)]));
+        $this->givenDevice(901, 9, PushToken::fcm('token-of-bobs-phone'), '2026-11-02 08:00:00');
+        $this->given(TestData::queuedNotification(10, 1, NotificationType::DuelInvitation, ['friendId' => TestData::uuid(9), 'duelId' => TestData::uuid(700)]));
 
         $report = $this->sender()->execute();
 
@@ -91,8 +98,10 @@ final class SendNotificationsTest extends TestCase
             TestData::uuid(10),
             NotificationType::DuelInvitation,
             'duel_invitation [de]',
-            'friendId=' . TestData::uuid(2) . "\nfriendName=Bob\nduelId=" . TestData::uuid(700),
-            ['friendId' => TestData::uuid(2), 'friendName' => 'Bob', 'duelId' => TestData::uuid(700)],
+            // The name the friend has now. The row holds the id only.
+            'about Bob',
+            // What the app opens: ids, nothing else (FR-NOTIF-04).
+            ['friendId' => TestData::uuid(9), 'duelId' => TestData::uuid(700)],
         );
         // Each device by the sender of its platform, and nobody else's device.
         self::assertEquals([['token' => self::PHONE, 'message' => $message]], $this->fcm->attempts);
@@ -107,11 +116,14 @@ final class SendNotificationsTest extends TestCase
     {
         $this->givenUser(2, locale: Locale::En);
         $this->givenDevice(201, 2, PushToken::fcm('token-of-bobs-phone'), '2026-11-02 08:00:00');
-        $this->given(TestData::queuedNotification(10, 2, NotificationType::BadgeEarned, ['badge' => 'first_week']));
+        $this->given(TestData::queuedNotification(10, 2, NotificationType::BadgeEarned));
 
         self::assertEquals(new NotificationSendReport(sent: 1), $this->sender()->execute());
 
-        self::assertSame(['badge_earned [en]', 'badge=first_week'], [$this->fcm->attempts[0]['message']->title, $this->fcm->attempts[0]['message']->body]);
+        self::assertEquals(
+            new PushMessage(TestData::uuid(10), NotificationType::BadgeEarned, 'badge_earned [en]', 'about nobody', []),
+            $this->fcm->attempts[0]['message'],
+        );
     }
 
     public function test_FR_NOTIF_05_with_nothing_to_send_a_run_looks_once_and_touches_no_push_service(): void
@@ -169,12 +181,12 @@ final class SendNotificationsTest extends TestCase
     #[DataProvider('everyTypeWithItsSwitch')]
     public function test_FR_NOTIF_03_every_type_is_held_back_by_its_own_switch(NotificationType $type, string $switch): void
     {
-        $this->given(TestData::queuedNotification(10, type: $type, params: []));
+        $this->given(TestData::queuedNotification(10, type: $type));
         $this->settings->save(TestData::userId(1), self::settings(off: [$switch]));
         self::assertEquals(new NotificationSendReport(dropped: 1), $this->sender()->execute());
 
         // And by no other one.
-        $this->given(TestData::queuedNotification(11, type: $type, params: []));
+        $this->given(TestData::queuedNotification(11, type: $type));
         $this->settings->save(TestData::userId(1), self::settings(off: array_values(array_diff(['checkInReminder', 'streakAtRisk', 'duels', 'leagues', 'reactions', 'nudges', 'badges'], [$switch]))));
         self::assertEquals(new NotificationSendReport(sent: 1), $this->sender()->execute());
     }
@@ -209,8 +221,7 @@ final class SendNotificationsTest extends TestCase
         $this->givenUser(1, $zone);
         $this->settings->save(TestData::userId(1), self::settings(quietFrom: $from, quietUntil: $until));
         $this->clock->travelTo(TestData::time($now));
-        $notification = TestData::queuedNotification(10, createdAt: '2026-11-17 00:00:00', expiresAt: '2026-11-19 00:00:00', attempts: 2);
-        $this->given($notification);
+        $this->given(TestData::queuedNotification(10, createdAt: '2026-11-01 00:00:00', expiresAt: '2027-12-01 00:00:00', attempts: 2));
 
         $report = $this->sender()->execute();
 
@@ -224,7 +235,7 @@ final class SendNotificationsTest extends TestCase
         self::assertSame([], $this->allAttempts());
         // Waiting is no failed try: the row is as it was, due when the quiet hours end.
         self::assertEquals(
-            [TestData::queuedNotification(10, createdAt: '2026-11-17 00:00:00', expiresAt: '2026-11-19 00:00:00', notBefore: $waitsUntil, attempts: 2)],
+            [TestData::queuedNotification(10, createdAt: '2026-11-01 00:00:00', expiresAt: '2027-12-01 00:00:00', notBefore: $waitsUntil, attempts: 2)],
             $this->outbox->all(),
         );
         self::assertSame([], $this->logger->records);
@@ -252,6 +263,13 @@ final class SendNotificationsTest extends TestCase
         yield 'quiet hours within one day' => ['2026-11-17 12:00:00', 'Europe/Berlin', '12:30', '14:15', '2026-11-17 13:15:00'];
         yield 'quiet hours of the users choice, outside' => ['2026-11-17 21:30:00', 'Europe/Berlin', '23:00', '06:00', null];
         yield 'no quiet hours, at night' => ['2026-11-18 02:00:00', 'Europe/Berlin', '00:00', '00:00', null];
+        // On 28 March 2027 the clocks in Berlin go from 02:00 to 03:00: the night has an hour less, and
+        // 08:00 is 06:00 UTC, not 07:00 as the evening before would have it.
+        yield 'the night the clocks go forward' => ['2027-03-27 22:30:00', 'Europe/Berlin', '22:00', '08:00', '2027-03-28 06:00:00'];
+        // An end in the hour that does not exist is read an hour later: 03:30 summer time.
+        yield 'an end in the hour that is skipped' => ['2027-03-27 22:30:00', 'Europe/Berlin', '22:00', '02:30', '2027-03-28 01:30:00'];
+        // On 31 October 2027 they go from 03:00 back to 02:00: 08:00 is 07:00 UTC again.
+        yield 'the night the clocks go back' => ['2027-10-30 21:30:00', 'Europe/Berlin', '22:00', '08:00', '2027-10-31 07:00:00'];
     }
 
     public function test_FR_NOTIF_03_a_notification_that_would_be_too_old_when_the_quiet_hours_end_is_deleted(): void
@@ -259,7 +277,7 @@ final class SendNotificationsTest extends TestCase
         $this->clock->travelTo(TestData::time('2026-11-17 21:30:00'));
         $this->given(
             // A reminder is worth sending until the end of the local day: 23:00 UTC. The quiet hours end at 07:00 UTC.
-            TestData::queuedNotification(10, type: NotificationType::CheckInReminder, params: [], createdAt: '2026-11-17 19:00:00', expiresAt: '2026-11-17 23:00:00'),
+            TestData::queuedNotification(10, type: NotificationType::CheckInReminder, createdAt: '2026-11-17 19:00:00', expiresAt: '2026-11-17 23:00:00'),
             // Worth sending until exactly the moment the quiet hours end: too old then.
             TestData::queuedNotification(11, createdAt: '2026-11-17 19:00:01', expiresAt: '2026-11-18 07:00:00'),
             TestData::queuedNotification(12, createdAt: '2026-11-17 19:00:02', expiresAt: '2026-11-18 07:00:01'),
@@ -274,6 +292,7 @@ final class SendNotificationsTest extends TestCase
     public function test_FR_NOTIF_01_a_notification_for_a_user_without_a_device_is_deleted(): void
     {
         $this->givenUser(2);
+        $this->givenFriends(2, 9);
         $this->given(TestData::queuedNotification(10, 2));
 
         self::assertEquals(new NotificationSendReport(dropped: 1), $this->sender()->execute());
@@ -341,7 +360,9 @@ final class SendNotificationsTest extends TestCase
 
     public function test_FR_NOTIF_05_a_failed_try_is_repeated_after_1_5_and_15_minutes_and_then_every_15_minutes(): void
     {
+        // Anna's browser fails too: no device takes it.
         $this->fcm->answers[self::PHONE] = PushResult::Failed;
+        $this->webPush->answers[self::BROWSER] = PushResult::Failed;
         $this->fcm->secondsPerMessage = 7;
         $this->given(TestData::queuedNotification(10, expiresAt: '2026-11-18 12:00:00'));
 
@@ -358,10 +379,38 @@ final class SendNotificationsTest extends TestCase
         }
 
         self::assertSame([60, 300, 900, 900, 900], $waits);
-        // Every try goes to every device again; the collapse key keeps the browser from showing it five times.
+        // Every try goes to every device, under the same collapse key.
         self::assertCount(5, $this->webPush->attempts);
         self::assertSame([TestData::uuid(10)], array_values(array_unique(array_map(static fn (array $attempt): string => $attempt['message']->collapseId, $this->webPush->attempts))));
         self::assertCount(2, $this->devices->all());
+    }
+
+    public function test_FR_NOTIF_05_a_notification_one_device_took_is_done_and_is_not_sent_again_because_another_failed(): void
+    {
+        $this->fcm->answers[self::PHONE] = PushResult::Failed;
+        $this->given(TestData::queuedNotification(10));
+
+        // The browser has it: the user has seen it. A second try would show it there a second time, since a
+        // push service replaces only what it has not delivered yet.
+        self::assertEquals(new NotificationSendReport(sent: 1), $this->sender()->execute());
+
+        self::assertSame([], $this->outbox->all());
+        self::assertSame([self::BROWSER], $this->webPush->tokens());
+        // The failure is still said.
+        self::assertSame([['type' => 'nudge', 'platform' => 'android', 'exception' => null]], array_column($this->logger->records, 'context'));
+        self::assertCount(2, $this->devices->all());
+    }
+
+    public function test_FR_NOTIF_05_a_device_that_fails_first_does_not_keep_the_others_from_being_tried(): void
+    {
+        // The phone was registered first and is tried first.
+        $this->fcm->answers[self::PHONE] = new RuntimeException('The push service is down.');
+        $this->given(TestData::queuedNotification(10));
+
+        self::assertEquals(new NotificationSendReport(sent: 1), $this->sender()->execute());
+
+        self::assertSame([self::PHONE], $this->fcm->tokens());
+        self::assertSame([self::BROWSER], $this->webPush->tokens());
     }
 
     public function test_FR_NOTIF_04_a_failure_is_logged_with_the_type_the_platform_and_the_class_of_the_exception_only(): void
@@ -369,7 +418,7 @@ final class SendNotificationsTest extends TestCase
         // Like a real failure: the message holds what must never reach a log.
         $this->fcm->answers[self::PHONE] = new RuntimeException('Cannot send to ' . self::PHONE . ': Bob sent you a cheer');
         $this->webPush->answers[self::BROWSER] = PushResult::Failed;
-        $this->given(TestData::queuedNotification(10, params: ['friendId' => TestData::uuid(2), 'friendName' => 'Bob']));
+        $this->given(TestData::queuedNotification(10));
 
         // An exception of a sender is a failed try like the answer "failed".
         self::assertEquals(new NotificationSendReport(retried: 1), $this->sender()->execute());
@@ -382,10 +431,10 @@ final class SendNotificationsTest extends TestCase
             array_map(static fn (array $record): array => ['level' => $record['level'], 'context' => $record['context']], $this->logger->records),
         );
         $log = $this->logger->text();
-        foreach ([self::PHONE, 'annas-browser', 'annas-key', 'annas-auth', 'Bob', 'cheer', TestData::uuid(1), TestData::uuid(2), TestData::uuid(101)] as $secret) {
+        foreach ([self::PHONE, 'annas-browser', 'annas-key', 'annas-auth', 'Bob', 'cheer', TestData::uuid(1), TestData::uuid(9), TestData::uuid(10), TestData::uuid(101)] as $secret) {
             self::assertStringNotContainsString($secret, $log);
         }
-        self::assertEquals([TestData::queuedNotification(10, params: ['friendId' => TestData::uuid(2), 'friendName' => 'Bob'], notBefore: '2026-11-17 12:01:00', attempts: 1)], $this->outbox->all());
+        self::assertEquals([TestData::queuedNotification(10, notBefore: '2026-11-17 12:01:00', attempts: 1)], $this->outbox->all());
     }
 
     public function test_FR_NOTIF_05_a_notification_is_given_up_when_its_next_try_would_come_too_late(): void
@@ -416,7 +465,8 @@ final class SendNotificationsTest extends TestCase
     public function test_FR_NOTIF_01_a_platform_without_credentials_is_skipped_as_if_its_devices_did_not_exist(): void
     {
         $this->givenUser(2);
-        $this->givenDevice(201, 2, PushToken::fcm('token-of-bobs-phone'), '2026-11-02 08:00:00');
+        $this->givenFriends(2, 9);
+        $this->givenDevice(201, 2, PushToken::fcm('token-of-carlas-phone'), '2026-11-02 08:00:00');
         $this->given(
             TestData::queuedNotification(10, 1, createdAt: '2026-11-17 11:00:00'),
             TestData::queuedNotification(11, 2, createdAt: '2026-11-17 11:00:01'),
@@ -425,7 +475,7 @@ final class SendNotificationsTest extends TestCase
         // No Firebase credentials on this server: Web Push only.
         $report = $this->sender(new PushSenders(['web' => $this->webPush]))->execute();
 
-        // Anna's browser gets it; Bob has an Android phone only, which is as good as no device.
+        // Anna's browser gets it; Carla has an Android phone only, which is as good as no device.
         self::assertEquals(new NotificationSendReport(sent: 1, dropped: 1), $report);
         self::assertSame([self::BROWSER], $this->webPush->tokens());
         self::assertSame([], $this->fcm->attempts);
@@ -554,6 +604,7 @@ final class SendNotificationsTest extends TestCase
     public function test_FR_NOTIF_01_without_a_device_nothing_is_written_not_even_a_text_that_would_fail(): void
     {
         $this->givenUser(2);
+        $this->givenFriends(2, 9);
         $this->texts->missing = [NotificationType::Nudge];
         $this->given(TestData::queuedNotification(10, 2));
 
@@ -577,6 +628,149 @@ final class SendNotificationsTest extends TestCase
         self::assertSame([], $this->logger->records);
     }
 
+    public function test_FR_NOTIF_02_the_text_names_the_friend_as_the_friend_is_called_when_it_is_sent(): void
+    {
+        $this->given(TestData::queuedNotification(10, type: NotificationType::Reaction));
+        // Bob changed his name after he reacted.
+        $this->givenUser(9, name: 'Robert');
+
+        self::assertEquals(new NotificationSendReport(sent: 1), $this->sender()->execute());
+
+        self::assertSame('about Robert', $this->fcm->attempts[0]['message']->body);
+    }
+
+    /**
+     * @param 'deleted'|'only the account is gone'|'removed'|'asked again'|'never accepted' $what
+     */
+    #[DataProvider('noFriendAnyMore')]
+    public function test_FR_FRND_02_a_notification_about_somebody_who_is_no_friend_any_more_is_deleted_and_not_sent(string $what, NotificationType $type): void
+    {
+        $this->given(TestData::queuedNotification(10, type: $type));
+        $this->transactions->run(function () use ($what): void {
+            if ($what === 'deleted' || $what === 'only the account is gone') {
+                // The account is gone, and with it the friendship (FR-ACC-08). The sender does not rely on the latter.
+                $this->users->delete(TestData::userId(9));
+            }
+            if ($what === 'deleted' || $what === 'removed') {
+                // One of the two removed or blocked the other: both do the same to the link (FR-FRND-02).
+                $this->links->delete(TestData::userId(1), TestData::userId(9));
+            }
+            if ($what === 'asked again') {
+                // Removed, and a new request is open: not friends until it is accepted.
+                $this->links->save(TestData::friendship(9, 1, '2026-11-17 11:59:00'));
+            }
+            if ($what === 'never accepted') {
+                $this->links->save(TestData::friendship(1, 9, '2026-11-17 11:59:00'));
+            }
+        });
+
+        self::assertEquals(new NotificationSendReport(dropped: 1), $this->sender()->execute());
+
+        // Nobody is told about somebody who is hidden from them, and no name of an account that is gone goes out.
+        self::assertSame([], $this->allAttempts());
+        self::assertSame([], $this->outbox->all());
+        self::assertSame([], $this->logger->records);
+    }
+
+    /**
+     * @return iterable<string, array{string, NotificationType}>
+     */
+    public static function noFriendAnyMore(): iterable
+    {
+        yield 'the friend deleted the account' => ['deleted', NotificationType::Nudge];
+        yield 'the account is gone and the link is still there' => ['only the account is gone', NotificationType::Nudge];
+        yield 'the friendship ended' => ['removed', NotificationType::Reaction];
+        yield 'the friendship ended during a duel' => ['removed', NotificationType::DuelResult];
+        yield 'a new request is open' => ['asked again', NotificationType::LeagueOvertaken];
+        yield 'the users own request is open' => ['never accepted', NotificationType::DuelInvitation];
+    }
+
+    public function test_FR_NOTIF_02_a_notification_that_names_no_friend_asks_for_none(): void
+    {
+        $this->transactions->run(fn () => $this->links->delete(TestData::userId(1), TestData::userId(9)));
+        $this->given(
+            TestData::queuedNotification(10, type: NotificationType::CheckInReminder, createdAt: '2026-11-17 11:00:00'),
+            TestData::queuedNotification(11, type: NotificationType::StreakAtRisk, createdAt: '2026-11-17 11:00:01'),
+            TestData::queuedNotification(12, type: NotificationType::BadgeEarned, createdAt: '2026-11-17 11:00:02'),
+        );
+
+        self::assertEquals(new NotificationSendReport(sent: 3), $this->sender()->execute());
+
+        self::assertSame(['about nobody', 'about nobody', 'about nobody'], array_map(static fn (array $attempt): string => $attempt['message']->body, $this->fcm->attempts));
+    }
+
+    public function test_FR_NOTIF_05_what_is_too_old_is_deleted_before_anything_is_taken_whatever_state_it_is_in(): void
+    {
+        $this->given(
+            // Set aside by a run that died, and too old since. Nobody would ever take it.
+            TestData::queuedNotification(10, createdAt: '2026-11-16 11:00:00', expiresAt: '2026-11-17 11:00:00', notBefore: '2026-11-17 18:00:00', attempts: 3),
+            TestData::queuedNotification(11, createdAt: '2026-11-17 11:00:00'),
+        );
+
+        self::assertEquals(new NotificationSendReport(sent: 1, dropped: 1), $this->sender()->execute());
+
+        self::assertSame([], $this->outbox->all());
+    }
+
+    public function test_FR_NOTIF_05_a_notification_that_becomes_too_old_while_the_run_is_busy_is_not_sent(): void
+    {
+        $this->devices->remove(TestData::uuid(102), TestData::userId(1));
+        $this->fcm->secondsPerMessage = 5;
+        $this->given(
+            TestData::queuedNotification(10, createdAt: '2026-11-17 11:00:00'),
+            // Worth sending until 12:00:05, which is when its turn comes.
+            TestData::queuedNotification(11, type: NotificationType::Reaction, createdAt: '2026-11-17 11:00:01', expiresAt: '2026-11-17 12:00:05'),
+        );
+
+        self::assertEquals(new NotificationSendReport(sent: 1, dropped: 1), $this->sender()->execute());
+
+        self::assertSame([NotificationType::Nudge], $this->typesSent());
+        self::assertSame([], $this->outbox->all());
+    }
+
+    public function test_FR_NOTIF_05_a_notification_that_cannot_be_handled_does_not_stop_the_ones_after_it(): void
+    {
+        $this->givenUser(2);
+        $this->givenFriends(2, 9);
+        $this->givenDevice(201, 2, PushToken::fcm('token-of-carlas-phone'), '2026-11-02 08:00:00');
+        $this->given(
+            TestData::queuedNotification(10, 1, createdAt: '2026-11-17 11:00:00', attempts: 1),
+            TestData::queuedNotification(11, 2, createdAt: '2026-11-17 11:00:01'),
+        );
+        // The database fails for Anna's settings: a lock that was not given, a connection that went away.
+        $failingForAnna = new class ($this->settings) implements UserNotificationSettings {
+            public function __construct(private readonly UserNotificationSettings $inner)
+            {
+            }
+
+            public function find(UserId $userId): NotificationSettings
+            {
+                if ($userId->value === TestData::uuid(1)) {
+                    throw new RuntimeException('Deadlock found for user ' . $userId->value);
+                }
+
+                return $this->inner->find($userId);
+            }
+
+            public function save(UserId $userId, NotificationSettings $settings): void
+            {
+                $this->inner->save($userId, $settings);
+            }
+        };
+
+        $report = $this->sender(settings: $failingForAnna)->execute();
+
+        self::assertEquals(new NotificationSendReport(sent: 1, errors: 1), $report);
+        self::assertSame(['token-of-carlas-phone'], $this->fcm->tokens());
+        // Anna's stays as the run took it: set aside for ten minutes, no try counted. Then it is taken again.
+        self::assertEquals([TestData::queuedNotification(10, 1, createdAt: '2026-11-17 11:00:00', notBefore: '2026-11-17 12:10:00', attempts: 1)], $this->outbox->all());
+        self::assertSame(
+            [['level' => 'error', 'context' => ['type' => 'nudge', 'exception' => RuntimeException::class]]],
+            array_map(static fn (array $record): array => ['level' => $record['level'], 'context' => $record['context']], $this->logger->records),
+        );
+        self::assertStringNotContainsString(TestData::uuid(1), $this->logger->text());
+    }
+
     public function test_FR_NOTIF_05_a_sent_notification_that_cannot_be_deleted_counts_as_sent_and_is_logged(): void
     {
         $this->outbox->failNextDeletes = 1;
@@ -593,14 +787,15 @@ final class SendNotificationsTest extends TestCase
         self::assertSame([['level' => 'warning', 'context' => ['type' => 'nudge', 'exception' => RuntimeException::class]]], array_map(static fn (array $record): array => ['level' => $record['level'], 'context' => $record['context']], $this->logger->records));
     }
 
-    private function sender(?PushSenders $senders = null): SendNotifications
+    private function sender(?PushSenders $senders = null, ?UserNotificationSettings $settings = null): SendNotifications
     {
         return new SendNotifications(
             $this->transactions,
             $this->clock,
             $this->outbox,
             $this->users,
-            $this->settings,
+            $settings ?? $this->settings,
+            $this->links,
             $this->devices,
             $this->texts,
             $senders ?? new PushSenders(['ios' => $this->apns, 'android' => $this->fcm, 'web' => $this->webPush]),
@@ -620,9 +815,9 @@ final class SendNotificationsTest extends TestCase
     /**
      * Stores the user, or changes the time zone and the language of the one that is stored.
      */
-    private function givenUser(int $number, string $zone = 'Europe/Berlin', Locale $locale = Locale::De): void
+    private function givenUser(int $number, string $zone = 'Europe/Berlin', Locale $locale = Locale::De, string $name = 'Änna 🔥'): void
     {
-        $user = TestData::user($number);
+        $user = TestData::user($number, displayName: $name);
         $user = $user->withProfile($user->displayName, $user->avatar, $locale, TimeZone::fromInput($zone));
         $this->transactions->run(function () use ($user): void {
             if ($this->users->find($user->id) === null) {
@@ -631,6 +826,14 @@ final class SendNotificationsTest extends TestCase
                 $this->users->update($user);
             }
         });
+    }
+
+    /**
+     * The two are friends: one asked, the other accepted.
+     */
+    private function givenFriends(int $one, int $other): void
+    {
+        $this->transactions->run(fn () => $this->links->save(TestData::friendship($other, $one, '2026-11-10 10:00:00', '2026-11-10 11:00:00')));
     }
 
     private function givenDevice(int $number, int $userNumber, PushToken $token, string $registeredAt): void

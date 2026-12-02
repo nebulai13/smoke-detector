@@ -12,14 +12,13 @@ use SmokeDetector\Application\Notification\NotificationText;
 use SmokeDetector\Application\Notification\NotificationType;
 use SmokeDetector\Infrastructure\Notification\FileNotificationTexts;
 use SmokeDetector\Tests\Support\Paths;
-use SmokeDetector\Tests\Support\TestData;
 
 /**
  * The texts of the push notifications as they are shipped, in backend/templates/notifications (HLD §4.15
  * "Text"; FR-NOTIF-02, FR-NOTIF-04, FR-I18N-01; the voice of docs/BRAND.md).
  *
- * A text is a title and a body. The only thing a text can take from a notification is the display name
- * of a friend.
+ * A text is a title and a body. The only thing a text can take is the display name of the friend it is
+ * about, which the sender reads when it sends.
  */
 final class FileNotificationTextsTest extends TestCase
 {
@@ -87,21 +86,6 @@ final class FileNotificationTextsTest extends TestCase
         }
     }
 
-    public function test_FR_NOTIF_04_what_a_text_does_not_ask_for_is_not_in_it(): void
-    {
-        $params = ['friendId' => TestData::uuid(2), 'friendName' => 'Zoë', 'duelId' => TestData::uuid(700), 'badge' => 'first_week'];
-
-        foreach (NotificationType::cases() as $type) {
-            foreach (Locale::cases() as $locale) {
-                $text = $this->texts()->of($type, $locale, $params);
-
-                foreach ([TestData::uuid(2), TestData::uuid(700), 'first_week'] as $value) {
-                    self::assertStringNotContainsString($value, $text->title . ' ' . $text->body);
-                }
-            }
-        }
-    }
-
     public function test_a_name_is_put_in_as_it_is_and_never_read_as_a_text_of_its_own(): void
     {
         $text = $this->text(NotificationType::Nudge, Locale::En, '{friendName} %s {badge} $1 \\1');
@@ -114,7 +98,7 @@ final class FileNotificationTextsTest extends TestCase
         foreach (NotificationType::cases() as $type) {
             $failure = null;
             try {
-                $this->texts()->of($type, Locale::De, ['friendId' => TestData::uuid(2)]);
+                $this->texts()->of($type, Locale::De, null);
             } catch (RuntimeException $caught) {
                 $failure = $caught;
             }
@@ -122,7 +106,6 @@ final class FileNotificationTextsTest extends TestCase
             // The sender keeps such a notification and says so in the log (SendNotifications): better than
             // "{friendName} sent you a cheer" on a lock screen.
             self::assertSame(in_array($type->value, self::ABOUT_A_FRIEND, true), $failure !== null, $type->value);
-            self::assertStringNotContainsString(TestData::uuid(2), (string) $failure?->getMessage());
         }
     }
 
@@ -140,7 +123,7 @@ final class FileNotificationTextsTest extends TestCase
 
     private function text(NotificationType $type, Locale $locale, string $friendName): NotificationText
     {
-        return $this->texts()->of($type, $locale, ['friendId' => TestData::uuid(2), 'friendName' => $friendName]);
+        return $this->texts()->of($type, $locale, $friendName);
     }
 
     private function texts(): FileNotificationTexts

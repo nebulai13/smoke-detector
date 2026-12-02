@@ -150,10 +150,10 @@ final class TestData
     }
 
     /**
-     * A notification in the outbox of user $userNumber: by default a nudge from "Bob", queued at
+     * A notification in the outbox of user $userNumber: by default a nudge from user 9, queued at
      * 12:00:00 on 2026-11-17, due at once, worth sending for 24 hours, without a failed attempt.
      *
-     * @param array<string, string>|null $params
+     * @param array<string, string>|null $params Null: what the type needs, about user 9 and duel 700.
      */
     public static function queuedNotification(
         int $number,
@@ -169,12 +169,22 @@ final class TestData
             self::uuid($number),
             self::userId($userNumber),
             $type,
-            $params ?? ['friendId' => self::uuid(900), 'friendName' => 'Bob'],
+            $params ?? self::notificationParams($type),
             self::time($createdAt),
             $expiresAt === null ? self::time($createdAt)->modify('+24 hours') : self::time($expiresAt),
             self::time($notBefore ?? $createdAt),
             $attempts,
         );
+    }
+
+    /**
+     * What a notification of the type names: user 9 as the friend, duel 700 as the duel.
+     *
+     * @return array<string, string>
+     */
+    public static function notificationParams(NotificationType $type, int $friendNumber = 9, int $duelNumber = 700): array
+    {
+        return array_intersect_key(['friendId' => self::uuid($friendNumber), 'duelId' => self::uuid($duelNumber)], array_flip($type->params()));
     }
 
     /**

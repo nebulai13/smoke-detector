@@ -77,8 +77,8 @@ final class NotificationSchemaTest extends IntegrationTestCase
                 // Every notification is for one account, and goes when the account goes.
                 'user_id' => ['uuid', 'NO', null],
                 'type' => ['varchar(32)', 'NO', self::BIN],
-                // Who and what it is about, as JSON: a few names from a fixed list (FR-NOTIF-04).
-                'params' => ['varchar(1024)', 'NO', self::BIN],
+                // Whom and what it is about, as JSON: at most the id of a friend and the id of a duel (FR-NOTIF-04).
+                'params' => ['varchar(255)', 'NO', self::BIN],
                 'created_at' => ['datetime', 'NO', null],
                 'expires_at' => ['datetime', 'NO', null],
                 'not_before' => ['datetime', 'NO', null],
@@ -124,12 +124,10 @@ final class NotificationSchemaTest extends IntegrationTestCase
         foreach (NotificationType::cases() as $type) {
             self::assertLessThanOrEqual(32, strlen($type->value));
         }
-        // The longest params there can be: every name, the longest display name in characters that take
-        // the most room however the JSON is written, and a badge key far longer than any.
-        $longest = ['friendId' => TestData::uuid(1), 'friendName' => str_repeat('🔥', 30), 'duelId' => TestData::uuid(2), 'badge' => str_repeat('b', 64)];
+        // The longest params there can be: every name with an id.
+        $longest = ['friendId' => TestData::uuid(1), 'duelId' => TestData::uuid(2)];
         self::assertSame(array_keys($longest), QueuedNotification::PARAMS);
-        self::assertLessThanOrEqual(1024, mb_strlen((string) json_encode($longest)));
-        self::assertLessThanOrEqual(1024, mb_strlen((string) json_encode($longest, JSON_UNESCAPED_UNICODE)));
+        self::assertLessThanOrEqual(255, strlen((string) json_encode($longest)));
     }
 
     /**

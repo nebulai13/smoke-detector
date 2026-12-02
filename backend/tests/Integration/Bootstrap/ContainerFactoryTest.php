@@ -301,7 +301,7 @@ final class ContainerFactoryTest extends IntegrationTestCase
             true, TimeOfDay::fromInput('20:00'), true, true, true, true, true, true, new QuietHours(TimeOfDay::fromInput('00:00'), TimeOfDay::fromInput('00:00')),
         ));
         (new PdoNotificationOutbox($sql))->add(new QueuedNotification(
-            TestData::uuid(10), TestData::userId(1), NotificationType::Nudge, ['friendId' => TestData::uuid(2), 'friendName' => 'Bob'],
+            TestData::uuid(10), TestData::userId(1), NotificationType::BadgeEarned, [],
             $now->modify('-1 minute'), $now->modify('+1 day'), $now->modify('-1 minute'), 0,
         ));
         $output = new BufferedOutput();

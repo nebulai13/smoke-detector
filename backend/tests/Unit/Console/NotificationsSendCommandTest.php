@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace SmokeDetector\Tests\Unit\Console;
 
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
+use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Notification\Device;
+use SmokeDetector\Application\Notification\NotificationSettings;
 use SmokeDetector\Application\Notification\NotificationType;
 use SmokeDetector\Application\Notification\PushResult;
 use SmokeDetector\Application\Notification\PushSenders;
 use SmokeDetector\Application\Notification\QueuedNotification;
 use SmokeDetector\Application\Notification\SendNotifications;
+use SmokeDetector\Application\Notification\UserNotificationSettings;
 use SmokeDetector\Console\NotificationsSendCommand;
 use SmokeDetector\Domain\Notification\PushToken;
 use SmokeDetector\Infrastructure\Clock\FrozenClock;
@@ -19,6 +23,7 @@ use SmokeDetector\Tests\Support\Fake\ListingNotificationTexts;
 use SmokeDetector\Tests\Support\Fake\RecordingLogger;
 use SmokeDetector\Tests\Support\Fake\ScriptedPushSender;
 use SmokeDetector\Tests\Support\InMemory\InMemoryDevices;
+use SmokeDetector\Tests\Support\InMemory\InMemoryFriendLinks;
 use SmokeDetector\Tests\Support\InMemory\InMemoryNotificationOutbox;
 use SmokeDetector\Tests\Support\InMemory\InMemoryTransactionRunner;
 use SmokeDetector\Tests\Support\InMemory\InMemoryUserNotificationSettings;
@@ -36,8 +41,10 @@ final class NotificationsSendCommandTest extends TestCase
     private InMemoryNotificationOutbox $outbox;
     private InMemoryUserRepository $users;
     private InMemoryDevices $devices;
+    private InMemoryFriendLinks $links;
     private ListingNotificationTexts $texts;
     private ScriptedPushSender $fcm;
+    private ?string $settingsFailFor = null;
 
     protected function setUp(): void
     {
@@ -46,10 +53,16 @@ final class NotificationsSendCommandTest extends TestCase
         $this->outbox = new InMemoryNotificationOutbox($this->transactions);
         $this->users = new InMemoryUserRepository($this->transactions);
         $this->devices = new InMemoryDevices($this->transactions);
+        $this->links = new InMemoryFriendLinks($this->transactions);
         $this->texts = new ListingNotificationTexts();
         $this->fcm = new ScriptedPushSender($this->clock, $this->transactions);
+        // User 9 is the friend the notifications are about.
+        $this->transactions->run(fn () => $this->users->add(TestData::user(9, displayName: 'Bob')));
         foreach ([1, 2, 3] as $number) {
-            $this->transactions->run(fn () => $this->users->add(TestData::user($number)));
+            $this->transactions->run(function () use ($number): void {
+                $this->users->add(TestData::user($number));
+                $this->links->save(TestData::friendship(9, $number, '2026-11-10 10:00:00', '2026-11-10 11:00:00'));
+            });
         }
         foreach ([1, 2] as $number) {
             $this->devices->save(new Device(TestData::uuid(100 + $number), TestData::userId($number), PushToken::fcm("SECRET-TOKEN-{$number}"), TestData::time('2026-11-02 08:00:00'), TestData::time('2026-11-02 08:00:00')));
@@ -114,6 +127,23 @@ final class NotificationsSendCommandTest extends TestCase
         self::assertStringNotContainsString('Bob', implode(' ', [...$output->lines, ...$output->errors]));
     }
 
+    public function test_FR_NOTIF_05_it_fails_when_a_notification_could_not_be_handled_and_still_sends_the_others(): void
+    {
+        // The settings of the second user cannot be read: the database failed for that one.
+        $this->settingsFailFor = TestData::uuid(2);
+        $this->given(
+            TestData::queuedNotification(10, 2, createdAt: '2026-11-17 11:00:00'),
+            TestData::queuedNotification(11, 1, createdAt: '2026-11-17 11:00:01'),
+        );
+        $output = new BufferedOutput();
+
+        $exitCode = $this->command()->run([], $output);
+
+        self::assertSame(1, $exitCode);
+        self::assertSame(['Sent 1 notification, kept 0 for another try, dropped 0, held back 0 for the quiet hours.'], $output->lines);
+        self::assertSame(['Could not handle 1 notification: see the log.'], $output->errors);
+    }
+
     public function test_it_takes_no_arguments(): void
     {
         $this->given(TestData::queuedNotification(10, 1));
@@ -134,7 +164,26 @@ final class NotificationsSendCommandTest extends TestCase
             $this->clock,
             $this->outbox,
             $this->users,
-            new InMemoryUserNotificationSettings($this->transactions),
+            new class (new InMemoryUserNotificationSettings($this->transactions), $this->settingsFailFor) implements UserNotificationSettings {
+                public function __construct(private readonly UserNotificationSettings $inner, private readonly ?string $failFor)
+                {
+                }
+
+                public function find(UserId $userId): NotificationSettings
+                {
+                    if ($userId->value === $this->failFor) {
+                        throw new RuntimeException('The settings cannot be read.');
+                    }
+
+                    return $this->inner->find($userId);
+                }
+
+                public function save(UserId $userId, NotificationSettings $settings): void
+                {
+                    $this->inner->save($userId, $settings);
+                }
+            },
+            $this->links,
             $this->devices,
             $this->texts,
             new PushSenders(['android' => $this->fcm]),
