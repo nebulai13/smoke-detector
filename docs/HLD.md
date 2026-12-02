@@ -1400,6 +1400,47 @@ webspace; how long one send takes from there, which decides the batch size.
 notification is sent: a type switched off after the event sends nothing, one switched on after it sends.
 (3) The export lists waiting notifications (type and time, as `queuedNotifications`).
 
+#### Part 3a: the events that write notifications (built)
+
+`QueueNotifications` writes one row per notification into the outbox, inside the transaction of the use case
+whose event it is: an event that is rolled back (a refused nudge, a refused proposal, a reaction to an entry
+that cannot be seen) writes nothing. Every row is due at once (`not_before` = `created_at` = the moment of the
+event), with no failed tries and an id of the `IdGenerator`.
+
+| Event | Use case | For whom | Names | Worth sending until |
+|---|---|---|---|---|
+| Nudge | `SendNudge` | the friend nudged | the sender (`friendId`) | delivered: the end of the receiver's local day (the instant the receiver's next local day begins, in the calendar of the receiver's plan). Not delivered: the moment of the nudge (below) |
+| New reaction | `React` | the owner of the entry | who reacted | 24 hours. A changed reaction writes nothing |
+| Duel proposed | `DuelInvitations::propose` | the friend challenged | the challenger, the duel | the proposal expires (`Duel::$expiresAt`, 72 hours) |
+| Duel accepted | `DuelInvitations::accept` | the challenger (type `duel_started`) | the opponent, the duel | 24 hours. Declining, taking back and expiring write nothing |
+| Duel decided | `DecideDuels` | each of the two, the challenger's row first | the other, the duel | 24 hours from the decision. Only a duel stored with a decision: an expired or deleted proposal writes nothing |
+| Badge earned | `AwardBadges` | the user | nothing | 24 hours. One at a time (below) |
+
+**The writer reads nothing of the receiver** for the notification: not the settings, not the devices, not the
+quiet hours. Those are read when it is sent (§4.15 "Sending", decision (2) above), so a switch turned on or
+off after the event counts.
+
+**A nudge is one row, delivered or not.** Like the nudge itself (§4.14 "Timing"), its notification must not make
+the work of a nudge depend on whether the friend has checked in: so every nudge writes the same one row, and the
+end of the receiver's day is worked out whether the friend has checked in or not. A nudge that is not delivered
+(the friend checked in, or has no plan) gets `expires_at` = the moment of the nudge: it is too old from the start,
+and the next run of the sender deletes it unsent. Known side effect: for the minute or two until the cron job
+deletes it, the receiver's data export lists a waiting `nudge` notification (`queuedNotifications`, type and
+time) although the nudge is not shown to them. The export already lists the nudge itself with `delivered:
+false` (§4.14 "Known limits"), so it tells the receiver nothing new.
+
+**Badges: one waiting notification at a time.** When a step stores at least one badge that the user did not
+hold, a `badge_earned` row is written, unless one waits for the user already (`NotificationOutbox::isWaiting`:
+any row of that type, whatever its `not_before`, tries or age). Several badges at once, or one after another
+before the push went out, are one push; it names no badge, and the app shows which. A badge earned after the
+row was sent or deleted is a new notification. Every step that awards badges locks the user's account first,
+so two of them do not both find none waiting.
+
+**Not built yet (part 3b):** the two reminders, `check_in_reminder` and `streak_at_risk`, which no user action
+causes: a cron step that finds whom to remind at their local time, and a table `reminders_sent` so that a
+reminder goes out once per user and day. And "overtaken in a league" (decided above: it needs the last
+standing per user, friend and period stored).
+
 ---
 
 ## 5. Key flows

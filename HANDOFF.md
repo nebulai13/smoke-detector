@@ -21,9 +21,11 @@ is built; the build plan is HLD §10.
 - **Step 7, part 2, without the senders: done on this branch.** The owner confirmed the proposal in HLD §4.15
   and its three questions on 2 December. Built: the table `notifications_outbox`, the rules of sending
   (`SendNotifications`), the texts in German and English (`backend/templates/notifications/`),
-  `notifications:send` as a step of the cron job, export and erasure. **No platform has a sender yet, and
-  nothing writes notifications yet (part 3): the cron step runs and finds nothing.** See
-  `reports/build-step-7-outbox.*.md`.
+  `notifications:send` as a step of the cron job, export and erasure. **No platform has a sender yet**, so
+  every row the cron step finds is dropped as "no device". See `reports/build-step-7-outbox.*.md`.
+- **Step 7, part 3a (the events that write notifications): done on the branch `build/step-7-events`.**
+  Nudge, new reaction, duel proposed, accepted and decided, and badge earned write a row into the outbox
+  (`QueueNotifications`, HLD §4.15 "Part 3a"). The two reminders and "overtaken in a league" are part 3b.
 - **Step 7, part 2, the senders: not started.** `ApnsSender`, `FcmSender`, `WebPushSender` behind
   `Application\Notification\PushSender`, tested against a fake HTTP client, and `GET /health` saying which
   platforms can send (HLD §4.15 "The senders", "Where the server connects").
@@ -49,8 +51,9 @@ In the order they were planned:
    Decided by the owner; HLD §4.12 "Known limits". It fits the settings work of step 7, part 1.
 4. (Done except the senders, branch `build/step-7-outbox`.) **Step 7, part 2:** the notifications outbox, the cron step that sends, and the senders for APNs, FCM and
    Web Push (tested against fakes), with quiet hours.
-5. **Step 7, part 3:** the events that write notifications: check-in reminder, streak at risk, duel
-   invitation, start and result, overtaken in a league, reaction or nudge received, badge earned.
+5. **Step 7, part 3:** the events that write notifications. (Done, part 3a, `build/step-7-events`: duel
+   invitation, start and result, reaction or nudge received, badge earned.) Part 3b: check-in reminder,
+   streak at risk (a cron step and a table `reminders_sent`), overtaken in a league.
 6. **Step 8:** the web screens, on the draft in `docs/BRAND.md` (decided by the owner).
 7. **Small follow-ups from audits**, none urgent:
    - (Done, `chore/plan-follow-ups`.) `Plan::changedTo()` takes the named day away when a caller leaves the
