@@ -152,7 +152,7 @@ erDiagram
 | `consents` | user_id, type (age18, art9, privacy), version, granted_at. Primary key (user_id, type, version) |
 | `plans` | user_id (one row per user), goal_mode, target, taper_speed, default_product, start_date, rules_version (the version at onboarding), last_session_before (the local day of the last session before joining, if the user names one; §4.10) |
 | `baseline_history` | user_id, valid_from (local date), value DECIMAL(4,1), source (onboarding/weekly/unchanged_low_data/capped), w_mean, m_mean, w_days, m_days (all four NULL for the onboarding entry), rules_version. Primary key (user_id, valid_from). Append-only, never recalculated. The current baseline is the entry with the latest valid_from |
-| `smoke_logs` | **id = client UUID** (idempotency), user_id, smoked_at (UTC), local_date (worked out by the server, §4.6), product_type (enum: cigarette, rolled, cigar, pipe, shisha, vape, heated_tobacco, other), count (1–50), created_at (when the server first stored the log; never changes), updated_at, deleted_at (tombstone: a deleted log stays stored and stays deleted). Index (user_id, local_date). A log never changes its owner |
+| `smoke_logs` | **id = client UUID** (idempotency), user_id, smoked_at (UTC), local_date (worked out by the server, §4.6), product_type (enum: cigarette, rolled, cigar, pipe, shisha, vape, heated_tobacco, other), count (1–50), created_at (when the server first stored the log; never changes), updated_at, deleted_at (tombstone: a deleted log stays stored and stays deleted). Index (user_id, local_date); index (user_id, deleted_at, smoked_at, product_type) for the last session and the products of a user (§4.10). A log never changes its owner |
 | `day_summaries` | user_id, local_date (primary key together), count (the sum of the day's logs that are not deleted, kept in step by every sync), checked_in_at, and what finalization writes, NULL before it: daily_limit, xp, events (the celebration events as JSON text), freeze_used, finalized_at, rules_version. A day is final when finalized_at is set (there is no status column that could contradict it). A row exists from the first log or check-in of the day; finalization creates the rows of days nobody touched |
 | `user_progress` | user_id (one row per user, created with the plan): check_in_current, check_in_longest, under_limit_current, under_limit_longest, freezes_held, xp_total, level, next_day (the next local date to finalize: every earlier day is final), finalize_due_at and baseline_due_at (UTC instants the cron job looks for, each with an index). Replaces the `streaks` table of the first draft: the domain's `UserProgress` is one value |
 | `plan_history` | user_id, valid_from (local date), goal_mode, target, taper_speed, rules_version. Primary key (user_id, valid_from). Starts with the onboarding. An entry that is in force is never changed; a second change on the same day replaces the entry for tomorrow. `plans` keeps what the user chose last |
@@ -953,10 +953,11 @@ request from the user's last log that is not deleted (`smoked_at`), and stores n
 
 **Known limits.**
 
-- **The two log queries of the milestones** (the last session, the products used) read all logs of the user:
-  the one index of `smoke_logs` is by day. About 7,000 rows for a year of heavy logging, some tens of
-  milliseconds. An index by time would need a migration of an existing table; to settle with the pilot's
-  numbers.
+- **The log queries of the milestones.** The last session and the products used are read from the index
+  (user_id, deleted_at, smoked_at, product_type) of `smoke_logs`: the last session from the end of one index
+  range, the products from the index without the logs. The last session up to a day (§4.11, with
+  `local_date <= ?`) is not helped: `local_date` is not in that index, so it still reads the logs of the
+  user up to that day. About 7,000 rows for a year of heavy logging, some tens of milliseconds.
 - **Compacting old logs** (§11, planned for logs older than 12 months) must keep the last session and the
   products of a user, or the milestones of somebody who quit a year ago start again from nothing.
 - **Vaping only** looks at every log there is. Somebody who smoked for a year and vapes since last month is
@@ -1086,8 +1087,9 @@ may see, the newest first.
 - **The order tells a little:** entries of one step are written together (badges, then milestones, then the
   level), so entries next to each other are probably from the same day, and a level next to a duel entry
   probably came from the XP of that duel.
-- **The accounts of the friends are read one by one,** as in the friend list: about 55 queries for a user
-  with 50 friends. To settle with the pilot's numbers.
+- The accounts of the friends are read in one query, here and in the friend list
+  (`UserRepository::findAll`), however many friends there are. Other reads per friend may remain: to
+  settle with the pilot's numbers.
 - **A level entry after a new rule version** could be written or left out by the first reward under it, if
   the level thresholds changed: the reward compares with the stored level. To settle with the first new
   rule version (§4.6).

@@ -64,6 +64,47 @@ final class PdoLoggingRepositoriesTest extends IntegrationTestCase
         );
     }
 
+    public function test_NFR_01_the_last_session_of_a_user_is_found_in_the_index_without_reading_the_logs(): void
+    {
+        $this->givenUsers(TestData::userId(1), TestData::userId(2));
+        $this->smokeLogs()->save(TestData::smokeLog(10, 1, '2026-11-16', '2026-11-16 08:00:00'));
+        $this->smokeLogs()->save(TestData::smokeLog(11, 1, '2026-11-17', '2026-11-17 08:00:00'));
+        // The latest one is deleted, and the other user's is later still: neither counts.
+        $this->smokeLogs()->save(TestData::smokeLog(12, 1, '2026-11-18', '2026-11-18 08:00:00', 1, ProductType::Cigarette, '2026-11-18 08:00:05', '2026-11-18 09:00:00', '2026-11-18 09:00:00'));
+        $this->smokeLogs()->save(TestData::smokeLog(20, 2, '2026-11-19', '2026-11-19 08:00:00'));
+
+        self::assertSame('2026-11-17 08:00:00', $this->smokeLogs()->lastSessionAt(TestData::userId(1))?->format('Y-m-d H:i:s'));
+
+        // The statement of PdoSmokeLogs::lastSessionAt. With the index (user_id, deleted_at, smoked_at, …)
+        // the database takes the answer from the end of one index range and opens no table at all.
+        $plan = $this->sql()->rows(
+            'EXPLAIN SELECT MAX(smoked_at) FROM smoke_logs WHERE user_id = ? AND deleted_at IS NULL',
+            [TestData::uuid(1)],
+        );
+        self::assertSame(['Select tables optimized away'], array_column($plan, 'Extra'));
+    }
+
+    public function test_NFR_01_the_products_of_a_user_are_read_from_the_index_without_the_logs(): void
+    {
+        $this->givenUsers(TestData::userId(1), TestData::userId(2));
+        $this->smokeLogs()->save(TestData::smokeLog(10, 1, '2026-11-16', null, 1, ProductType::Vape));
+        $this->smokeLogs()->save(TestData::smokeLog(11, 1, '2026-11-17', null, 1, ProductType::Cigarette));
+        $this->smokeLogs()->save(TestData::smokeLog(12, 1, '2026-11-18', null, 1, ProductType::Shisha, '2026-11-18 12:00:05', '2026-11-18 13:00:00', '2026-11-18 13:00:00'));
+        $this->smokeLogs()->save(TestData::smokeLog(20, 2, '2026-11-19', null, 1, ProductType::Pipe));
+
+        self::assertSame([ProductType::Cigarette, ProductType::Vape], $this->smokeLogs()->productsOf(TestData::userId(1)));
+
+        // The statement of PdoSmokeLogs::productsOf: every column it needs is in the index by user and time.
+        $plan = $this->sql()->rows(
+            'EXPLAIN SELECT DISTINCT product_type FROM smoke_logs WHERE user_id = ? AND deleted_at IS NULL',
+            [TestData::uuid(1)],
+        );
+        self::assertSame(['smoke_logs_user_time'], array_column($plan, 'key'));
+        self::assertIsString($plan[0]['Extra'] ?? null);
+        // "Using index" by itself: "Using index condition" would still read the logs.
+        self::assertContains('Using index', explode('; ', $plan[0]['Extra']));
+    }
+
     public function test_FR_LOG_04_a_day_is_stored_in_the_columns_of_the_design(): void
     {
         $this->givenUsers(TestData::userId(1));

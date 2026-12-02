@@ -38,6 +38,27 @@ final readonly class PdoUserRepository implements UserRepository
         return self::user($this->sql->row(self::SELECT . ' WHERE id = ?', [$id->value]));
     }
 
+    public function findAll(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        // Each once in the query, however often it was asked for.
+        $values = array_values(array_unique(array_map(static fn (UserId $id): string => $id->value, $ids)));
+        $found = [];
+        $rows = $this->sql->rows(
+            self::SELECT . ' WHERE id IN (' . implode(', ', array_fill(0, count($values), '?')) . ')',
+            $values,
+        );
+        foreach ($rows as $columns) {
+            $user = self::fromRow($columns);
+            $found[$user->id->value] = $user;
+        }
+        ksort($found);
+
+        return $found;
+    }
+
     public function findByEmail(EmailAddress $email): ?User
     {
         return self::user($this->sql->row(self::SELECT . ' WHERE email = ?', [$email->value]));
@@ -116,9 +137,14 @@ final readonly class PdoUserRepository implements UserRepository
      */
     private static function user(?array $columns): ?User
     {
-        if ($columns === null) {
-            return null;
-        }
+        return $columns === null ? null : self::fromRow($columns);
+    }
+
+    /**
+     * @param array<string, mixed> $columns
+     */
+    private static function fromRow(array $columns): User
+    {
         $row = new Row($columns);
 
         return new User(

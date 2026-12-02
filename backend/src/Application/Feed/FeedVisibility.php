@@ -52,13 +52,7 @@ final readonly class FeedVisibility
         }
         // The accounts that exist, read once: whom an entry is about, and whom of the opponents
         // the viewer may see named, are among them.
-        $profiles = [];
-        foreach ([$viewer, ...$friendIds] as $id) {
-            $account = $users->find($id);
-            if ($account !== null) {
-                $profiles[$id->value] = PublicProfile::of($account);
-            }
-        }
+        $profiles = array_map(PublicProfile::of(...), $users->findAll([$viewer, ...$friendIds]));
 
         // Each friend's own setting decides what of the milestones the viewer sees.
         return new self($viewer, [$viewer, ...$friendIds], $profiles, $settings->findAll($friendIds));
