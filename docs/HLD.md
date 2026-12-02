@@ -1199,12 +1199,28 @@ token | subscription}`:
 | How many | at most 10 devices per user; the eleventh replaces the one registered longest ago |
 | Removing | `POST /devices/remove {deviceId}` (the app calls it at logout and when the user takes the permission back). Removing an id that is not the user's, or none, changes nothing and answers the same |
 
+A Web Push endpoint must be a public host name with a path: no IP address, no `localhost`, no name of one
+part, no port, no name and password. The server will send requests to it, so it must not be made to call
+into its own network. The senders check again where the name leads before they connect (step 7, part 2).
+`POST /devices/remove` deletes by device and user in one statement, so a device that moved to another
+account a moment ago is not removed by who had it. The device that is being registered is never the one the
+limit of 10 replaces.
+
+**Known limits.** Whoever knows the endpoint of a browser's subscription (without its keys) can register it
+and so take that browser's registration away until its app registers again; for a phone the whole token is
+needed. Accepted: the endpoint is known to the browser and the push service only. The same endpoint written
+in another way (capitals in the host, another percent-encoding) counts as another device.
+
 A push service that answers "this token is gone" (APNs 410, FCM `UNREGISTERED`, Web Push 404/410) deletes the
 device: that comes with the senders.
 
 **What is stored.** `devices`: device_id (primary key), user_id, platform, token (the APNs or FCM token, or the
 whole Web Push subscription as JSON), registered_at, updated_at. A unique key on a hash of the token, so that
-moving it is one statement. The token is a credential for pushing to that phone: it is never sent back to any
+moving it is one statement. The hash is over the platform and what names the device there: the APNs token in
+lower case (hexadecimal digits mean the same in both cases), the FCM token as it is, and for Web Push the
+endpoint alone, so that a browser with renewed keys is still the same browser. `registered_at` is kept when
+the same user registers the same id again, and it decides which device the eleventh replaces; an id that
+comes from another account counts as registered now. The token is a credential for pushing to that phone: it is never sent back to any
 client, never logged, and not in the export (the export lists the device id, the platform and the two times,
 as it lists sessions without their hashes).
 
@@ -1223,7 +1239,9 @@ as it lists sessions without their hashes).
 
 Stored in `notification_settings`, one row per user, made by the first `PUT`: no row means the defaults.
 `PUT` replaces all of them. A notification due in the quiet hours waits until they end (with the senders).
-The reminder time may lie in the quiet hours: then the reminder comes when they end.
+The reminder time may lie in the quiet hours: then the reminder comes when they end. The quiet hours run from
+their first minute until before their last and may cross midnight; the same time twice means none (the way to
+turn them off).
 
 **Payloads (FR-NOTIF-04).** No counts, no limits, no times of logs, no health milestone: a type, the name of
 a friend where there is one ("Anna sent you a cheer"), and ids the app opens. That comes with the outbox.
