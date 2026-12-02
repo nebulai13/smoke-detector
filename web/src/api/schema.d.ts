@@ -363,7 +363,7 @@ export interface paths {
         get: operations["getMySettings"];
         /**
          * Change the settings
-         * @description Counts at once: friends see more or less of the health milestones from the next request on (SRS FR-GAME-09).
+         * @description Replaces the settings: both members are required, there is no partial change. Counts at once, from the next request on: friends see more or less of the health milestones (SRS FR-GAME-09), and with `showInFriendsFeed` the user's entries leave or come back to the friends' feed (nothing is deleted).
          */
         put: operations["saveMySettings"];
         post?: never;
