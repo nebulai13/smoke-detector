@@ -98,9 +98,26 @@ final class NotificationSchemaTest extends IntegrationTestCase
         self::assertSame(['PRIMARY'], $this->uniqueIndexes('notifications_outbox'));
     }
 
+    public function test_FR_NOTIF_02_the_reminders_that_are_dealt_with_have_the_columns_and_the_key_of_the_design(): void
+    {
+        self::assertSame(
+            [
+                'user_id' => ['uuid', 'NO', null],
+                // The NotificationType: check_in_reminder or streak_at_risk.
+                'type' => ['varchar(32)', 'NO', self::BIN],
+                // The user's own day the reminder belongs to.
+                'local_date' => ['date', 'NO', null],
+            ],
+            $this->columns('reminders_sent'),
+        );
+        // One row per user, type and day: the key is what keeps two runs from reminding twice. Its first
+        // column serves the foreign key.
+        self::assertSame(['PRIMARY' => ['user_id', 'type', 'local_date']], $this->indexes('reminders_sent'));
+    }
+
     public function test_FR_ACC_08_the_rows_of_the_tables_go_with_their_account(): void
     {
-        foreach (['devices', 'notification_settings', 'notifications_outbox'] as $table) {
+        foreach (['devices', 'notification_settings', 'notifications_outbox', 'reminders_sent'] as $table) {
             self::assertSame(
                 [['column' => 'user_id', 'refers_to' => 'users', 'on_delete' => 'CASCADE']],
                 $this->sql()->rows(

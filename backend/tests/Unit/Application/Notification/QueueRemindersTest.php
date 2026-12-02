@@ -6,14 +6,14 @@ namespace SmokeDetector\Tests\Unit\Application\Notification;
 
 use RuntimeException;
 use SmokeDetector\Application\Account\User;
-use SmokeDetector\Application\Account\UserId;
-use SmokeDetector\Application\Day\DayRecord;
 use SmokeDetector\Application\Day\DayRecords;
+use SmokeDetector\Application\Notification\NotificationType;
 use SmokeDetector\Application\Notification\QueueReminders;
 use SmokeDetector\Application\Notification\ReminderCandidate;
 use SmokeDetector\Application\Notification\ReminderReport;
 use SmokeDetector\Application\Time\LocalDate;
 use SmokeDetector\Domain\Notification\TimeOfDay;
+use SmokeDetector\Tests\Support\Fake\FailingDayRecords;
 use SmokeDetector\Tests\Support\Fake\RecordingDayRecords;
 use SmokeDetector\Tests\Support\Fake\RecordingLogger;
 use SmokeDetector\Tests\Support\InMemory\InMemoryReminderCandidates;
@@ -155,6 +155,19 @@ final class QueueRemindersTest extends LoggingUseCaseTestCase
         self::assertSame(['check_in_reminder', 'streak_at_risk'], array_column($this->remindersSent->all(), 1));
     }
 
+    public function test_FR_NOTIF_02_somebody_without_stored_progress_has_no_streak(): void
+    {
+        $bob = $this->givenUser('bob@example.org');
+        $this->givenPlan($bob);
+        $this->candidates->candidates = [];
+        $this->givenCandidate($bob);
+        $this->clock->travelTo(TestData::time(self::AT_RISK));
+
+        self::assertEquals(new ReminderReport(queued: 1), $this->queueReminders()->execute());
+
+        self::assertSame(['check_in_reminder'], array_column($this->queued(), 0));
+    }
+
     public function test_FR_NOTIF_02_a_streak_of_one_day_is_a_streak(): void
     {
         $bob = $this->givenUser('bob@example.org');
@@ -235,7 +248,7 @@ final class QueueRemindersTest extends LoggingUseCaseTestCase
         $this->givenCandidate($this->anna);
         $this->clock->travelTo(TestData::time(self::REMINDER));
 
-        $report = $this->queueReminders($this->daysFailingFor($bob->id))->execute();
+        $report = $this->queueReminders(new FailingDayRecords($this->dayRecords, $bob->id))->execute();
 
         self::assertEquals(new ReminderReport(queued: 1, failed: 1), $report);
         self::assertSame([$this->anna->id->value], array_column($this->queued(), 1));
@@ -267,6 +280,21 @@ final class QueueRemindersTest extends LoggingUseCaseTestCase
         self::assertSame(2, $this->candidates->asked);
     }
 
+    public function test_FR_NOTIF_02_what_was_dealt_with_more_than_two_days_ago_is_deleted_by_every_run(): void
+    {
+        self::assertSame(2, QueueReminders::KEEP_DAYS);
+        $this->transactions->run(function (): void {
+            foreach (['2026-11-14', '2026-11-15', '2026-11-16'] as $date) {
+                $this->remindersSent->add($this->anna->id, NotificationType::CheckInReminder, LocalDate::fromString($date));
+            }
+        });
+
+        // Noon UTC on the 17th: no zone of the world is still on the 15th, so nothing before it is asked for again.
+        self::assertEquals(new ReminderReport(), $this->queueReminders()->execute());
+
+        self::assertSame(['2026-11-15', '2026-11-16'], array_column($this->remindersSent->all(), 2));
+    }
+
     private function queueReminders(?DayRecords $days = null): QueueReminders
     {
         return new QueueReminders(
@@ -286,46 +314,5 @@ final class QueueRemindersTest extends LoggingUseCaseTestCase
     private function givenCandidate(User $user, string $reminderTime = '20:00'): void
     {
         $this->candidates->candidates[] = new ReminderCandidate($user->id, $user->timeZone, TimeOfDay::fromInput($reminderTime));
-    }
-
-    /**
-     * The day records, which cannot be read for one user.
-     */
-    private function daysFailingFor(UserId $failFor): DayRecords
-    {
-        return new class ($this->dayRecords, $failFor) implements DayRecords {
-            public function __construct(private readonly DayRecords $inner, private readonly UserId $failFor)
-            {
-            }
-
-            public function isCheckedInOn(UserId $userId, LocalDate $date): bool
-            {
-                if ($userId->equals($this->failFor)) {
-                    throw new RuntimeException('The day cannot be read.');
-                }
-
-                return $this->inner->isCheckedInOn($userId, $date);
-            }
-
-            public function find(UserId $userId, LocalDate $date): ?DayRecord
-            {
-                return $this->inner->find($userId, $date);
-            }
-
-            public function save(DayRecord $day): void
-            {
-                $this->inner->save($day);
-            }
-
-            public function between(UserId $userId, LocalDate $from, LocalDate $to): array
-            {
-                return $this->inner->between($userId, $from, $to);
-            }
-
-            public function lastMissedUntil(UserId $userId, LocalDate $day): ?LocalDate
-            {
-                return $this->inner->lastMissedUntil($userId, $day);
-            }
-        };
     }
 }

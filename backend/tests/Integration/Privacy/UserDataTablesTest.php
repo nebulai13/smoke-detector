@@ -201,6 +201,8 @@ final class UserDataTablesTest extends IntegrationTestCase
         'notification_settings.quiet_until' => 'notificationSettings.quietHours.until',
         'notifications_outbox.type' => 'queuedNotifications.*.type',
         'notifications_outbox.created_at' => 'queuedNotifications.*.createdAt',
+        'reminders_sent.type' => 'remindersSent.*.type',
+        'reminders_sent.local_date' => 'remindersSent.*.date',
     ];
 
     /** Stored columns that are deliberately not in the export, and why. */
@@ -254,6 +256,7 @@ final class UserDataTablesTest extends IntegrationTestCase
         'notifications_outbox.expires_at' => 'Until when the sender tries: the schedule of the cron job, which says nothing about the user.',
         'notifications_outbox.not_before' => 'When the sender tries next: the schedule of the cron job, which says nothing about the user.',
         'notifications_outbox.attempts' => 'How often a push service failed: the state of the sender, which says nothing about the user.',
+        'reminders_sent.user_id' => 'The user\'s own id, which is profile.id.',
         'nudges.day' => 'The local day of the sender: the date of createdAt in the zone of the sender\'s account. It only keeps a nudge to one per friend and day and says nothing more.',
     ];
 
