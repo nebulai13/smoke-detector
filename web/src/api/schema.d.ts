@@ -321,7 +321,7 @@ export interface paths {
         };
         /**
          * What the user and the user's friends reached lately (SRS FR-SOC-01)
-         * @description Level-ups, badges, duel results and health milestones, the newest first. An entry is written when what it tells is final (a day 48 hours after it ended, a duel when it is decided, a league rank when it is stored), and it has no time. A health milestone of a friend is in the feed as far as that friend's setting allows (`MilestoneSharing`). The opponent of a duel is named only to somebody who is a friend of the opponent too. A lost duel is not announced.
+         * @description Level-ups, badges, duel results and health milestones, the newest first. An entry is written when what it tells is final (a day 48 hours after it ended, a duel when it is decided, a league rank when it is stored), and it has no time. A health milestone of a friend is in the feed as far as that friend's setting allows (`MilestoneSharing`). The opponent of a duel is named only to somebody who is a friend of the opponent too. A lost duel is not announced. A friend who stays out of the feed (`Settings.showInFriendsFeed`) has no entry in it and is not named as an opponent.
          */
         get: operations["showFeed"];
         put?: never;
@@ -1629,7 +1629,7 @@ export interface components {
             level: number | null;
             badge: components["schemas"]["BadgeKey"] | null;
             milestone: components["schemas"]["HealthMilestoneKey"] | null;
-            /** @description Of a duel: the other user, if that is the user who asks or a friend of theirs. `null` otherwise, and when the other account does not exist any more. */
+            /** @description Of a duel: the other user, if that is the user who asks or a friend of theirs. `null` otherwise, when the other account does not exist any more, and for a friend who stays out of the feed (`Settings.showInFriendsFeed`), except in the user's own entries. */
             opponent: components["schemas"]["PublicUser"] | null;
             /** @description The reaction of the user who asks to this entry, if there is one. */
             myReaction: components["schemas"]["ReactionKey"] | null;
@@ -1710,7 +1710,7 @@ export interface components {
         MilestoneSharing: "from_two_weeks" | "private" | "all";
         Settings: {
             milestoneSharing: components["schemas"]["MilestoneSharing"];
-            /** @description Whether the user's achievements (levels, badges, health milestones, duels) appear in the feed of the friends. Default `true`. With `false` no entry about the user is shown to anybody else, and a friend's entry about a duel does not name the user. The user's own feed and the friend list are not changed by it. */
+            /** @description Whether the user's achievements (levels, badges, health milestones, duels) appear in the feed of the friends. Default `true`. With `false` no entry about the user is shown to anybody else, and a friend's entry about a duel names the user only to that friend and to the user. The user's own feed and the friend list are not changed by it. */
             showInFriendsFeed: boolean;
         };
         /**

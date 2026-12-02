@@ -100,7 +100,7 @@ final class ReactTest extends LeaguesUseCaseTestCase
         $this->givenRequest($asker, $this->anna);
         $carol = $this->givenPlayer('Carol');
         $this->givenFriends($this->anna, $carol);
-        $this->userSettings->save($carol->id, new Settings(MilestoneSharing::Private));
+        $this->userSettings->save($carol->id, new Settings(MilestoneSharing::Private, true));
         $dora = $this->givenPlayer('Dora');
         $this->givenFriends($this->anna, $dora);
         $this->userSettings->save($dora->id, new Settings(MilestoneSharing::All, false));
