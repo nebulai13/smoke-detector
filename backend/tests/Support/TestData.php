@@ -35,6 +35,8 @@ use SmokeDetector\Application\Friends\Friendship;
 use SmokeDetector\Application\Logging\SmokeLog;
 use SmokeDetector\Application\Mail\MailKind;
 use SmokeDetector\Application\Mail\QueuedMail;
+use SmokeDetector\Application\Notification\NotificationType;
+use SmokeDetector\Application\Notification\QueuedNotification;
 use SmokeDetector\Application\Plan\BaselineEntry;
 use SmokeDetector\Application\Plan\Plan;
 use SmokeDetector\Application\Plan\PlanTerms;
@@ -142,6 +144,34 @@ final class TestData
             EmailAddress::fromInput($to ?? "user{$userNumber}@example.org"),
             $sealedValues,
             self::time($createdAt),
+            self::time($notBefore ?? $createdAt),
+            $attempts,
+        );
+    }
+
+    /**
+     * A notification in the outbox of user $userNumber: by default a nudge from "Bob", queued at
+     * 12:00:00 on 2026-11-17, due at once, worth sending for 24 hours, without a failed attempt.
+     *
+     * @param array<string, string>|null $params
+     */
+    public static function queuedNotification(
+        int $number,
+        int $userNumber = 1,
+        NotificationType $type = NotificationType::Nudge,
+        ?array $params = null,
+        string $createdAt = '2026-11-17 12:00:00',
+        ?string $expiresAt = null,
+        ?string $notBefore = null,
+        int $attempts = 0,
+    ): QueuedNotification {
+        return new QueuedNotification(
+            self::uuid($number),
+            self::userId($userNumber),
+            $type,
+            $params ?? ['friendId' => self::uuid(900), 'friendName' => 'Bob'],
+            self::time($createdAt),
+            $expiresAt === null ? self::time($createdAt)->modify('+24 hours') : self::time($expiresAt),
             self::time($notBefore ?? $createdAt),
             $attempts,
         );
