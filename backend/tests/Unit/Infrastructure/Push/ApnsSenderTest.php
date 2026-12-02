@@ -6,6 +6,7 @@ namespace SmokeDetector\Tests\Unit\Infrastructure\Push;
 
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
+use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -20,6 +21,7 @@ use SmokeDetector\Infrastructure\Push\ProviderToken;
 use SmokeDetector\Infrastructure\Push\PushResponse;
 use SmokeDetector\Tests\Support\Fake\InMemoryProviderTokens;
 use SmokeDetector\Tests\Support\Fake\PushTestKeys;
+use SmokeDetector\Tests\Support\Fake\RecordingLogger;
 use SmokeDetector\Tests\Support\Fake\ScriptedPushHttp;
 use SmokeDetector\Tests\Support\TestData;
 use stdClass;
@@ -36,12 +38,14 @@ final class ApnsSenderTest extends TestCase
     private FrozenClock $clock;
     private ScriptedPushHttp $http;
     private InMemoryProviderTokens $tokens;
+    private RecordingLogger $logger;
 
     protected function setUp(): void
     {
         $this->clock = FrozenClock::at(self::NOW);
         $this->http = new ScriptedPushHttp();
         $this->tokens = new InMemoryProviderTokens();
+        $this->logger = new RecordingLogger();
     }
 
     protected function tearDown(): void
@@ -176,6 +180,31 @@ final class ApnsSenderTest extends TestCase
         self::assertSame(PushResult::Delivered, $this->sender()->send(PushToken::apns(self::DEVICE), self::message()));
     }
 
+    public function test_FR_NOTIF_01_a_store_that_fails_is_logged_once_per_run_without_the_token(): void
+    {
+        // Without the store every run of the cron job makes a token of its own, and Apple refuses a second
+        // one within 20 minutes (429 TooManyProviderTokenUpdates): the operator must be able to see why.
+        $this->tokens->failing = true;
+        $sender = $this->sender();
+
+        $sender->send(PushToken::apns(self::DEVICE), self::message());
+        $sender->send(PushToken::apns(self::DEVICE), self::message());
+
+        self::assertCount(1, $this->logger->records);
+        self::assertSame('warning', $this->logger->records[0]['level']);
+        self::assertStringContainsString('provider token', $this->logger->records[0]['message']);
+        self::assertSame(['exception' => RuntimeException::class], $this->logger->records[0]['context']);
+        self::assertStringNotContainsString(substr($this->lastAuthorization(), 7), $this->logger->text());
+        self::assertStringNotContainsString('cannot be', $this->logger->text());
+    }
+
+    public function test_FR_NOTIF_01_a_store_that_works_logs_nothing(): void
+    {
+        $this->sender()->send(PushToken::apns(self::DEVICE), self::message());
+
+        self::assertSame([], $this->logger->records);
+    }
+
     public function test_FR_NOTIF_01_the_sandbox_is_asked_when_the_settings_say_so(): void
     {
         $this->sender(sandbox: true)->send(PushToken::apns(self::DEVICE), self::message());
@@ -244,6 +273,7 @@ final class ApnsSenderTest extends TestCase
             $this->sender()->send(PushToken::apns(self::DEVICE), self::message());
             self::fail('Expected the failure to be passed on.');
         } catch (RuntimeException $failure) {
+            self::rethrowAFailedExpectation($failure);
             // The outbox sender logs the class and counts a failed try (SendNotifications).
             self::assertStringNotContainsString(self::DEVICE, $failure->getMessage());
         }
@@ -251,12 +281,13 @@ final class ApnsSenderTest extends TestCase
 
     public function test_NFR_05_a_key_that_is_no_key_fails_without_repeating_it_and_asks_nobody(): void
     {
-        $sender = new ApnsSender($this->http, $this->clock, new ApnsCredentials('KEY1234567', 'TEAM123456', 'not-a-key-but-a-secret-all-the-same', 'app.smokedetector.ios', false), $this->tokens);
+        $sender = new ApnsSender($this->http, $this->clock, new ApnsCredentials('KEY1234567', 'TEAM123456', 'not-a-key-but-a-secret-all-the-same', 'app.smokedetector.ios', false), $this->tokens, $this->logger);
 
         try {
             $sender->send(PushToken::apns(self::DEVICE), self::message());
             self::fail('Expected the key to be refused.');
         } catch (RuntimeException $failure) {
+            self::rethrowAFailedExpectation($failure);
             self::assertStringNotContainsString('not-a-key', $failure->getMessage());
         }
         self::assertSame([], $this->http->requests);
@@ -264,7 +295,7 @@ final class ApnsSenderTest extends TestCase
 
     private function sender(bool $sandbox = false, string $keyId = 'KEY1234567'): ApnsSender
     {
-        return new ApnsSender($this->http, $this->clock, new ApnsCredentials($keyId, 'TEAM123456', PushTestKeys::ec('apns')['private'], 'app.smokedetector.ios', $sandbox), $this->tokens);
+        return new ApnsSender($this->http, $this->clock, new ApnsCredentials($keyId, 'TEAM123456', PushTestKeys::ec('apns')['private'], 'app.smokedetector.ios', $sandbox), $this->tokens, $this->logger);
     }
 
     private function lastAuthorization(): string
@@ -285,5 +316,16 @@ final class ApnsSenderTest extends TestCase
             ['friendId' => TestData::uuid(9)],
             TestData::time('2026-11-18 12:00:00'),
         );
+    }
+
+    /**
+     * PHPUnit's "this should have thrown" is a RuntimeException itself: a catch for RuntimeException would
+     * swallow it, and the test could not fail.
+     */
+    private static function rethrowAFailedExpectation(RuntimeException $caught): void
+    {
+        if ($caught instanceof AssertionFailedError) {
+            throw $caught;
+        }
     }
 }

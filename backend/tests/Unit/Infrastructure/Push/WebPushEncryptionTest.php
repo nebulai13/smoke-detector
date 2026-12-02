@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmokeDetector\Tests\Unit\Infrastructure\Push;
 
+use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -97,6 +98,7 @@ final class WebPushEncryptionTest extends TestCase
             $encryption->encrypt('text', $p256dh, $auth);
             self::fail('Expected the keys to be refused.');
         } catch (RuntimeException $refused) {
+            self::rethrowAFailedExpectation($refused);
             foreach ([$p256dh, $auth] as $secret) {
                 if ($secret !== '') {
                     self::assertStringNotContainsString($secret, $refused->getMessage());
@@ -154,5 +156,16 @@ final class WebPushEncryptionTest extends TestCase
     private static function bytes(string $base64Url): string
     {
         return (string) base64_decode(strtr($base64Url, '-_', '+/'), true);
+    }
+
+    /**
+     * PHPUnit's "this should have thrown" is a RuntimeException itself: a catch for RuntimeException would
+     * swallow it, and the test could not fail.
+     */
+    private static function rethrowAFailedExpectation(RuntimeException $caught): void
+    {
+        if ($caught instanceof AssertionFailedError) {
+            throw $caught;
+        }
     }
 }

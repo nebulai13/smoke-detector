@@ -6,6 +6,7 @@ namespace SmokeDetector\Tests\Unit\Infrastructure\Push;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
+use SmokeDetector\Infrastructure\Push\CappedBody;
 use SmokeDetector\Infrastructure\Push\CurlPushHttp;
 use SmokeDetector\Infrastructure\Push\PushRequest;
 
@@ -27,7 +28,9 @@ final class CurlPushHttpTest extends TestCase
         self::assertTrue($options[CURLOPT_POST]);
         self::assertSame('{"message":{}}', $options[CURLOPT_POSTFIELDS]);
         self::assertSame(['Authorization: Bearer made-up', 'Content-Type: application/json'], $options[CURLOPT_HTTPHEADER]);
-        self::assertTrue($options[CURLOPT_RETURNTRANSFER]);
+        // The answer is collected by a callback that stops at a limit, not returned whole by curl.
+        self::assertArrayNotHasKey(CURLOPT_RETURNTRANSFER, $options);
+        self::assertInstanceOf(CappedBody::class, $options[CURLOPT_WRITEFUNCTION] ?? null);
         // A redirect could lead anywhere, also into the server's own network.
         self::assertFalse($options[CURLOPT_FOLLOWLOCATION]);
         self::assertSame(CURLPROTO_HTTPS, $options[CURLOPT_PROTOCOLS]);
@@ -41,6 +44,13 @@ final class CurlPushHttpTest extends TestCase
         self::assertSame('', $options[CURLOPT_PROXY]);
         self::assertArrayNotHasKey(CURLOPT_RESOLVE, $options);
         self::assertArrayNotHasKey(CURLOPT_PREREQFUNCTION, $options);
+    }
+
+    public function test_NFR_05_every_request_collects_its_answer_in_a_body_of_its_own(): void
+    {
+        $request = new PushRequest('https://push.example.net/send/abc', [], 'body');
+
+        self::assertNotSame(CurlPushHttp::options($request)[CURLOPT_WRITEFUNCTION], CurlPushHttp::options($request)[CURLOPT_WRITEFUNCTION]);
     }
 
     public function test_NFR_05_before_anything_is_sent_the_address_curl_connected_to_is_compared_with_the_checked_one(): void

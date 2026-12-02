@@ -6,6 +6,7 @@ namespace SmokeDetector\Tests\Unit\Infrastructure\Push;
 
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
+use PHPUnit\Framework\AssertionFailedError;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -237,6 +238,7 @@ final class WebPushSenderTest extends TestCase
             $this->sender()->send($this->subscription(), self::message());
             self::fail('Expected the failure to be passed on.');
         } catch (RuntimeException $failure) {
+            self::rethrowAFailedExpectation($failure);
             foreach (['annas-browser', $this->browser->p256dh(), $this->browser->auth()] as $secret) {
                 self::assertStringNotContainsString($secret, $failure->getMessage());
             }
@@ -251,6 +253,7 @@ final class WebPushSenderTest extends TestCase
             $sender->send($this->subscription(), self::message());
             self::fail('Expected the key to be refused.');
         } catch (RuntimeException $failure) {
+            self::rethrowAFailedExpectation($failure);
             self::assertStringNotContainsString('not-a-key', $failure->getMessage());
         }
         self::assertSame([], $this->http->requests);
@@ -296,5 +299,16 @@ final class WebPushSenderTest extends TestCase
             ['friendId' => TestData::uuid(9)],
             TestData::time('2026-11-18 12:00:00'),
         );
+    }
+
+    /**
+     * PHPUnit's "this should have thrown" is a RuntimeException itself: a catch for RuntimeException would
+     * swallow it, and the test could not fail.
+     */
+    private static function rethrowAFailedExpectation(RuntimeException $caught): void
+    {
+        if ($caught instanceof AssertionFailedError) {
+            throw $caught;
+        }
     }
 }
