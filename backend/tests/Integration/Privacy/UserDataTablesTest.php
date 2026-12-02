@@ -181,6 +181,20 @@ final class UserDataTablesTest extends IntegrationTestCase
         // Of the nudges the user received only. Whether a friend had checked in is the friend's to
         // know: the export of the sender does not have it.
         'nudges.delivered' => 'nudgesReceived.*.delivered',
+        'devices.device_id' => 'devices.*.id',
+        'devices.platform' => 'devices.*.platform',
+        'devices.registered_at' => 'devices.*.registeredAt',
+        'devices.updated_at' => 'devices.*.updatedAt',
+        'notification_settings.check_in_reminder' => 'notificationSettings.checkInReminder',
+        'notification_settings.reminder_time' => 'notificationSettings.reminderTime',
+        'notification_settings.streak_at_risk' => 'notificationSettings.streakAtRisk',
+        'notification_settings.duels' => 'notificationSettings.duels',
+        'notification_settings.leagues' => 'notificationSettings.leagues',
+        'notification_settings.reactions' => 'notificationSettings.reactions',
+        'notification_settings.nudges' => 'notificationSettings.nudges',
+        'notification_settings.badges' => 'notificationSettings.badges',
+        'notification_settings.quiet_from' => 'notificationSettings.quietHours.from',
+        'notification_settings.quiet_until' => 'notificationSettings.quietHours.until',
     ];
 
     /** Stored columns that are deliberately not in the export, and why. */
@@ -224,6 +238,10 @@ final class UserDataTablesTest extends IntegrationTestCase
         'feed_events.id' => 'The random name of the entry for the apps, without meaning outside the feed.',
         'feed_reactions.event_id' => 'The random name of the entry: a reaction to an entry of the user is exported with that entry, and of a reaction the user sent the export names whose entry it was (reactionsSent.*.userId).',
         'blocks.blocker_id' => 'The user\'s own id, in the blocks the export lists. A block by somebody else against the user is not exported: nobody learns who has blocked them.',
+        'devices.user_id' => 'The user\'s own id, which is profile.id.',
+        'devices.token' => 'A credential for pushing to that device (HLD §4.15): it is never sent to any client. The export says that the device is registered, as it lists sessions without their secrets.',
+        'devices.token_hash' => 'Worked out from the token, to keep a token to one device.',
+        'notification_settings.user_id' => 'The user\'s own id, which is profile.id.',
         'nudges.day' => 'The local day of the sender: the date of createdAt in the zone of the sender\'s account. It only keeps a nudge to one per friend and day and says nothing more.',
     ];
 
@@ -403,6 +421,15 @@ final class UserDataTablesTest extends IntegrationTestCase
                 'nudgesReceived' => [
                     ['userId' => TestData::uuid(11), 'createdAt' => '2026-11-17T07:30:00Z', 'delivered' => false],
                 ],
+                // The devices that may receive push, the one registered longest ago first. Never the token.
+                'devices' => [
+                    ['id' => TestData::uuid(1050), 'platform' => 'android', 'registeredAt' => '2026-11-02T08:00:00Z', 'updatedAt' => '2026-11-02T08:00:00Z'],
+                    ['id' => TestData::uuid(1051), 'platform' => 'web', 'registeredAt' => '2026-11-12T09:00:00Z', 'updatedAt' => '2026-11-16T21:10:00Z'],
+                ],
+                'notificationSettings' => [
+                    'checkInReminder' => true, 'reminderTime' => '07:15', 'streakAtRisk' => false, 'duels' => true, 'leagues' => true,
+                    'reactions' => true, 'nudges' => false, 'badges' => true, 'quietHours' => ['from' => '21:30', 'until' => '06:05'],
+                ],
             ],
             $export,
         );
@@ -425,7 +452,12 @@ final class UserDataTablesTest extends IntegrationTestCase
                 'consents' => [], 'planHistory' => [], 'baselineHistory' => [], 'timeZoneHistory' => [], 'smokeLogs' => [], 'days' => [], 'xpEvents' => [],
                 'sessions' => [], 'mailLinks' => [], 'queuedMails' => [], 'friends' => [], 'blockedUsers' => [], 'duels' => [], 'leagueResults' => [], 'badges' => [],
                 'healthMilestones' => [], 'settings' => ['milestoneSharing' => 'from_two_weeks'], 'reactionsSent' => [], 'feedEvents' => [],
-                'nudgesSent' => [], 'nudgesReceived' => [],
+                'nudgesSent' => [], 'nudgesReceived' => [], 'devices' => [],
+                // Always there, like the settings: who never chose has the defaults.
+                'notificationSettings' => [
+                    'checkInReminder' => true, 'reminderTime' => '20:00', 'streakAtRisk' => true, 'duels' => true, 'leagues' => true,
+                    'reactions' => true, 'nudges' => true, 'badges' => true, 'quietHours' => ['from' => '22:00', 'until' => '08:00'],
+                ],
             ],
             $export,
         );

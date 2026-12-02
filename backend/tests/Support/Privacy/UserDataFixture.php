@@ -126,6 +126,7 @@ final readonly class UserDataFixture
         $this->fillBadges($user);
         $this->fillMilestonesAndSettings($user);
         $this->fillFeed($user, $number);
+        $this->fillDevicesAndNotificationSettings($user, $number);
     }
 
     /**
@@ -155,6 +156,24 @@ final readonly class UserDataFixture
         $this->insert('user_milestones', [$user, 'circulation', '2026-11-15 08:00:00']);
         $this->insert('user_milestones', [$user, 'heart_rate', '2026-11-01 08:20:00']);
         $this->insert('user_settings', [$user, 'all']);
+    }
+
+    /**
+     * The devices and the notification settings of step 7: a phone and a browser, registered in another
+     * order than they are listed, and settings other than the defaults.
+     */
+    private function fillDevicesAndNotificationSettings(string $user, int $number): void
+    {
+        $subscription = '{"endpoint":"https://push.example.net/send/push-of-' . $number . '","keys":{"p256dh":"push-key-of-' . $number . '","auth":"push-auth-of-' . $number . '"}}';
+        $this->insert('devices', [
+            TestData::uuid($number * 1000 + 51), $user, 'web', $subscription, hash('sha256', 'webhttps://push.example.net/send/push-of-' . $number),
+            '2026-11-12 09:00:00', '2026-11-16 21:10:00',
+        ]);
+        $this->insert('devices', [
+            TestData::uuid($number * 1000 + 50), $user, 'android', "push-of-{$number}", hash('sha256', "androidpush-of-{$number}"),
+            '2026-11-02 08:00:00', '2026-11-02 08:00:00',
+        ]);
+        $this->insert('notification_settings', [$user, 1, '07:15', 0, 1, 1, 1, 0, 1, '21:30', '06:05']);
     }
 
     /**
@@ -244,6 +263,12 @@ final readonly class UserDataFixture
         }
         $secrets[] = "sealed-links-{$number}-a";
         $secrets[] = "sealed-links-{$number}-b";
+        // What reaches the user's devices: tokens, the endpoint and the keys of a browser, and their hashes.
+        foreach (["push-of-{$number}", "push-key-of-{$number}", "push-auth-of-{$number}"] as $token) {
+            $secrets[] = $token;
+        }
+        $secrets[] = hash('sha256', "androidpush-of-{$number}");
+        $secrets[] = hash('sha256', 'webhttps://push.example.net/send/push-of-' . $number);
 
         return $secrets;
     }
