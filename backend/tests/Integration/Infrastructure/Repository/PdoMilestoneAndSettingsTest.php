@@ -69,6 +69,26 @@ final class PdoMilestoneAndSettingsTest extends IntegrationTestCase
         self::assertSame([TestData::uuid(2)], $this->sql()->column('SELECT user_id FROM user_settings'));
     }
 
+    public function test_FR_FRND_03_a_stored_setting_the_code_does_not_know_is_read_as_private(): void
+    {
+        $this->givenUsers(TestData::userId(1), TestData::userId(2), TestData::userId(3));
+        $this->userSettings()->save(TestData::userId(2), new Settings(MilestoneSharing::All));
+        // Only a later version or a hand on the database writes such a value: the API stores none.
+        $this->sql()->execute('INSERT INTO user_settings (user_id, milestone_sharing) VALUES (?, ?)', [TestData::uuid(1), 'close_friends']);
+
+        self::assertEquals(new Settings(MilestoneSharing::Private), $this->userSettings()->find(TestData::userId(1)));
+        // The others in the same answer keep what they chose, and the stored value stays as it is.
+        self::assertEquals(
+            [
+                TestData::uuid(1) => new Settings(MilestoneSharing::Private),
+                TestData::uuid(2) => new Settings(MilestoneSharing::All),
+                TestData::uuid(3) => Settings::defaults(),
+            ],
+            $this->userSettings()->findAll([TestData::userId(1), TestData::userId(2), TestData::userId(3)]),
+        );
+        self::assertSame(['close_friends'], $this->sql()->column('SELECT milestone_sharing FROM user_settings WHERE user_id = ?', [TestData::uuid(1)]));
+    }
+
     protected function milestoneRecords(): MilestoneRecords
     {
         return new PdoMilestoneRecords(new Sql($this->database));

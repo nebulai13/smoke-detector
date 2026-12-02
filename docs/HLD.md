@@ -152,7 +152,7 @@ erDiagram
 | `consents` | user_id, type (age18, art9, privacy), version, granted_at. Primary key (user_id, type, version) |
 | `plans` | user_id (one row per user), goal_mode, target, taper_speed, default_product, start_date, rules_version (the version at onboarding), last_session_before (the local day of the last session before joining, if the user names one; §4.10) |
 | `baseline_history` | user_id, valid_from (local date), value DECIMAL(4,1), source (onboarding/weekly/unchanged_low_data/capped), w_mean, m_mean, w_days, m_days (all four NULL for the onboarding entry), rules_version. Primary key (user_id, valid_from). Append-only, never recalculated. The current baseline is the entry with the latest valid_from |
-| `smoke_logs` | **id = client UUID** (idempotency), user_id, smoked_at (UTC), local_date (worked out by the server, §4.6), product_type (enum: cigarette, rolled, cigar, pipe, shisha, vape, heated_tobacco, other), count (1–50), created_at (when the server first stored the log; never changes), updated_at, deleted_at (tombstone: a deleted log stays stored and stays deleted). Index (user_id, local_date). A log never changes its owner |
+| `smoke_logs` | **id = client UUID** (idempotency), user_id, smoked_at (UTC), local_date (worked out by the server, §4.6), product_type (enum: cigarette, rolled, cigar, pipe, shisha, vape, heated_tobacco, other), count (1–50), created_at (when the server first stored the log; never changes), updated_at, deleted_at (tombstone: a deleted log stays stored and stays deleted). Index (user_id, local_date); index (user_id, deleted_at, smoked_at, product_type) for the last session and the products of a user (§4.10). A log never changes its owner |
 | `day_summaries` | user_id, local_date (primary key together), count (the sum of the day's logs that are not deleted, kept in step by every sync), checked_in_at, and what finalization writes, NULL before it: daily_limit, xp, events (the celebration events as JSON text), freeze_used, finalized_at, rules_version. A day is final when finalized_at is set (there is no status column that could contradict it). A row exists from the first log or check-in of the day; finalization creates the rows of days nobody touched |
 | `user_progress` | user_id (one row per user, created with the plan): check_in_current, check_in_longest, under_limit_current, under_limit_longest, freezes_held, xp_total, level, next_day (the next local date to finalize: every earlier day is final), finalize_due_at and baseline_due_at (UTC instants the cron job looks for, each with an index). Replaces the `streaks` table of the first draft: the domain's `UserProgress` is one value |
 | `plan_history` | user_id, valid_from (local date), goal_mode, target, taper_speed, rules_version. Primary key (user_id, valid_from). Starts with the onboarding. An entry that is in force is never changed; a second change on the same day replaces the entry for tomorrow. `plans` keeps what the user chose last |
@@ -952,10 +952,11 @@ request from the user's last log that is not deleted (`smoked_at`), and stores n
 
 **Known limits.**
 
-- **The two log queries of the milestones** (the last session, the products used) read all logs of the user:
-  the one index of `smoke_logs` is by day. About 7,000 rows for a year of heavy logging, some tens of
-  milliseconds. An index by time would need a migration of an existing table; to settle with the pilot's
-  numbers.
+- **The log queries of the milestones.** The last session and the products used are read from the index
+  (user_id, deleted_at, smoked_at, product_type) of `smoke_logs`: the last session from the end of one index
+  range, the products from the index without the logs. The last session up to a day (§4.11, with
+  `local_date <= ?`) is not helped: `local_date` is not in that index, so it still reads the logs of the
+  user up to that day. About 7,000 rows for a year of heavy logging, some tens of milliseconds.
 - **Compacting old logs** (§11, planned for logs older than 12 months) must keep the last session and the
   products of a user, or the milestones of somebody who quit a year ago start again from nothing.
 - **Vaping only** looks at every log there is. Somebody who smoked for a year and vapes since last month is
@@ -1014,14 +1015,16 @@ at some time:
   the milestone says, with a date. A relapse does not show, and the list never shrinks except by the setting.
   Accepted with the setting: the user can choose `private`.
 - **What the setting itself tells.** A list that becomes empty at once says that the user chose `private`
-  (nothing else empties it). `heart_rate` or `carbon_monoxide` in a list says that the user chose `all`.
+  (nothing else empties it, but for a stored value this version does not know, see below). `heart_rate` or `carbon_monoxide` in a list says that the user chose `all`.
 - **The moment of appearance** is the user's midnight plus 48 hours, as for streaks and levels: a friend who
   asks very often can tell the user's time zone from it.
 - **A milestone whose moment falls on a day with a later session** is not stored: by the end of that day the
   count has begun again. The user's own view showed it for some hours.
-- **A stored setting value the code does not know** stops the friend lists that include that user with an
-  error. It shows nothing, and the API stores no such value. To be changed to "treated as private" (decided
-  by the owner on 2026-11-23 for a later change).
+- **A stored setting value the code does not know** is read as `private` (decided by the owner on
+  2026-11-23): the friend lists and feeds that include that user answer and show none of the user's
+  milestones. The API stores no such value; only a later version or a hand on the database does. The user's
+  own `GET /me/settings` and the data export say `private` too, and the stored value stays until the user
+  chooses again.
 - A milestone stays when the logs it came from are deleted with a later correction: a final day cannot be
   changed, so this cannot happen after the fact.
 - The last session up to a day is read from all logs of the user (§4.10 "Known limits").
