@@ -82,7 +82,7 @@ final class PlanValuesTest extends TestCase
             'v1',
         );
 
-        $changed = $plan->changedTo(Goal::quit(), TaperSpeed::Fast, ProductType::Vape);
+        $changed = $plan->changedTo(Goal::quit(), TaperSpeed::Fast, ProductType::Vape, null);
 
         self::assertEquals(
             new Plan(TestData::userId(1), Goal::quit(), TaperSpeed::Fast, ProductType::Vape, LocalDate::fromString('2026-11-17'), 'v1'),
@@ -90,6 +90,16 @@ final class PlanValuesTest extends TestCase
         );
         // The original is untouched.
         self::assertSame(5, $plan->goal->target);
+    }
+
+    public function test_FR_GAME_09_a_change_of_the_plan_has_to_say_what_becomes_of_the_day_before_joining(): void
+    {
+        $plan = new Plan(TestData::userId(1), Goal::reduceTo(5), TaperSpeed::Gentle, ProductType::Cigarette, LocalDate::fromString('2026-11-17'), 'v1', LocalDate::fromString('2026-09-01'));
+
+        // A caller that could leave the day out would take it away without meaning to.
+        self::assertSame(4, (new \ReflectionMethod(Plan::class, 'changedTo'))->getNumberOfRequiredParameters());
+        self::assertEquals(LocalDate::fromString('2026-10-01'), $plan->changedTo($plan->goal, $plan->taperSpeed, $plan->defaultProduct, LocalDate::fromString('2026-10-01'))->lastSessionBefore);
+        self::assertNull($plan->changedTo($plan->goal, $plan->taperSpeed, $plan->defaultProduct, null)->lastSessionBefore);
     }
 
     public function test_FR_PLAN_02_the_onboarding_entry_has_no_inputs_of_a_weekly_update(): void

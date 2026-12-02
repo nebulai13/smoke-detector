@@ -32,8 +32,9 @@ final class LoggingSchemaTest extends IntegrationTestCase
                 'deleted_at' => ['datetime', 'YES', null],
             ],
             'primary' => ['id'],
-            // The sessions of one day of one user are summed on every sync.
-            'indexes' => [['user_id', 'local_date']],
+            // The sessions of one day of one user are summed on every sync. The last session of a user that
+            // is not deleted is found without reading the logs, and the products used from the index alone.
+            'indexes' => [['user_id', 'local_date'], ['user_id', 'deleted_at', 'smoked_at', 'product_type']],
         ],
         'day_summaries' => [
             'columns' => [
