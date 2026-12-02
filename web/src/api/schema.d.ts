@@ -946,6 +946,12 @@ export interface components {
              * @description When the cron job last ran through with every step working (UTC). `null` before the first such run, and where no heartbeat is kept (local development).
              */
             cronLastRunAt: string | null;
+            /** @description Which platforms the server has push credentials for. A platform that is `false` gets no push notifications; it says nothing about whether the push service can be reached. */
+            push: {
+                ios: boolean;
+                android: boolean;
+                web: boolean;
+            };
         };
         /**
          * @description An ASCII address `local@host.tld`: at most 64 characters before the `@`, dot-separated parts of letters, digits and ``!#$%&'*+/=?^_`{|}~-``, a host of at least two labels, at most 254 characters in all. No quoted local part, no address literal, no non-ASCII characters (the server is stricter than `format: email`). Compared without case and without the white space around it: ` Anna@Example.org ` and `anna@example.org` are the same address. Responses carry it lower-cased and trimmed.

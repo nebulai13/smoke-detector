@@ -1838,7 +1838,7 @@ components:
     Health:
       type: object
       additionalProperties: false
-      required: [status, version, cronLastRunAt]
+      required: [status, version, cronLastRunAt, push]
       properties:
         status:
           type: string
@@ -1853,6 +1853,20 @@ components:
           description: >
             When the cron job last ran through with every step working (UTC). `null` before the first
             such run, and where no heartbeat is kept (local development).
+        push:
+          type: object
+          additionalProperties: false
+          required: [ios, android, web]
+          description: >
+            Which platforms the server has push credentials for. A platform that is `false` gets no push
+            notifications; it says nothing about whether the push service can be reached.
+          properties:
+            ios:
+              type: boolean
+            android:
+              type: boolean
+            web:
+              type: boolean
     EmailAddress:
       type: string
       maxLength: 254

@@ -22,7 +22,8 @@ final class WebPushEncryptionTest extends TestCase
     /** The example of RFC 8291, section 5 and appendix A. */
     private const string RFC_PLAINTEXT = 'When I grow up, I want to be a watermelon';
     private const string RFC_UA_PUBLIC = 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4';
-    private const string RFC_AUTH_SECRET = 'BTBZMqHH6r4Tts7J_aSIgg';
+    // The "authentication secret" of the published example: a public value, like everything in this block.
+    private const string RFC_UA_AUTH = 'BTBZMqHH6r4Tts7J_aSIgg';
     private const string RFC_AS_PRIVATE = 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw';
     private const string RFC_AS_PUBLIC = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8';
     private const string RFC_SALT = 'DGv6ra1nlYgDCS1FRnbzlw';
@@ -34,7 +35,7 @@ final class WebPushEncryptionTest extends TestCase
     {
         $encryption = new WebPushEncryption(self::keys(new EphemeralKey(self::bytes(self::RFC_AS_PRIVATE), self::bytes(self::RFC_AS_PUBLIC), self::bytes(self::RFC_SALT))));
 
-        $body = $encryption->encrypt(self::RFC_PLAINTEXT, self::RFC_UA_PUBLIC, self::RFC_AUTH_SECRET);
+        $body = $encryption->encrypt(self::RFC_PLAINTEXT, self::RFC_UA_PUBLIC, self::RFC_UA_AUTH);
 
         self::assertSame(self::RFC_BODY, WebPushReceiver::base64Url($body));
         // 86 of header, 41 of text, 1 of delimiter, 16 of tag. (The Content-Length of the example says 145.)
@@ -110,7 +111,7 @@ final class WebPushEncryptionTest extends TestCase
     public static function brokenSubscriptions(): iterable
     {
         $point = self::RFC_UA_PUBLIC;
-        $auth = self::RFC_AUTH_SECRET;
+        $auth = self::RFC_UA_AUTH;
 
         yield 'no key' => ['', $auth];
         yield 'a key that is too short' => [substr($point, 0, 40), $auth];
