@@ -907,8 +907,9 @@ paths:
       summary: Change the notification settings (SRS FR-NOTIF-03, FR-ACC-09)
       description: >
         Replaces all of them: every member is required. The times are local times of the user. A
-        notification that is due in the quiet hours waits until they end; the reminder time may lie in
-        them. Quiet hours that begin and end at the same time are no quiet hours.
+        notification that is due in the quiet hours waits until they end, except the check-in reminder:
+        the reminder time may lie in them, and the reminder then comes at that time all the same. Quiet
+        hours that begin and end at the same time are no quiet hours.
       requestBody:
         required: true
         content:
@@ -2303,6 +2304,7 @@ components:
         - nudgesReceived
         - devices
         - notificationSettings
+        - remindersSent
         - queuedNotifications
         - sessions
         - mailLinks
@@ -2447,6 +2449,15 @@ components:
             $ref: "#/components/schemas/ExportedDevice"
         notificationSettings:
           $ref: "#/components/schemas/NotificationSettings"
+        remindersSent:
+          type: array
+          description: >
+            Which reminder of which of the user's own days the server has dealt with, oldest day first:
+            queued as a push notification, or not needed because the user had checked in (or had no
+            streak to lose). It keeps a reminder to once a day. Only the last few days: older entries are
+            deleted.
+          items:
+            $ref: "#/components/schemas/ExportedReminderSent"
         queuedNotifications:
           type: array
           description: >
@@ -2455,6 +2466,19 @@ components:
             longer for the end of the quiet hours.
           items:
             $ref: "#/components/schemas/ExportedQueuedNotification"
+    ExportedReminderSent:
+      type: object
+      additionalProperties: false
+      required: [type, date]
+      properties:
+        type:
+          type: string
+          enum: [check_in_reminder, streak_at_risk]
+          description: The daily check-in reminder, or the warning that a check-in streak is at risk.
+        date:
+          type: string
+          format: date
+          description: The user's own day the reminder belongs to.
     ExportedQueuedNotification:
       type: object
       additionalProperties: false
