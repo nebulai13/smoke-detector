@@ -169,6 +169,27 @@ final class BlockingTest extends FriendsUseCaseTestCase
         self::assertSame('2026-11-16 10:30:00', $blocked[30]->blockedAt->format('Y-m-d H:i:s'));
     }
 
+    public function test_FR_FRND_02_the_blocked_users_are_listed_by_the_time_of_the_block_not_by_their_accounts(): void
+    {
+        // Carol's account is younger than Bob's, and her block is older. Dave's account is gone.
+        $carol = $this->givenNamed('Carol');
+        $dave = $this->givenNamed('Dave');
+        $this->givenBlock($this->anna, $this->bob, '2026-11-16 09:00:00');
+        $this->givenBlock($this->anna, $dave, '2026-11-16 08:30:00');
+        $this->givenBlock($this->anna, $carol, '2026-11-16 08:00:00');
+        $this->users->delete($dave->id);
+
+        self::assertSame(
+            [[$carol->id->value, '2026-11-16 08:00:00'], [$this->bob->id->value, '2026-11-16 09:00:00']],
+            array_map(
+                static fn (BlockedUser $blocked): array => [$blocked->user->userId->value, $blocked->blockedAt->format('Y-m-d H:i:s')],
+                $this->blocking()->blocked($this->anna->id),
+            ),
+        );
+        // Somebody who blocked nobody has an empty list.
+        self::assertSame([], $this->blocking()->blocked($carol->id));
+    }
+
     public function test_FR_FRND_02_lifting_a_block_removes_it_and_nothing_else(): void
     {
         $carol = $this->givenNamed('Carol');
