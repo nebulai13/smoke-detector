@@ -83,4 +83,65 @@ return [
         // [CONSENT_VERSION_PRIVACY] The privacy policy.
         'privacy' => '2026-11-17',
     ],
+
+    // Push notifications (HLD §4.15 "The senders"). OPTIONAL, and no environment variable carries them:
+    // they are read from this file only. Leave the whole "push" section out, or any one of its three
+    // platform sections: a platform without its section is "not configured", its devices get no
+    // notifications, and the other platforms are not affected. A platform section that is there needs
+    // every one of its keys. GET /api/v1/health answers which platforms are configured ("push").
+    // The values are checked for their form when the application starts; whether a key really is a key
+    // is found out when the first notification is sent (an error in the log of `notifications:send`).
+    // To use it, remove the "/*" and "*/" around the block and fill in the platforms you have.
+    /*
+    'push' => [
+        // iPhones, through Apple's push service (APNs). From the Apple developer account: Certificates,
+        // Identifiers & Profiles → Keys → a key with "Apple Push Notifications service (APNs)".
+        'apns' => [
+            // The Key ID shown with the key: 10 characters of A-Z and 0-9.
+            'keyId' => 'ABCDE12345',
+            // The Team ID of the account (top right in the developer account): 10 characters of A-Z and 0-9.
+            'teamId' => 'FGHIJ67890',
+            // Secret. The content of the downloaded file AuthKey_<keyId>.p8, as it is, with its line
+            // breaks, from "-----BEGIN PRIVATE KEY-----" to "-----END PRIVATE KEY-----". Apple lets you
+            // download it once only; a lost key is revoked and replaced by a new one.
+            'privateKey' => '',
+            // The bundle id of the iOS app, as in Xcode.
+            'bundleId' => 'org.example.smokedetector',
+            // "production" for apps from the App Store or TestFlight, "sandbox" for apps built from Xcode
+            // for development. A wrong value makes every iPhone fail, but removes none of them.
+            'environment' => 'production',
+        ],
+
+        // Android phones, through Firebase Cloud Messaging (FCM, HTTP v1). From the Firebase console:
+        // Project settings → Service accounts → "Generate new private key" gives a JSON file. Three of
+        // its values go here; the file itself is not uploaded.
+        'fcm' => [
+            // "project_id" of the JSON file: 6 to 30 characters of a-z, 0-9 and "-".
+            'projectId' => 'example-project',
+            // "client_email" of the JSON file.
+            'clientEmail' => 'firebase-adminsdk-abcde@example-project.iam.gserviceaccount.com',
+            // Secret. "private_key" of the JSON file, with real line breaks where the JSON has "\n": in
+            // double quotes here ("…\n…"), PHP turns each "\n" into one.
+            'privateKey' => '',
+        ],
+
+        // Browsers, through Web Push with a VAPID key pair (RFC 8292). Made once, for example with
+        //   npx web-push generate-vapid-keys
+        // or with openssl:
+        //   openssl ecparam -name prime256v1 -genkey -noout -out vapid.pem
+        //   openssl ec -in vapid.pem -pubout -outform DER | tail -c 65 | base64 | tr '/+' '_-' | tr -d '=\n'
+        //   openssl ec -in vapid.pem -outform DER | tail -c +8 | head -c 32 | base64 | tr '/+' '_-' | tr -d '=\n'
+        // (the first prints the public key, the second the private key; delete vapid.pem afterwards).
+        // The browsers subscribe with the public key: a new pair ends every subscription of the web app
+        // until it subscribes again.
+        'webPush' => [
+            // The public key: 87 characters of base64url, starting with "B". Not secret.
+            'publicKey' => '',
+            // Secret. The private key: 43 characters of base64url.
+            'privateKey' => '',
+            // How a push service can reach the operator: "mailto:" with an address, or an https address.
+            'subject' => 'mailto:push@example.org',
+        ],
+    ],
+    */
 ];

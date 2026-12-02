@@ -22,32 +22,6 @@ final class WebPushEncryption
 
     private const int TAG_LENGTH = 16;
 
-    /**
-     * The DER of a SEC1 `ECPrivateKey` (RFC 5915) for P-256, around the 32 bytes of the private scalar:
-     *
-     *   30 31                         SEQUENCE, 49 bytes
-     *     02 01 01                    INTEGER 1 (version)
-     *     04 20 <32 bytes>            OCTET STRING, the private key
-     *     a0 0a                       [0], 10 bytes: the parameters
-     *       06 08 2a8648ce3d030107    OID 1.2.840.10045.3.1.7, prime256v1 (P-256)
-     *
-     * The optional public key [1] is left out; OpenSSL needs only the scalar to derive the shared secret.
-     */
-    private const string SEC1_BEFORE_KEY = '30310201010420';
-
-    private const string SEC1_AFTER_KEY = 'a00a06082a8648ce3d030107';
-
-    /**
-     * The DER of a `SubjectPublicKeyInfo` (RFC 5480) for P-256, before the 65 bytes of the point:
-     *
-     *   30 59                         SEQUENCE, 89 bytes
-     *     30 13                       SEQUENCE, 19 bytes: the algorithm
-     *       06 07 2a8648ce3d0201      OID 1.2.840.10045.2.1, id-ecPublicKey
-     *       06 08 2a8648ce3d030107    OID 1.2.840.10045.3.1.7, prime256v1 (P-256)
-     *     03 42 00 <65 bytes>         BIT STRING, 66 bytes, no unused bits: the point
-     */
-    private const string SPKI_BEFORE_POINT = '3059301306072a8648ce3d020106082a8648ce3d030107034200';
-
     public function __construct(private readonly WebPushKeys $keys)
     {
     }
@@ -63,11 +37,11 @@ final class WebPushEncryption
      */
     public function encrypt(string $plaintext, string $p256dh, string $auth): string
     {
-        $receiverPublic = self::decode($p256dh);
+        $receiverPublic = Base64Url::decode($p256dh);
         if ($receiverPublic === null || strlen($receiverPublic) !== 65 || $receiverPublic[0] !== "\x04") {
             throw new InvalidSubscriptionKeys('The public key of the subscription is no uncompressed P-256 point in base64url.');
         }
-        $authSecret = self::decode($auth);
+        $authSecret = Base64Url::decode($auth);
         if ($authSecret === null || strlen($authSecret) !== 16) {
             throw new InvalidSubscriptionKeys('The authentication secret of the subscription is not 16 bytes in base64url.');
         }
@@ -75,14 +49,14 @@ final class WebPushEncryption
             throw new RuntimeException('The push message is longer than one record of 4096 bytes.');
         }
 
-        $receiver = openssl_pkey_get_public(self::pem('PUBLIC KEY', hex2bin(self::SPKI_BEFORE_POINT) . $receiverPublic));
-        if ($receiver === false) {
+        $receiver = P256Key::publicKey($receiverPublic);
+        if ($receiver === null) {
             throw new InvalidSubscriptionKeys('The public key of the subscription is no point of the P-256 curve.');
         }
 
         $ephemeral = $this->keys->fresh();
-        $sender = openssl_pkey_get_private(self::pem('EC PRIVATE KEY', hex2bin(self::SEC1_BEFORE_KEY) . $ephemeral->privateKey . hex2bin(self::SEC1_AFTER_KEY)));
-        if ($sender === false) {
+        $sender = P256Key::privateKey($ephemeral->privateKey);
+        if ($sender === null) {
             throw new RuntimeException('OpenSSL did not take the ephemeral private key.');
         }
         $shared = openssl_pkey_derive($receiver, $sender, 32);
@@ -106,23 +80,5 @@ final class WebPushEncryption
 
         // RFC 8188 section 2.1: salt, record size, length of the key id, key id (the sender's public key).
         return $ephemeral->salt . pack('N', self::RECORD_SIZE) . \chr(65) . $ephemeral->publicKey . $ciphertext . $tag;
-    }
-
-    /**
-     * Base64url without padding as a browser gives it (padding is accepted); null for anything else.
-     */
-    private static function decode(string $base64Url): ?string
-    {
-        if (preg_match('/^[A-Za-z0-9_-]+={0,2}$/', $base64Url) !== 1) {
-            return null;
-        }
-        $bytes = base64_decode(strtr($base64Url, '-_', '+/'), true);
-
-        return $bytes === false ? null : $bytes;
-    }
-
-    private static function pem(string $label, string $der): string
-    {
-        return "-----BEGIN {$label}-----\n" . chunk_split(base64_encode($der), 64, "\n") . "-----END {$label}-----\n";
     }
 }

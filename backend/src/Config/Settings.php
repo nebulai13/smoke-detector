@@ -12,7 +12,8 @@ use InvalidArgumentException;
  * Development and tests build it from environment variables, production from a PHP file outside the
  * document root (see SettingsLoader and config/settings.example.php). Both ways go through the same
  * checks, every value is required and there are no defaults: an installation that forgot a value
- * must not start with a guessed one.
+ * must not start with a guessed one. The one exception is "push": each platform's credentials are
+ * optional, read from the settings file only, and a platform without them sends nothing (PushSettings).
  */
 final readonly class Settings
 {
@@ -57,6 +58,8 @@ final readonly class Settings
         public MailSettings $mail,
         /** The versions of the consent texts in force. Stored with every consent (FR-ACC-02). */
         public ConsentVersions $consents,
+        /** The credentials of the push services; a platform without them is not configured (HLD §4.15). */
+        public PushSettings $push,
     ) {
         if (preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z/', $release) !== 1) {
             throw new InvalidArgumentException(
@@ -118,7 +121,7 @@ final readonly class Settings
     {
         $root = SettingsTable::root(
             $table,
-            ['environment', 'release', 'appUrl', 'logFile', 'database', 'jwt', 'mail', 'consents'],
+            ['environment', 'release', 'appUrl', 'logFile', 'database', 'jwt', 'mail', 'consents', 'push'],
         );
 
         $environment = Environment::tryFrom($root->string('environment'))
@@ -131,6 +134,7 @@ final readonly class Settings
         $jwt = $root->section('jwt', ['secret']);
         $mail = $root->section('mail', ['dsn', 'fromAddress', 'fromName']);
         $consents = $root->section('consents', ['age18', 'art9', 'privacy']);
+        $push = self::push($root);
 
         // Named arguments, so a value can never slip into a neighbouring parameter of the same type.
         return new self(
@@ -156,6 +160,47 @@ final readonly class Settings
                 art9: $consents->string('art9'),
                 privacy: $consents->string('privacy'),
             ),
+            push: $push,
+        );
+    }
+
+    /**
+     * The optional "push" section: absent, or with any of its three platform sections. A platform
+     * section that is there needs every one of its keys.
+     */
+    private static function push(SettingsTable $root): PushSettings
+    {
+        $push = $root->optionalSection('push', ['apns', 'fcm', 'webPush']);
+        if ($push === null) {
+            return new PushSettings(null, null, null);
+        }
+
+        $apns = $push->optionalSection('apns', ['keyId', 'teamId', 'privateKey', 'bundleId', 'environment']);
+        $fcm = $push->optionalSection('fcm', ['projectId', 'clientEmail', 'privateKey']);
+        $webPush = $push->optionalSection('webPush', ['publicKey', 'privateKey', 'subject']);
+
+        return new PushSettings(
+            apns: $apns === null ? null : new ApnsSettings(
+                keyId: $apns->string('keyId'),
+                teamId: $apns->string('teamId'),
+                privateKey: $apns->secret('privateKey'),
+                bundleId: $apns->string('bundleId'),
+                sandbox: match ($apns->string('environment')) {
+                    'production' => false,
+                    'sandbox' => true,
+                    default => throw $apns->invalid('environment', 'must be "production" or "sandbox".'),
+                },
+            ),
+            fcm: $fcm === null ? null : new FcmSettings(
+                projectId: $fcm->string('projectId'),
+                clientEmail: $fcm->string('clientEmail'),
+                privateKey: $fcm->secret('privateKey'),
+            ),
+            webPush: $webPush === null ? null : new WebPushSettings(
+                publicKey: $webPush->string('publicKey'),
+                privateKey: $webPush->secret('privateKey'),
+                subject: $webPush->string('subject'),
+            ),
         );
     }
 
@@ -163,6 +208,7 @@ final readonly class Settings
      * Builds the settings from environment variables (development and tests).
      *
      * @param array<array-key, mixed> $environment Name => value, as returned by getenv(). Other variables are ignored.
+     *                                            No push credentials: those come from a settings file only.
      */
     public static function fromEnvironment(array $environment): self
     {
