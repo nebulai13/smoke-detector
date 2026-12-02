@@ -89,6 +89,10 @@ final class FriendListTest extends FriendsUseCaseTestCase
         // Against the database every read is a query: thirty friends more must not cost a single one more.
         self::assertSame($readsWithTwo, $counting->reads() - $before);
         self::assertLessThanOrEqual(1, $readsWithTwo);
+        // The progress of the friends only: somebody with an open request is not asked for, and neither is Anna.
+        $friends = array_map(static fn (FriendView $friend): string => $friend->user->userId->value, $list->show($anna->id)->friends);
+        sort($friends);
+        self::assertSame($friends, $counting->asked());
     }
 
     public function test_FR_FRND_03_friends_are_listed_by_name_with_their_aggregates(): void

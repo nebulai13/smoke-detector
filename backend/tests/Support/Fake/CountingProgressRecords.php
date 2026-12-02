@@ -17,6 +17,9 @@ final class CountingProgressRecords implements ProgressRecords
 {
     private int $reads = 0;
 
+    /** @var list<string> */
+    private array $asked = [];
+
     public function __construct(private readonly ProgressRecords $inner)
     {
     }
@@ -29,9 +32,21 @@ final class CountingProgressRecords implements ProgressRecords
         return $this->reads;
     }
 
+    /**
+     * @return list<string> The ids of the users whose progress was asked for since the start, each once, sorted.
+     */
+    public function asked(): array
+    {
+        $asked = array_values(array_unique($this->asked));
+        sort($asked);
+
+        return $asked;
+    }
+
     public function find(UserId $userId): ?ProgressRecord
     {
         $this->reads++;
+        $this->asked[] = $userId->value;
 
         return $this->inner->find($userId);
     }
@@ -39,6 +54,9 @@ final class CountingProgressRecords implements ProgressRecords
     public function findAll(array $userIds): array
     {
         $this->reads++;
+        foreach ($userIds as $userId) {
+            $this->asked[] = $userId->value;
+        }
 
         return $this->inner->findAll($userIds);
     }
