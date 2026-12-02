@@ -445,6 +445,12 @@ final class UserDataTablesTest extends IntegrationTestCase
                     'checkInReminder' => true, 'reminderTime' => '07:15', 'streakAtRisk' => false, 'duels' => true, 'leagues' => true,
                     'reactions' => true, 'nudges' => false, 'badges' => true, 'quietHours' => ['from' => '21:30', 'until' => '06:05'],
                 ],
+                // Which reminders of which day are dealt with (sent, or not needed), by day and type.
+                'remindersSent' => [
+                    ['type' => 'check_in_reminder', 'date' => '2026-11-16'],
+                    ['type' => 'streak_at_risk', 'date' => '2026-11-16'],
+                    ['type' => 'check_in_reminder', 'date' => '2026-11-17'],
+                ],
                 // Which notifications wait to be sent, and since when, the oldest first. Not whom they are about.
                 'queuedNotifications' => [
                     ['type' => 'badge_earned', 'createdAt' => '2026-11-17T11:40:00Z'],
@@ -478,6 +484,7 @@ final class UserDataTablesTest extends IntegrationTestCase
                     'checkInReminder' => true, 'reminderTime' => '20:00', 'streakAtRisk' => true, 'duels' => true, 'leagues' => true,
                     'reactions' => true, 'nudges' => true, 'badges' => true, 'quietHours' => ['from' => '22:00', 'until' => '08:00'],
                 ],
+                'remindersSent' => [],
                 'queuedNotifications' => [],
             ],
             $export,

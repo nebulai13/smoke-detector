@@ -6,6 +6,7 @@ namespace SmokeDetector\Tests\Unit\Application\Notification;
 
 use RuntimeException;
 use SmokeDetector\Application\Account\User;
+use SmokeDetector\Application\Account\UserRepository;
 use SmokeDetector\Application\Day\DayRecords;
 use SmokeDetector\Application\Notification\NotificationType;
 use SmokeDetector\Application\Notification\QueueReminders;
@@ -13,6 +14,7 @@ use SmokeDetector\Application\Notification\ReminderCandidate;
 use SmokeDetector\Application\Notification\ReminderReport;
 use SmokeDetector\Application\Time\LocalDate;
 use SmokeDetector\Domain\Notification\TimeOfDay;
+use SmokeDetector\Tests\Support\Fake\CountingUserRepository;
 use SmokeDetector\Tests\Support\Fake\FailingDayRecords;
 use SmokeDetector\Tests\Support\Fake\RecordingDayRecords;
 use SmokeDetector\Tests\Support\Fake\RecordingLogger;
@@ -272,12 +274,42 @@ final class QueueRemindersTest extends LoggingUseCaseTestCase
         $this->clock->travelTo(TestData::time(self::REMINDER));
         $this->queueReminders()->execute();
         $days = new RecordingDayRecords($this->dayRecords);
+        $accounts = new CountingUserRepository($this->users);
 
-        // Everybody is dealt with: the next run reads no day of anybody.
-        self::assertEquals(new ReminderReport(), $this->queueReminders($days)->execute());
+        // Everybody is dealt with: the next run reads no day of anybody, and locks and reads no account.
+        self::assertEquals(new ReminderReport(), $this->queueReminders($days, $accounts)->execute());
 
         self::assertSame([], $days->calls);
+        self::assertSame(0, $accounts->reads());
         self::assertSame(2, $this->candidates->asked);
+    }
+
+    public function test_FR_NOTIF_02_what_is_dealt_with_is_known_for_users_a_day_ahead_of_utc_and_a_day_behind(): void
+    {
+        // 10:30 UTC on the 17th is 00:30 on the 18th in Kiritimati (UTC+14) and 23:30 on the 16th in Niue (UTC-11).
+        $east = $this->givenUser('east@example.org');
+        $this->givenOnboarded($east, '2026-11-10', '2026-11-15');
+        $east = $this->givenZoneChange($east, '2026-11-12', 'Pacific/Kiritimati');
+        $west = $this->givenUser('west@example.org');
+        $this->givenOnboarded($west, '2026-11-10', '2026-11-15');
+        $west = $this->givenZoneChange($west, '2026-11-12', 'Pacific/Niue');
+        $this->candidates->candidates = [];
+        $this->givenCandidate($east, '00:15');
+        $this->givenCandidate($west, '20:00');
+        $this->clock->travelTo(TestData::time('2026-11-17 10:30:00'));
+        // Each gets the reminder; neither has a streak, which is dealt with for the one whose 21:00 has passed.
+        self::assertEquals(new ReminderReport(queued: 2), $this->queueReminders()->execute());
+        self::assertSame(
+            [[$east->id->value, 'check_in_reminder', '2026-11-18'], [$west->id->value, 'check_in_reminder', '2026-11-16'], [$west->id->value, 'streak_at_risk', '2026-11-16']],
+            $this->remindersSent->all(),
+        );
+        $accounts = new CountingUserRepository($this->users);
+
+        // A minute later: their days are in the range that was read, so nobody is looked at again.
+        $this->clock->travelTo(TestData::time('2026-11-17 10:31:00'));
+        self::assertEquals(new ReminderReport(), $this->queueReminders(null, $accounts)->execute());
+
+        self::assertSame(0, $accounts->reads());
     }
 
     public function test_FR_NOTIF_02_what_was_dealt_with_more_than_two_days_ago_is_deleted_by_every_run(): void
@@ -295,14 +327,14 @@ final class QueueRemindersTest extends LoggingUseCaseTestCase
         self::assertSame(['2026-11-15', '2026-11-16'], array_column($this->remindersSent->all(), 2));
     }
 
-    private function queueReminders(?DayRecords $days = null): QueueReminders
+    private function queueReminders(?DayRecords $days = null, ?UserRepository $users = null): QueueReminders
     {
         return new QueueReminders(
             $this->transactions,
             $this->clock,
             $this->candidates,
             $this->remindersSent,
-            $this->users,
+            $users ?? $this->users,
             $this->calendars(),
             $days ?? $this->dayRecords,
             $this->progressRecords,

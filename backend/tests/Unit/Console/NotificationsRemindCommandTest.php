@@ -25,11 +25,14 @@ use SmokeDetector\Tests\Unit\Application\LoggingUseCaseTestCase;
 final class NotificationsRemindCommandTest extends LoggingUseCaseTestCase
 {
     private InMemoryReminderCandidates $candidates;
+    private InMemoryRemindersSent $remindersSent;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->candidates = new InMemoryReminderCandidates();
+        // One for the whole test, as the table is one for every run.
+        $this->remindersSent = new InMemoryRemindersSent($this->transactions);
         $this->clock->travelTo(TestData::time('2026-11-17 20:30:00'));
     }
 
@@ -93,7 +96,7 @@ final class NotificationsRemindCommandTest extends LoggingUseCaseTestCase
             $this->transactions,
             $this->clock,
             $this->candidates,
-            new InMemoryRemindersSent($this->transactions),
+            $this->remindersSent,
             $this->users,
             $this->calendars(),
             $days ?? $this->dayRecords,

@@ -173,7 +173,7 @@ final class AuthSchemaTest extends IntegrationTestCase
                 $row('nudges', 'from_user_id'), $row('nudges', 'to_user_id'),
                 $row('one_time_tokens'), $row('plans'),
                 // The database sorts "s" before "_".
-                $row('plan_history'), $row('refresh_tokens'), $row('smoke_logs'), $row('timezone_history'), $row('user_badges'), $row('user_milestones'), $row('user_progress'),
+                $row('plan_history'), $row('refresh_tokens'), $row('reminders_sent'), $row('smoke_logs'), $row('timezone_history'), $row('user_badges'), $row('user_milestones'), $row('user_progress'),
                 $row('user_settings'), $row('xp_events'),
             ],
             $references,
