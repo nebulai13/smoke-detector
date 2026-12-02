@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace SmokeDetector\Tests\Unit\Application\Feed;
 
 use SmokeDetector\Application\Account\User;
+use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Feed\FeedEntry;
 use SmokeDetector\Application\Feed\FeedEvent;
 use SmokeDetector\Application\Feed\FeedEventType;
+use SmokeDetector\Application\Feed\FeedVisibility;
 use SmokeDetector\Application\Feed\Reaction;
 use SmokeDetector\Application\Feed\ReactionKey;
 use SmokeDetector\Application\Feed\ReactionView;
@@ -229,6 +231,30 @@ final class ShowFeedTest extends FriendsUseCaseTestCase
         // Back in, everything is there again: nothing was deleted.
         $this->userSettings->save($this->bob->id, new Settings(MilestoneSharing::All, true));
         self::assertCount(5, $this->showFeed()->show($this->anna->id));
+    }
+
+    public function test_FR_SOC_01_the_entries_of_a_friend_who_stays_out_are_not_read_at_all(): void
+    {
+        // An audit of 2026-12-02: left out only after reading, a friend who stays out and has a long history
+        // made every request of a friend page through all of it.
+        $carol = $this->givenNamed('Carol');
+        $this->givenFriends($this->anna, $carol);
+        $this->givenFriends($this->bob, $carol);
+        $this->userSettings->save($this->bob->id, new Settings(MilestoneSharing::All, false));
+        $ids = static fn (FeedVisibility $visibility): array => array_map(static fn (UserId $id): string => $id->value, $visibility->subjects());
+
+        // Whose entries Anna's feed is read from: her own and Carol's.
+        self::assertEqualsCanonicalizing(
+            [$this->anna->id->value, $carol->id->value],
+            $ids(FeedVisibility::of($this->anna->id, $this->users, $this->friendLinks, $this->userSettings)),
+        );
+        // Bob's own entries are read for Bob, whatever his switch says.
+        self::assertEqualsCanonicalizing(
+            [$this->bob->id->value, $this->anna->id->value, $carol->id->value],
+            $ids(FeedVisibility::of($this->bob->id, $this->users, $this->friendLinks, $this->userSettings)),
+        );
+        // The viewer comes first, as before.
+        self::assertSame($this->anna->id->value, $ids(FeedVisibility::of($this->anna->id, $this->users, $this->friendLinks, $this->userSettings))[0]);
     }
 
     public function test_FR_SOC_01_a_friends_duel_does_not_name_an_opponent_who_stays_out_of_the_feed(): void

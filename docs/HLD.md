@@ -1096,7 +1096,9 @@ may see, the newest first.
   and the badges, so a friend can also see that something was reached without an entry.
 - **Entries the user may not see never shorten the feed:** the entries are read 200 at a time until 50 are
   found or none are left (an audit found that friends who all begin in the same week have hundreds of hidden
-  health milestones among them).
+  health milestones among them). The entries of a friend who switched `showInFriendsFeed` off are not read at
+  all (an audit of 2026-12-02: read only to be left out, a long history of theirs was paged through on every
+  request).
 - **After a roll-back** a row whose type this version does not know is left out when it is read from the
   database, so a page of 200 can come back short and end the reading early: the feed can then be shorter
   than 50 until newer entries arrive. Accepted for a state that should not last.
