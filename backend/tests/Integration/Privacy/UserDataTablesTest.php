@@ -423,8 +423,8 @@ final class UserDataTablesTest extends IntegrationTestCase
                 ],
                 // The devices that may receive push, the one registered longest ago first. Never the token.
                 'devices' => [
-                    ['id' => TestData::uuid(1050), 'platform' => 'android', 'registeredAt' => '2026-11-02T08:00:00Z', 'updatedAt' => '2026-11-02T08:00:00Z'],
-                    ['id' => TestData::uuid(1051), 'platform' => 'web', 'registeredAt' => '2026-11-12T09:00:00Z', 'updatedAt' => '2026-11-16T21:10:00Z'],
+                    ['id' => TestData::uuid(1051), 'platform' => 'android', 'registeredAt' => '2026-11-02T08:00:00Z', 'updatedAt' => '2026-11-17T06:00:00Z'],
+                    ['id' => TestData::uuid(1050), 'platform' => 'web', 'registeredAt' => '2026-11-12T09:00:00Z', 'updatedAt' => '2026-11-16T21:10:00Z'],
                 ],
                 'notificationSettings' => [
                     'checkInReminder' => true, 'reminderTime' => '07:15', 'streakAtRisk' => false, 'duels' => true, 'leagues' => true,

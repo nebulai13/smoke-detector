@@ -159,21 +159,24 @@ final readonly class UserDataFixture
     }
 
     /**
-     * The devices and the notification settings of step 7: a phone and a browser, registered in another
-     * order than they are listed, and settings other than the defaults.
+     * The devices and the notification settings of step 7: a phone and a browser, and settings other than
+     * the defaults that differ from user to user (the reminder time).
+     *
+     * The phone was registered first, has the later id, is inserted last and was updated last: only the
+     * order of registration lists it first.
      */
     private function fillDevicesAndNotificationSettings(string $user, int $number): void
     {
         $subscription = '{"endpoint":"https://push.example.net/send/push-of-' . $number . '","keys":{"p256dh":"push-key-of-' . $number . '","auth":"push-auth-of-' . $number . '"}}';
         $this->insert('devices', [
-            TestData::uuid($number * 1000 + 51), $user, 'web', $subscription, hash('sha256', 'webhttps://push.example.net/send/push-of-' . $number),
+            TestData::uuid($number * 1000 + 50), $user, 'web', $subscription, hash('sha256', 'webhttps://push.example.net/send/push-of-' . $number),
             '2026-11-12 09:00:00', '2026-11-16 21:10:00',
         ]);
         $this->insert('devices', [
-            TestData::uuid($number * 1000 + 50), $user, 'android', "push-of-{$number}", hash('sha256', "androidpush-of-{$number}"),
-            '2026-11-02 08:00:00', '2026-11-02 08:00:00',
+            TestData::uuid($number * 1000 + 51), $user, 'android', "push-of-{$number}", hash('sha256', "androidpush-of-{$number}"),
+            '2026-11-02 08:00:00', '2026-11-17 06:00:00',
         ]);
-        $this->insert('notification_settings', [$user, 1, '07:15', 0, 1, 1, 1, 0, 1, '21:30', '06:05']);
+        $this->insert('notification_settings', [$user, 1, sprintf('07:%02d', 15 * $number), 0, 1, 1, 1, 0, 1, '21:30', '06:05']);
     }
 
     /**

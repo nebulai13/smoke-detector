@@ -208,4 +208,41 @@ final class DevicesTest extends HttpTestCase
 
         self::assertSame([TestData::uuid(201)], $this->sql()->column('SELECT device_id FROM devices'));
     }
+
+    public function test_FR_ACC_08_a_device_that_moved_to_another_account_is_neither_exported_nor_deleted_with_the_first_one(): void
+    {
+        $anna = $this->givenUser();
+        $bob = $this->givenUser('bob@example.org');
+        self::assertSame(204, $this->call('POST', '/devices', ['deviceId' => TestData::uuid(101), 'platform' => 'android', 'token' => 'the-phone'], $this->authorization($anna))->status());
+        self::assertSame(204, $this->call('POST', '/devices', ['deviceId' => TestData::uuid(102), 'platform' => 'android', 'token' => 'the-tablet'], $this->authorization($anna))->status());
+        // Bob signs in on both: on the phone after a new installation (the token moves), on the tablet in
+        // the same installation with a renewed token (the device id moves).
+        self::assertSame(204, $this->call('POST', '/devices', ['deviceId' => TestData::uuid(201), 'platform' => 'android', 'token' => 'the-phone'], $this->authorization($bob))->status());
+        self::assertSame(204, $this->call('POST', '/devices', ['deviceId' => TestData::uuid(102), 'platform' => 'android', 'token' => 'the-tablet-renewed'], $this->authorization($bob))->status());
+
+        $annasExport = $this->call('GET', '/me/export', headers: $this->authorization($anna))->json();
+        $bobsExport = $this->call('GET', '/me/export', headers: $this->authorization($bob))->json();
+        self::assertIsArray($bobsExport['devices']);
+        self::assertSame([], $annasExport['devices']);
+        self::assertSame([TestData::uuid(102), TestData::uuid(201)], self::sorted(array_column($bobsExport['devices'], 'id')));
+
+        self::assertSame(204, $this->call('DELETE', '/me', ['password' => TestAccounts::PASSWORD], $this->authorization($anna))->status());
+
+        self::assertSame(
+            [[TestData::uuid(102), $bob->id->value], [TestData::uuid(201), $bob->id->value]],
+            array_map(array_values(...), $this->sql()->rows('SELECT device_id, user_id FROM devices ORDER BY device_id')),
+        );
+    }
+
+    /**
+     * @param array<array-key, mixed> $values
+     *
+     * @return list<mixed>
+     */
+    private static function sorted(array $values): array
+    {
+        sort($values);
+
+        return $values;
+    }
 }
