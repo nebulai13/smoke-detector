@@ -160,7 +160,7 @@ final class AuthSchemaTest extends IntegrationTestCase
                 $row('baseline_history'),
                 // A block goes with either of its two accounts, and so does a friendship.
                 $row('blocks', 'blocked_id'), $row('blocks', 'blocker_id'),
-                $row('consents'), $row('day_summaries'),
+                $row('consents'), $row('day_summaries'), $row('devices'),
                 // A duel stays for the other user and stops pointing at the account that is gone.
                 $row('duels', 'challenger_id', 'SET NULL'), $row('duels', 'opponent_id', 'SET NULL'),
                 // A feed entry goes with its user, and forgets an opponent who goes.
@@ -168,7 +168,7 @@ final class AuthSchemaTest extends IntegrationTestCase
                 // A reaction goes with its entry and with the user who reacted.
                 ['tbl' => 'feed_reactions', 'col' => 'event_id', 'parent' => 'feed_events', 'parent_col' => 'id', 'on_delete' => 'CASCADE'], $row('feed_reactions'),
                 $row('friendships', 'user_a'), $row('friendships', 'user_b'),
-                $row('invite_codes'), $row('league_results'), $row('mail_outbox'),
+                $row('invite_codes'), $row('league_results'), $row('mail_outbox'), $row('notification_settings'),
                 // A nudge goes with its sender and with its receiver.
                 $row('nudges', 'from_user_id'), $row('nudges', 'to_user_id'),
                 $row('one_time_tokens'), $row('plans'),
