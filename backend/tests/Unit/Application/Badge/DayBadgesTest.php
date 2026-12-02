@@ -42,7 +42,7 @@ final class DayBadgesTest extends LoggingUseCaseTestCase
 
     protected function awardBadges(): AwardBadges
     {
-        return new AwardBadges($this->counted, $this->duels, $this->publishToFeed());
+        return new AwardBadges($this->counted, $this->duels, $this->publishToFeed(), $this->queueNotifications());
     }
 
     public function test_FR_GAME_08_the_first_check_in_is_a_badge_once_its_day_is_final_and_not_before(): void
@@ -319,6 +319,58 @@ final class DayBadgesTest extends LoggingUseCaseTestCase
         self::assertSame(1, $report->failedUsers);
         self::assertFalse($this->dayRecords->find($this->anna->id, self::date('2026-11-14'))?->isFinal());
         self::assertSame([], $this->badgeRecords->all());
+    }
+
+    public function test_FR_NOTIF_02_a_badge_is_a_notification_that_names_nothing_for_24_hours(): void
+    {
+        $this->givenOnboarded($this->anna, '2026-11-14');
+        $this->givenChecked('2026-11-14', 3);
+        $this->clock->travelTo(TestData::time('2026-11-16 23:00:00'));
+
+        $this->finalizeDays()->execute();
+
+        self::assertSame([['badge_earned', $this->anna->id->value, [], '2026-11-16 23:00:00', '2026-11-17 23:00:00']], $this->queued());
+    }
+
+    public function test_FR_NOTIF_02_several_badges_at_once_are_one_notification(): void
+    {
+        $this->givenOnboarded($this->anna, '2026-11-08', '2026-11-13', streaks: [5, 5, 5, 5, 0]);
+        $this->givenChecked('2026-11-13', 9);
+        $this->givenChecked('2026-11-14', 9);
+        $this->clock->travelTo(TestData::time('2026-11-16 23:00:00'));
+
+        // Two days become final in this run: the first badge with the 13th, two streak badges with the 14th.
+        $this->finalizeDays()->execute();
+
+        self::assertCount(3, $this->badgesOf($this->anna));
+        self::assertCount(1, $this->queued());
+    }
+
+    public function test_FR_NOTIF_02_a_badge_earned_after_the_notification_went_out_is_a_new_notification(): void
+    {
+        $this->givenOnboarded($this->anna, '2026-11-08', '2026-11-13', streaks: [5, 5, 5, 5, 0]);
+        $this->givenChecked('2026-11-13', 9);
+        $this->givenChecked('2026-11-14', 9);
+        $this->clock->travelTo(TestData::time('2026-11-15 23:00:00'));
+        $this->finalizeDays()->execute();
+        self::assertCount(1, $this->queued());
+        // The cron job sent it.
+        $this->notifications->delete($this->notifications->all()[0]->id);
+
+        $this->clock->travelTo(TestData::time('2026-11-16 23:00:00'));
+        $this->finalizeDays()->execute();
+
+        self::assertSame([['badge_earned', $this->anna->id->value, [], '2026-11-16 23:00:00', '2026-11-17 23:00:00']], $this->queued());
+    }
+
+    public function test_FR_NOTIF_02_a_day_that_earns_no_new_badge_writes_no_notification(): void
+    {
+        $this->givenOnboarded($this->anna, '2026-11-14');
+        $this->givenDay($this->anna, '2026-11-14', 0);
+
+        $this->finalizeDays()->execute();
+
+        self::assertSame([], $this->queued());
     }
 
     /**

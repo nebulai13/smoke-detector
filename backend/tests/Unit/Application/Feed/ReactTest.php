@@ -284,6 +284,44 @@ final class ReactTest extends LeaguesUseCaseTestCase
         }
     }
 
+    public function test_FR_NOTIF_02_a_new_reaction_is_a_notification_for_the_owner_of_the_entry_for_24_hours(): void
+    {
+        $this->react()->execute($this->anna->id, SequenceFeedIds::id(7), ReactionKey::Cheer);
+
+        self::assertSame(
+            [['reaction', $this->bob->id->value, ['friendId' => $this->anna->id->value], '2026-11-17 12:00:00', '2026-11-18 12:00:00']],
+            $this->queued(),
+        );
+    }
+
+    public function test_FR_NOTIF_02_a_changed_reaction_is_no_second_notification(): void
+    {
+        $this->react()->execute($this->anna->id, SequenceFeedIds::id(7), ReactionKey::Cheer);
+        $this->clock->advanceSeconds(60);
+
+        $this->react()->execute($this->anna->id, SequenceFeedIds::id(7), ReactionKey::KeepGoing);
+
+        self::assertCount(1, $this->queued());
+    }
+
+    public function test_FR_NOTIF_02_a_reaction_to_a_second_entry_is_a_notification_of_its_own(): void
+    {
+        $this->react()->execute($this->anna->id, SequenceFeedIds::id(7), ReactionKey::Cheer);
+        $this->react()->execute($this->anna->id, SequenceFeedIds::id(8), ReactionKey::Cheer);
+
+        self::assertCount(2, $this->queued());
+    }
+
+    public function test_FR_NOTIF_02_a_reaction_that_is_refused_writes_no_notification(): void
+    {
+        try {
+            $this->react()->execute($this->anna->id, 'no-such-entry', ReactionKey::Cheer);
+            self::fail('Expected the entry not to be found.');
+        } catch (FeedEntryNotFound) {
+            self::assertSame([], $this->queued());
+        }
+    }
+
     private function react(): React
     {
         return new React(
@@ -302,6 +340,7 @@ final class ReactTest extends LeaguesUseCaseTestCase
                 $this->awardBadges(),
                 $this->reactions,
             ),
+            $this->queueNotifications(),
         );
     }
 

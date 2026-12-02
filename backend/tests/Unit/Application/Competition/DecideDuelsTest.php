@@ -65,6 +65,46 @@ final class DecideDuelsTest extends DuelsUseCaseTestCase
         self::assertEquals(self::with($before[1], 20, 0), $this->progressOf($this->bob));
     }
 
+    public function test_FR_NOTIF_02_a_decided_duel_tells_each_of_the_two_about_the_other_for_24_hours(): void
+    {
+        $running = $this->givenRunning(1, $this->anna, $this->bob, '2026-11-03');
+        $this->givenDays($this->anna, '2026-11-03', [6, 6, 6, 6, 6, 6, 6]);
+        $this->givenDays($this->bob, '2026-11-03', [6, 6, 6, 6, 6, 6, 6]);
+
+        $this->decideDuels()->execute();
+
+        // A draw of two who reduced: no badge, so nothing but the two results. The challenger first.
+        self::assertSame(
+            [
+                ['duel_result', $this->anna->id->value, ['friendId' => $this->bob->id->value, 'duelId' => $running->id], '2026-11-17 12:00:00', '2026-11-18 12:00:00'],
+                ['duel_result', $this->bob->id->value, ['friendId' => $this->anna->id->value, 'duelId' => $running->id], '2026-11-17 12:00:00', '2026-11-18 12:00:00'],
+            ],
+            $this->queued(),
+        );
+    }
+
+    public function test_FR_NOTIF_02_a_proposal_that_expires_tells_nobody(): void
+    {
+        $this->givenProposal(1, $this->anna, $this->bob, 7, '2026-11-14 11:00:00');
+
+        $report = $this->decideDuels()->execute();
+
+        self::assertSame([1, 0, 0], self::report($report));
+        self::assertSame([], $this->queued());
+    }
+
+    public function test_FR_NOTIF_02_a_duel_that_is_decided_once_tells_once(): void
+    {
+        $this->givenRunning(1, $this->anna, $this->bob, '2026-11-03');
+        $this->givenDays($this->anna, '2026-11-03', [6, 6, 6, 6, 6, 6, 6]);
+        $this->givenDays($this->bob, '2026-11-03', [6, 6, 6, 6, 6, 6, 6]);
+
+        $this->decideDuels()->execute();
+        $this->decideDuels()->execute();
+
+        self::assertCount(2, $this->queued());
+    }
+
     public function test_FR_GAME_05_the_xp_of_a_duel_adds_to_what_the_user_has_and_can_raise_the_level(): void
     {
         $this->givenProgress($this->bob, '2026-11-15', [3, 5, 1, 4, 1], 250, 1);

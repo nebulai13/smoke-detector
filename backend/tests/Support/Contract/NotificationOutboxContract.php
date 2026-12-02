@@ -157,6 +157,25 @@ trait NotificationOutboxContract
         self::assertSame(0, $this->transaction(fn (): int => $this->notificationOutbox()->deleteExpired(TestData::time('2026-11-17 12:00:00'))));
     }
 
+    public function test_FR_NOTIF_02_a_notification_of_a_type_waits_for_a_user_as_long_as_its_row_is_there(): void
+    {
+        $this->givenUsers(TestData::userId(1), TestData::userId(2));
+        $outbox = $this->notificationOutbox();
+        $waiting = fn (int $user, NotificationType $type): bool => $this->transaction(static fn (): bool => $outbox->isWaiting(TestData::userId($user), $type));
+        self::assertFalse($waiting(1, NotificationType::BadgeEarned));
+
+        // Set aside by a run, with failed tries: it has not gone out yet.
+        $this->queueNotifications(TestData::queuedNotification(10, 1, NotificationType::BadgeEarned, notBefore: '2026-11-17 12:10:00', attempts: 2));
+
+        self::assertTrue($waiting(1, NotificationType::BadgeEarned));
+        // Not another user's, and not another type.
+        self::assertFalse($waiting(2, NotificationType::BadgeEarned));
+        self::assertFalse($waiting(1, NotificationType::CheckInReminder));
+
+        $outbox->delete(TestData::uuid(10));
+        self::assertFalse($waiting(1, NotificationType::BadgeEarned));
+    }
+
     private function queueNotifications(QueuedNotification ...$notifications): void
     {
         $this->transaction(function () use ($notifications): void {
