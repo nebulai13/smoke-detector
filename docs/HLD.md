@@ -1014,7 +1014,7 @@ at some time:
   the milestone says, with a date. A relapse does not show, and the list never shrinks except by the setting.
   Accepted with the setting: the user can choose `private`.
 - **What the setting itself tells.** A list that becomes empty at once says that the user chose `private`
-  (nothing else empties it). `heart_rate` or `carbon_monoxide` in a list says that the user chose `all`.
+  (nothing else empties it, but for a stored value this version does not know, see below). `heart_rate` or `carbon_monoxide` in a list says that the user chose `all`.
 - **The moment of appearance** is the user's midnight plus 48 hours, as for streaks and levels: a friend who
   asks very often can tell the user's time zone from it.
 - **A milestone whose moment falls on a day with a later session** is not stored: by the end of that day the
