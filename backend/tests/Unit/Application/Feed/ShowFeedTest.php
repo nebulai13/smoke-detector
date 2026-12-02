@@ -204,6 +204,61 @@ final class ShowFeedTest extends FriendsUseCaseTestCase
         );
     }
 
+    public function test_FR_SOC_01_somebody_who_stays_out_of_the_feed_is_in_nobodys_feed_but_their_own(): void
+    {
+        $carol = $this->givenNamed('Carol');
+        $this->givenFriends($this->anna, $carol);
+        $this->givenFriends($this->bob, $carol);
+        // Bob stays out, and shares every milestone: the one setting does not undo the other.
+        $this->userSettings->save($this->bob->id, new Settings(MilestoneSharing::All, false));
+        $this->givenEvent($this->bob, FeedEventType::LevelUp, '12');
+        $this->givenEvent($this->bob, FeedEventType::BadgeEarned, 'first_smoke_free_day');
+        $this->givenEvent($this->bob, FeedEventType::HealthMilestone, 'circulation');
+        $this->givenEvent($this->bob, FeedEventType::DuelWon, null, $carol);
+        $this->givenEvent($carol, FeedEventType::LevelUp, '4');
+
+        // Anna and Carol see nothing of Bob.
+        self::assertSame([['Carol', 'level_up', null]], self::opponents($this->showFeed()->show($this->anna->id)));
+        self::assertSame([['Carol', 'level_up', null]], self::opponents($this->showFeed()->show($carol->id)));
+        // Bob sees his own entries as before, and Carol's.
+        self::assertSame(
+            [['Carol', 'level_up', null], ['Bob', 'duel_won', 'Carol'], ['Bob', 'health_milestone', null], ['Bob', 'badge_earned', null], ['Bob', 'level_up', null]],
+            self::opponents($this->showFeed()->show($this->bob->id)),
+        );
+
+        // Back in, everything is there again: nothing was deleted.
+        $this->userSettings->save($this->bob->id, new Settings(MilestoneSharing::All, true));
+        self::assertCount(5, $this->showFeed()->show($this->anna->id));
+    }
+
+    public function test_FR_SOC_01_a_friends_duel_does_not_name_an_opponent_who_stays_out_of_the_feed(): void
+    {
+        $carol = $this->givenNamed('Carol');
+        $this->givenFriends($this->anna, $carol);
+        $this->givenFriends($this->bob, $carol);
+        $this->userSettings->save($this->bob->id, new Settings(MilestoneSharing::FromTwoWeeks, false));
+        // Carol's entries, about duels against Bob. They are hers and are shown; that it was Bob is about Bob.
+        $this->givenEvent($carol, FeedEventType::DuelWon, null, $this->bob);
+        $this->givenEvent($carol, FeedEventType::DuelDraw, null, $this->anna);
+
+        self::assertSame([['Carol', 'duel_draw', 'Anna'], ['Carol', 'duel_won', null]], self::opponents($this->showFeed()->show($this->anna->id)));
+        // Carol knows whom she played, and Bob sees himself.
+        self::assertSame([['Carol', 'duel_draw', 'Anna'], ['Carol', 'duel_won', 'Bob']], self::opponents($this->showFeed()->show($carol->id)));
+        self::assertSame([['Carol', 'duel_draw', 'Anna'], ['Carol', 'duel_won', 'Bob']], self::opponents($this->showFeed()->show($this->bob->id)));
+    }
+
+    public function test_FR_SOC_01_hidden_entries_of_somebody_who_stays_out_never_shorten_the_feed(): void
+    {
+        $this->userSettings->save($this->bob->id, new Settings(MilestoneSharing::All, false));
+        // Anna's entry is older than all of Bob's: more than one read of 200 lies between it and the newest.
+        $this->givenEvent($this->anna, FeedEventType::LevelUp, '3');
+        for ($i = 0; $i < 250; $i++) {
+            $this->givenEvent($this->bob, FeedEventType::LevelUp, (string) ($i + 2));
+        }
+
+        self::assertSame([['Anna', 'level_up', null]], self::opponents($this->showFeed()->show($this->anna->id)));
+    }
+
     public function test_FR_SOC_01_the_feed_has_the_fifty_newest_entries_the_user_may_see(): void
     {
         $this->userSettings->save($this->bob->id, new Settings(MilestoneSharing::Private));

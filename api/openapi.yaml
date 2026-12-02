@@ -3292,10 +3292,17 @@ components:
     Settings:
       type: object
       additionalProperties: false
-      required: [milestoneSharing]
+      required: [milestoneSharing, showInFriendsFeed]
       properties:
         milestoneSharing:
           $ref: "#/components/schemas/MilestoneSharing"
+        showInFriendsFeed:
+          type: boolean
+          description: >
+            Whether the user's achievements (levels, badges, health milestones, duels) appear in the feed of
+            the friends. Default `true`. With `false` no entry about the user is shown to anybody else, and a
+            friend's entry about a duel does not name the user. The user's own feed and the friend list are
+            not changed by it.
     LocalTime:
       type: string
       description: A time of day in the user's time zone, as HH:MM (24 hours).

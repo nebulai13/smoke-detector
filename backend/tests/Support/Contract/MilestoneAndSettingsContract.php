@@ -94,6 +94,24 @@ trait MilestoneAndSettingsContract
 
         self::assertEquals(Settings::defaults(), $this->userSettings()->find(TestData::userId(1)));
         self::assertSame(MilestoneSharing::FromTwoWeeks, Settings::defaults()->milestoneSharing);
+        self::assertTrue(Settings::defaults()->showInFriendsFeed);
+    }
+
+    public function test_FR_SOC_01_the_switch_to_stay_out_of_friends_feeds_is_stored_with_the_other_settings_and_by_itself(): void
+    {
+        $this->givenUsers(TestData::userId(1), TestData::userId(2));
+        $this->userSettings()->save(TestData::userId(1), new Settings(MilestoneSharing::All, false));
+        $this->userSettings()->save(TestData::userId(2), new Settings(MilestoneSharing::Private, true));
+
+        self::assertEquals(new Settings(MilestoneSharing::All, false), $this->userSettings()->find(TestData::userId(1)));
+        self::assertEquals(
+            [TestData::uuid(1) => new Settings(MilestoneSharing::All, false), TestData::uuid(2) => new Settings(MilestoneSharing::Private, true)],
+            $this->userSettings()->findAll([TestData::userId(1), TestData::userId(2)]),
+        );
+
+        // Turned on again, the other setting stays.
+        $this->userSettings()->save(TestData::userId(1), new Settings(MilestoneSharing::All, true));
+        self::assertEquals(new Settings(MilestoneSharing::All, true), $this->userSettings()->find(TestData::userId(1)));
     }
 
     public function test_FR_GAME_09_saved_settings_are_found_and_saving_again_replaces_them_for_that_user_only(): void

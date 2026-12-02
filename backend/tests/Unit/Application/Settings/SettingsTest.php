@@ -46,6 +46,18 @@ final class SettingsTest extends LoggingUseCaseTestCase
         self::assertEquals(new Settings(MilestoneSharing::All), $this->show()->of($this->anna->id));
     }
 
+    public function test_FR_SOC_01_somebody_who_never_chose_is_in_the_feed_of_the_friends_and_can_stay_out(): void
+    {
+        self::assertTrue($this->show()->of($this->anna->id)->showInFriendsFeed);
+
+        $saved = $this->save()->execute($this->anna->id, new Settings(MilestoneSharing::FromTwoWeeks, false));
+
+        self::assertEquals(new Settings(MilestoneSharing::FromTwoWeeks, false), $saved);
+        self::assertFalse($this->show()->of($this->anna->id)->showInFriendsFeed);
+        // The first argument alone still means "in the feed": the default.
+        self::assertEquals(new Settings(MilestoneSharing::FromTwoWeeks, true), new Settings(MilestoneSharing::FromTwoWeeks));
+    }
+
     public function test_FR_ACC_08_an_account_that_was_deleted_in_the_meantime_stores_no_settings(): void
     {
         $this->expectException(AccountNotFound::class);

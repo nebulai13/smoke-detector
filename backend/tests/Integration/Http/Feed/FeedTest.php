@@ -63,7 +63,7 @@ final class FeedTest extends HttpTestCase
         self::assertEqualsCanonicalizing([...$own, ...$bobs, ...$carols], $this->feedOf($anna));
 
         // It counts at once when Carol shows all her milestones.
-        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all'], $this->authorization($carol))->status());
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'all', 'showInFriendsFeed' => true], $this->authorization($carol))->status());
         self::assertEqualsCanonicalizing(
             [...$own, ...$bobs, ...$carols, ['Carol', false, 'health_milestone', null, null, 'heart_rate'], ['Carol', false, 'health_milestone', null, null, 'carbon_monoxide']],
             $this->feedOf($anna),
@@ -113,6 +113,36 @@ final class FeedTest extends HttpTestCase
         self::assertSame(['Anna', 'Carol'], $this->namesInTheFeedOf($anna));
         self::assertSame(['Bob', 'Carol'], $this->namesInTheFeedOf($bob));
         self::assertProblem(401, 'unauthorized', $this->callInvalid('GET', '/feed'));
+    }
+
+    public function test_FR_SOC_01_somebody_who_turns_the_switch_off_is_in_no_friends_feed_and_still_in_the_friend_list(): void
+    {
+        [$anna, $bob, $carol] = $this->threeFriends();
+        $this->aWeek($anna, $bob, $carol);
+        $this->clock()->travelTo(new DateTimeImmutable('2026-11-24 23:00:00 UTC'));
+        $this->cronRun();
+        self::assertSame(['Anna', 'Bob', 'Carol'], $this->namesInTheFeedOf($anna));
+
+        self::assertSame(
+            ['milestoneSharing' => 'from_two_weeks', 'showInFriendsFeed' => false],
+            $this->call('PUT', '/me/settings', ['milestoneSharing' => 'from_two_weeks', 'showInFriendsFeed' => false], $this->authorization($bob))->json(),
+        );
+
+        // It counts at once, for every friend. Bob's own feed is as it was.
+        self::assertSame(['Anna', 'Carol'], $this->namesInTheFeedOf($anna));
+        self::assertSame(['Anna', 'Carol'], $this->namesInTheFeedOf($carol));
+        self::assertSame(['Anna', 'Bob', 'Carol'], $this->namesInTheFeedOf($bob));
+        // The friend list still shows him (HLD §4.12): the switch is about the feed.
+        $friends = $this->call('GET', '/friends', headers: $this->authorization($anna))->json();
+        self::assertStringContainsString($bob->id->value, (string) json_encode($friends));
+        // His export has the choice and every entry of his own.
+        $export = $this->call('GET', '/me/export', headers: $this->authorization($bob))->json();
+        self::assertSame(['milestoneSharing' => 'from_two_weeks', 'showInFriendsFeed' => false], $export['settings'] ?? null);
+        self::assertNotSame([], $export['feedEvents'] ?? null);
+
+        // On again, he is back, with what he reached meanwhile.
+        self::assertSame(200, $this->call('PUT', '/me/settings', ['milestoneSharing' => 'from_two_weeks', 'showInFriendsFeed' => true], $this->authorization($bob))->status());
+        self::assertSame(['Anna', 'Bob', 'Carol'], $this->namesInTheFeedOf($anna));
     }
 
     public function test_FR_ACC_07_the_export_holds_the_own_entries_with_their_time(): void

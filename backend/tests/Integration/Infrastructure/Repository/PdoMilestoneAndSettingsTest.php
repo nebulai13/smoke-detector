@@ -50,9 +50,11 @@ final class PdoMilestoneAndSettingsTest extends IntegrationTestCase
             $this->sql()->rows('SELECT * FROM user_milestones'),
         );
         self::assertSame(
-            [['user_id' => TestData::uuid(1), 'milestone_sharing' => 'from_two_weeks']],
+            [['user_id' => TestData::uuid(1), 'milestone_sharing' => 'from_two_weeks', 'show_in_friends_feed' => 1]],
             $this->sql()->rows('SELECT * FROM user_settings'),
         );
+        $this->userSettings()->save(TestData::userId(1), new Settings(MilestoneSharing::FromTwoWeeks, false));
+        self::assertSame([0], $this->sql()->column('SELECT show_in_friends_feed FROM user_settings'));
     }
 
     public function test_FR_ACC_08_no_milestone_and_no_setting_outlives_its_account(): void

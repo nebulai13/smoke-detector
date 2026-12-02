@@ -1710,6 +1710,8 @@ export interface components {
         MilestoneSharing: "from_two_weeks" | "private" | "all";
         Settings: {
             milestoneSharing: components["schemas"]["MilestoneSharing"];
+            /** @description Whether the user's achievements (levels, badges, health milestones, duels) appear in the feed of the friends. Default `true`. With `false` no entry about the user is shown to anybody else, and a friend's entry about a duel does not name the user. The user's own feed and the friend list are not changed by it. */
+            showInFriendsFeed: boolean;
         };
         /**
          * @description A time of day in the user's time zone, as HH:MM (24 hours).
