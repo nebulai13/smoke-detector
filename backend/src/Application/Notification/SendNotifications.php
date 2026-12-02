@@ -12,6 +12,7 @@ use RuntimeException;
 use SmokeDetector\Application\Account\User;
 use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Account\UserRepository;
+use SmokeDetector\Application\Competition\Duels;
 use SmokeDetector\Application\Friends\FriendLinks;
 use SmokeDetector\Application\TransactionRunner;
 use SmokeDetector\Domain\Notification\QuietHours;
@@ -42,6 +43,11 @@ use Throwable;
  *      the two must be friends now (an accepted friendship), otherwise it is deleted without a word. The
  *      row holds the id only; the text gets the name the friend has now. After the quiet hours, so that a
  *      notification that waits for the morning is checked in the morning;
+ *    - an invitation to a duel (type duel_invitation): its duel must exist and be an open proposal now
+ *      (Duel::isOpenAt), otherwise it is deleted without a word: the proposal may have been taken back,
+ *      declined, accepted, deleted with a friendship that ended, or its time may be over (audit of
+ *      2026-12-02). Checked after the friendship, also after the quiet hours. The start and the result of
+ *      a duel are sent whatever became of the duel;
  *    - no device, or none of a platform this server can send to: deleted. What it was about is still in
  *      the app. A platform without a sender (no credentials) counts as if its devices did not exist, and
  *      its devices stay, because the credentials may come.
@@ -115,6 +121,7 @@ final readonly class SendNotifications
         private UserRepository $users,
         private UserNotificationSettings $settings,
         private FriendLinks $links,
+        private Duels $duels,
         private Devices $devices,
         private NotificationTexts $texts,
         private PushSenders $senders,
@@ -233,6 +240,12 @@ final readonly class SendNotifications
             $friendName = $friend->displayName->value;
         }
 
+        if ($notification->type === NotificationType::DuelInvitation && !$this->proposalIsOpen($notification, $now)) {
+            // The proposal was taken back, answered, deleted with a friendship that ended, or its time is
+            // over: nobody is asked to answer what cannot be answered any more. Not an error.
+            return $this->drop($notification);
+        }
+
         $targets = [];
         foreach ($this->devices->ofUser($notification->userId) as $device) {
             $sender = $this->senders->for($device->token->platform);
@@ -292,6 +305,16 @@ final readonly class SendNotifications
         $link = $this->links->between($notification->userId, $friendId);
 
         return $link !== null && $link->isAccepted() ? $friend : null;
+    }
+
+    /**
+     * Whether the duel an invitation names still exists and is an open proposal at $now.
+     */
+    private function proposalIsOpen(QueuedNotification $notification, DateTimeImmutable $now): bool
+    {
+        $duel = $this->duels->find($notification->params['duelId'] ?? '');
+
+        return $duel !== null && $duel->isOpenAt($now);
     }
 
     /**

@@ -27,10 +27,12 @@ use SmokeDetector\Application\TransactionRunner;
  *
  * A nudge can always be sent. It is delivered only if the friend has a plan and has not checked in
  * on the friend's own today, and the sender is told nothing either way (decided by the owner on
- * 2026-11-23): whether a friend has checked in today is data of a day that is not final. So both
- * cases take the same path: the same reads, the same inserts (the nudge and its notification), the
- * same answer. Only the stored value `delivered` and how long the notification is worth sending
- * differ, which the sender never sees.
+ * 2026-11-23): whether a friend has checked in today is data of a day that is not final. So for a
+ * friend with a plan, checked in or not, both cases take the same path: the same reads, the same
+ * inserts (the nudge and its notification), the same answer. Only the stored value `delivered` and
+ * how long the notification is worth sending differ, which the sender never sees. A friend without a
+ * plan is answered a few queries faster (Calendars::of returns early): that tells whether a plan
+ * exists, nothing about the check-in (HLD §4.14 "Known limits", §4.15 "Part 3a").
  */
 final readonly class SendNudge
 {
@@ -88,7 +90,7 @@ final readonly class SendNudge
                 throw new AlreadyNudged();
             }
             // Delivered or not, one row (HLD §4.15 "Part 3a"): one that is not delivered is too old
-            // from the start, so the work stays the same.
+            // from the start, so the work does not depend on whether the friend checked in.
             $this->notifications->nudge($nudge, $endOfFriendsDay);
         });
     }
