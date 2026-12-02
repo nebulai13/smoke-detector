@@ -1548,7 +1548,9 @@ in slices, each with its tests first:
 |---|---|---|
 | 1 | The shell and the account screens: login, registration, the page behind the confirmation link, asking for a password reset, the page behind the reset link | Built |
 | 2 | Onboarding (plan and baseline) and the dashboard, with logging and the check-in | Built |
-| 3 | Friends, duels and leagues | Next |
+| 3a | Friends: the list, requests both ways, the invite code and its link, adding by code, removing and blocking; the main navigation | Built |
+| 3b | Duels | Next |
+| 3c | Leagues | |
 | 4 | Badges, health milestones, the feed, reactions and nudges | |
 | 5 | Settings, data export and account deletion, PWA and Web Push | |
 
@@ -1569,6 +1571,8 @@ says `lang="en"`: its only words then are the title "Smoke Detector", which is E
 | Route | Screen | Who |
 |---|---|---|
 | `/` | The dashboard: today's count, "+1", the check-in, earlier days still open, the progress, "Log out" | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
+| `/friends` | Friends: the list, requests to the user and of the user, adding by code, the user's invite code, blocks | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
+| `/invite#<code>` | Not a screen: the shell holds the code and goes on to `/friends` (history replace), which sends the request | Everybody: signed out, the login comes first (and says why), then `/friends` |
 | `/onboarding` | The plan: today's number, the goal, the target, the pace, the product; "Log out" | Signed in without a plan; with a plan to `/`; signed out to `/login` |
 | `/login` | Login, with "Send the confirmation link again" after a refusal, and "Set a new password" after a wait of more than 15 minutes | Signed out; otherwise to `/` |
 | `/register` | Registration, then "Look into your inbox", with "Send the link again" behind "Nothing arrived?" | Signed out; otherwise to `/` |
@@ -1626,6 +1630,60 @@ order, "30 November"). A failure of that request is silent.
 **The progress** (FR-GAME-06): check-in streak, under-limit streak, freezes, level and XP as the server has them
 (numbers formatted for the language), a progress bar "XP to the next level", and a note while `provisional`.
 
+**The main navigation.** The dashboard and the friends screen share a layout route with `<nav aria-label="Main">`
+("Hauptmenü"): "Today" (`/`) and "Friends" (`/friends`), the current one with `aria-current="page"` (react-router's
+`NavLink`), filled so it does not depend on colour alone. The onboarding has none. Duels and leagues join it with
+their slices.
+
+**The friends screen** (FR-FRND-01 to FR-FRND-04; §4.7). It loads `GET /friends`, `GET /me/invite` and
+`GET /friends/blocked` together (once, also under strict mode) and shows "Loading" until they answer; only the
+newest load is shown. If they fail: the alert in the words of `explain()` with "Try again", the heading and no lists.
+Then, in this order: "Requests to you" (only when there are any: "<name> wants to be your friend." with Accept,
+Decline, Block), "Your friends" (name, level, XP formatted for the language, both current streaks, the number of
+badges; Remove, Block; without friends a sentence on how to get one), "Your requests" (only when there are any:
+"Waiting for <name>." with "Take back"), "Add a friend", "Your invite", "Blocked" (only when there are any, with
+Unblock and the sentence that lifting a block does not make friends). The buttons of a line carry the name in their
+accessible name ("Accept Carol"), and show the verb alone. Every request names the other user in its body, never in
+the URL.
+
+- *Changes.* One at a time; the button of the change is busy meanwhile. Accept answers with the new friend, which is
+  put into the list by name (without regard to capitals) at once. Decline, take back, unblock and remove answer
+  204: the user leaves the lists at once and the screen says what happened in its status region. Block takes the
+  user out of the lists and loads all three lists again (the list of blocks is the server's). After a change whose
+  button is gone the focus goes to the heading "Your friends". `friend_not_found`, `friend_request_not_found` and
+  `block_not_found` say so in an alert and load the lists again; `friend_limit_reached` says the limit and changes
+  nothing.
+- *Questions.* Remove, Block and "Get a new code" ask first, in the modal question shared with the logout
+  (`ui/Question.tsx`: `alertdialog`, focus on the safe answer, Tab stays inside, Escape is the safe answer). The safe
+  answer gives the focus back to the button that asked.
+- *Adding by code.* The field "Invite code of a friend" (`autocomplete="off"`, `autocapitalize="characters"`) is
+  trimmed and put in capitals, then checked before sending, each with its own words at the field, which takes the
+  focus: empty; not 10 letters and digits; one of 0, 1, I or O. `pending` and `accepted` are said in the status
+  region and the lists are loaded again; the field is emptied. `invite_not_found`, `own_invite`, `already_friends`
+  and `friend_limit_reached` have words of their own in an alert, and the code stays to be corrected. A 422 on
+  `code` is said at the field.
+- *The invite code.* The code, what it allows, "Copy the link" (`navigator.clipboard.writeText` with the server's
+  `url`; "Copied." in a status region of the panel; when the browser refuses or has no clipboard, a read-only field
+  "Your invite link", focused and selected, to copy by hand), and "Get a new code" behind its question.
+
+**The invite link** (`<app>/invite#<code>`, built by the server). The code is behind a `#`, so it reaches no server
+log. The shell (`InviteLinkGate` in `AppShell.tsx`) takes it from the hash before anything below it is rendered,
+holds it in memory (React state of the shell: not in `localStorage`, not in the history, not in the address) and
+replaces the address with `/friends` (a history replace: a reload or the back button sends nothing again, and the
+code is not left in the history). A hash that is no valid code is held as "broken". Signed in, the friends screen
+takes the held invite once (a second call gets nothing, so React's strict mode sends nothing twice) and sends it:
+the outcome is said as after the form (status for `pending`/`accepted`, the same alerts for refusals); a broken one
+says "This invite link is not complete…" and sends nothing. Signed out, the guard leads to the login, which says why
+("Log in to answer the invitation…"); after the login the app goes to `/friends` instead of `/`. An account without
+a plan does the onboarding first (the plan is the gate of the whole signed-in area): the invite waits in memory, and
+after the plan the app goes to `/friends`, not `/`. The held invite is lost with a reload of the page, before it
+was answered: the link has to be opened again. Somebody without an account is asked to sign up first and then open
+the link again, since the sign-up goes through a mail link in another tab.
+
+**Not built yet** (slice 3a): the avatar (no artwork; §6.2 "Open points"), the longest streaks, "friends since",
+the badges by name and the health milestones of a friend (with slice 4), a share button of the system
+(`navigator.share`), and a QR code of the link.
+
 **Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
 something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
 empties the logbook of the account on this device (`logbook.clear()`) before `session.logOut()`.
@@ -1681,9 +1739,9 @@ do: a logout still owed to the server would end the new session.
 
 | Folder | What |
 |---|---|
-| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
-| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/` |
-| `ui/` | Small shared pieces: page frame, text field, checkbox, radios and select, button, alert and status notices, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
+| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
+| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/` |
+| `ui/` | Small shared pieces: page frame, text field, checkbox, radios and select, button, alert and status notices, the modal question, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
 | `i18n/` | The words in German and English (`de.ts`, `en.ts`), with the same keys (the compiler checks), i18next |
 
 **Rules for every screen.**
