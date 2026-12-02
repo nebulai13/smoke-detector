@@ -1,7 +1,7 @@
 # Handoff
 
-Written on 1 December 2026 and brought up to date on 2 December 2026 (midday, Vienna time), on the
-branch `build/step-7-devices`. It describes the state of the work so that
+Written on 1 December 2026 and brought up to date on 2 December 2026 (early afternoon, Vienna time), on
+the branch `build/step-7-outbox`. It describes the state of the work so that
 somebody else (or a later session) can continue. `docs/SRS.md` says what the app must do, `docs/HLD.md` how it
 is built; the build plan is HLD §10.
 
@@ -14,32 +14,27 @@ is built; the build plan is HLD §10.
   - Step 6: badges, health milestones (own view, and for friends by each user's sharing setting), the activity
     feed, reactions, nudges.
   - After step 6: the plan can name the day of the last session before joining (`lastSessionBefore`).
-- **Checks on this branch** at the last run: 3,819 backend tests pass, PHPStan at the strictest level is
-  clean, mutation testing passes its 99 % gate, the web client's 70 tests pass and its API types match the
-  contract.
-- **Step 7, part 1 (devices and notification settings): done, pull request #21.** Contract, web types, domain
-  rules, use cases, one migration (tables `devices` and `notification_settings`), repositories, the four
-  endpoints, and the registration of both tables for data export and account deletion. The owner confirmed
-  the design choices on 2 December. See `reports/build-step-7-devices.*.md`.
-- **Step 7, part 2 (outbox and senders): in work on the local branch `build/step-7-outbox`**, which is this
-  branch plus more commits. The owner confirmed the proposal in HLD §4.15 and its three questions on
-  2 December. Built there: the outbox table, the rules of sending, the texts in German and English,
-  `notifications:send` as a step of the cron job, export and erasure. Missing: the three senders (APNs, FCM,
-  Web Push) and `GET /health` saying which platforms can send. That branch has its own, newer copy of this
-  file.
-- **Other work of 2 December:**
-  - Merged into `main`: #17 (an unknown stored `milestone_sharing` value is read as `private`) and #18
-    (two dependency advisories).
-  - Open pull requests, each with full local checks, a Sonnet audit and green CI: #19 (two follow-ups in the
-    plan use case), #20 (the accounts of friends in one query), #22 (an index on `smoke_logs` by user and
-    time).
-  - Pushed, pull requests to open once #20 is merged, because they build on it:
-    `perf/friend-progress-in-one-read` and `perf/blocked-accounts-in-one-read`.
-  - Each has its report in `reports/`.
+- **Checks on this branch** at the last run: about 4,010 backend tests pass, PHPStan at the strictest level
+  is clean, mutation testing passes its 99 % gate, the web client's 70 tests pass and its API types match the
+  contract. Every must-have requirement except FR-GAME-07 (a client setting) is named by a test.
+- **Step 7, part 1 (devices and notification settings): done and merged** (pull request #21).
+- **Step 7, part 2, without the senders: done on this branch.** The owner confirmed the proposal in HLD §4.15
+  and its three questions on 2 December. Built: the table `notifications_outbox`, the rules of sending
+  (`SendNotifications`), the texts in German and English (`backend/templates/notifications/`),
+  `notifications:send` as a step of the cron job, export and erasure. **No platform has a sender yet, and
+  nothing writes notifications yet (part 3): the cron step runs and finds nothing.** See
+  `reports/build-step-7-outbox.*.md`.
+- **Step 7, part 2, the senders: not started.** `ApnsSender`, `FcmSender`, `WebPushSender` behind
+  `Application\Notification\PushSender`, tested against a fake HTTP client, and `GET /health` saying which
+  platforms can send (HLD §4.15 "The senders", "Where the server connects").
+- **Other work of 2 December, all merged into `main`:** #17 (an unknown stored `milestone_sharing` value is
+  read as `private`), #18 (two dependency advisories), #19 (two follow-ups in the plan use case), #20, #23,
+  #24 (accounts and progress of friends and accounts of blocked users in one query each), #22 (an index on
+  `smoke_logs` by user and time). Each has its report in `reports/`.
 - **Web client:** the core without screens exists (`web/src/core`, HLD §6.1). No screens yet.
 - **iOS and Android clients:** not started.
 - **Nothing is deployed.** Every migration has run on local and CI databases only.
-- **There is no unfinished code on this branch.**
+- **There is no unfinished code on this branch.** What is missing is listed above.
 
 ## Open tasks
 
@@ -52,7 +47,7 @@ In the order they were planned:
    (`GET/PUT /me/notification-settings`), as designed in HLD §4.15. Built against fake push services.
 3. **A switch to stay out of friends' feeds** ("show my achievements in my friends' feed", on by default).
    Decided by the owner; HLD §4.12 "Known limits". It fits the settings work of step 7, part 1.
-4. (In work, branch `build/step-7-outbox`.) **Step 7, part 2:** the notifications outbox, the cron step that sends, and the senders for APNs, FCM and
+4. (Done except the senders, branch `build/step-7-outbox`.) **Step 7, part 2:** the notifications outbox, the cron step that sends, and the senders for APNs, FCM and
    Web Push (tested against fakes), with quiet hours.
 5. **Step 7, part 3:** the events that write notifications: check-in reminder, streak at risk, duel
    invitation, start and result, overtaken in a league, reaction or nudge received, badge earned.
@@ -70,11 +65,12 @@ In the order they were planned:
 
 Waiting for the owner, not for code:
 
-- **Open decisions of 2 December:** whether `build/step-7-outbox` may be pushed; one rule of part 2 that
-  differs from the confirmed proposal (a notification is done once one device took it; HLD §4.15 on that
-  branch); the copy of the 18 push texts (`backend/templates/notifications/` on that branch).
+- **For the owner to look at, nothing blocks on it:** the copy of the 18 push texts
+  (`backend/templates/notifications/de.php`, `en.php`); whether a push message may carry the ids of the friend
+  and the duel it is about (it does; the push services can see them; HLD §4.15 "Payloads").
 - **The audits by GitHub Copilot** run with `gpt-4.1`, the only model here that is not a Claude model. It
-  needs the absolute path of the exported project in its prompt, or it reads nothing.
+  needs the absolute path of the exported project in its prompt, or it reads nothing. When its rate limit is
+  reached, a merge does not wait for it (the owner, 2 December).
 
 - **The first deployment:** a mailbox for sending mail, the settings file on the server, the cron job in the
   hosting panel, push credentials (an APNs key, a Firebase project, VAPID keys), and an explicit go-ahead for
@@ -86,10 +82,15 @@ Waiting for the owner, not for code:
 For whoever continues:
 
 1. Read `docs/HLD.md` §4.15, both parts.
-2. Continue on `build/step-7-outbox`: read its copy of this file and `reports/build-step-7-outbox.*.md`.
-3. Work contract-first and test-first as every earlier slice did (the roles are in
+2. Build the three senders (open task 4), tests first: one implementation of `PushSender` per platform
+   behind an HTTP client that tests replace by a fake; the check of a Web Push endpoint's address before the
+   connection; the credentials in the settings (secrets: ask first); `GET /health`. What can only be found out
+   on the server is listed in HLD §4.15 "To be found out with the first deployment".
+3. Then part 3: the events that write notifications. Each writes its row in the transaction of what causes
+   it, with `expires_at` as the table of lifetimes in HLD §4.15 says.
+4. Work contract-first and test-first as every earlier slice did (the roles are in
    `instructions/meta.instructions`).
-4. Before a push: `make check`, `make web-check`, `ggshield secret scan repo .`.
+5. Before a push: `make check`, `make web-check`, `ggshield secret scan repo .`.
 
 ## Things to watch
 
@@ -112,6 +113,8 @@ For whoever continues:
   changed. A clone from before that date must be cloned again, not pulled. The pull-request refs on GitHub
   still hold the old commits until GitHub Support purges them; the owner has the request text.
 - **`main` is protected by a ruleset** against deletion and force pushes.
+- **A stored notification holds ids only** (a friend, a duel). The friend's name is read when it is sent, and
+  only if the two are friends then. A notification is done once one of the user's devices took it.
 - **Mutation testing has ten known survivors** in code that was not touched since (`LevelCalculator`,
   `DayFinalizer`, `DuelSides`, `Projection`, `Reduction`); HLD §9 explains the documented ones. The gate
   still passes at 99 %.
