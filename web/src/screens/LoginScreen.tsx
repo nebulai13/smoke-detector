@@ -4,16 +4,18 @@ import { Link } from 'react-router';
 
 import { useServices } from '@/app/context';
 import { useBusy, useFocusFirstInvalid } from '@/app/hooks';
+import { useInvites } from '@/app/invite';
 import { explain, isAddressLocked, isProblem, minutesToWait, without, type FieldErrors } from '@/app/problems';
 import { Button } from '@/ui/Button';
-import { Alert, LiveStatus } from '@/ui/Notice';
+import { Alert, LiveStatus, Status } from '@/ui/Notice';
 import { Page } from '@/ui/Page';
 import { TextField } from '@/ui/TextField';
 
 // Login (FR-ACC-03, FR-ACC-04). A refusal says the same for every reason (the server's rule), and offers the
 // confirmation link again next to it. Success changes the session; the shell then leads to the home screen.
 // A wait of more than a quarter of an hour means the address is locked for everybody: then the password reset,
-// which clears that count, is offered with it (the contract's note "Login limits").
+// which clears that count, is offered with it (the contract's note "Login limits"). Opened by an invite link, it says
+// why the login comes first; the shell answers the invitation after it (HLD §6.2 "The invite link").
 
 interface Problem {
   text: string;
@@ -23,6 +25,7 @@ interface Problem {
 export function LoginScreen() {
   const { t } = useTranslation();
   const { session, api } = useServices();
+  const invites = useInvites();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fields, setFields] = useState<FieldErrors>({});
@@ -88,6 +91,11 @@ export function LoginScreen() {
   return (
     <Page title={t('login.title')}>
       <p className="lead">{t('login.intro')}</p>
+      {invites.held === null ? null : (
+        <Status>
+          <p>{t('login.invite')}</p>
+        </Status>
+      )}
       {message === null ? null : (
         <Alert>
           <p>{message.text}</p>
