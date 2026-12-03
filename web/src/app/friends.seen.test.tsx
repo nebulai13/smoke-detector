@@ -55,12 +55,29 @@ describe('what friends see of each other', () => {
     localStorage.clear();
   });
 
-  it('FR-FRND-03: the badges a friend holds are named, in the order of the server', async () => {
+  it('FR-FRND-03: the badges a friend holds are named', async () => {
     const list = await open([friend(2, 'Bob', { badges: ['first_check_in', 'check_in_streak_7', 'first_duel_won'] })]);
 
     const badges = within(cardOf(list, 'Bob')).getByRole('list', { name: 'Bob’s badges' });
     expect(within(badges).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['First check-in', '7-day check-in streak', 'First duel won']);
     expect(cardOf(list, 'Bob')).toHaveTextContent('3 badges');
+  });
+
+  it('FR-FRND-03: the badges stand in the app’s own order whatever order they arrive in, so that the order can never say which came first', async () => {
+    const list = await open([friend(2, 'Bob', { badges: ['first_duel_won', 'check_in_streak_7', 'first_check_in'] })]);
+
+    const badges = within(cardOf(list, 'Bob')).getByRole('list', { name: 'Bob’s badges' });
+    expect(within(badges).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['First check-in', '7-day check-in streak', 'First duel won']);
+  });
+
+  it('FR-FRND-03: a badge or a milestone sent twice is shown and counted once', async () => {
+    const list = await open([friend(2, 'Bob', { badges: ['first_check_in', 'first_check_in'], healthMilestones: ['breathing', 'circulation', 'breathing'] })]);
+
+    const card = cardOf(list, 'Bob');
+    expect(within(within(card).getByRole('list', { name: 'Bob’s badges' })).getAllByRole('listitem')).toHaveLength(1);
+    expect(card).toHaveTextContent('1 badge');
+    expect(card).not.toHaveTextContent('2 badges');
+    expect(within(within(card).getByRole('list', { name: 'Health milestones Bob reached' })).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['2 weeks', '30 days']);
   });
 
   it('FR-FRND-03: never when a badge was earned', async () => {
