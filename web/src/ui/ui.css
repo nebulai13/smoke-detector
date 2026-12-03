@@ -1069,10 +1069,15 @@ select.field__input {
   margin-top: -12px;
 }
 
-/* A new badge: a quiet, warm note in words, without a sound or an animation (FR-GAME-06). */
-.celebration {
+/* A new badge: a quiet, warm note in words, without a sound or an animation (FR-GAME-06). A class of its own: the
+   dashboard's `.celebration` list has no padding, and the words would touch the gold edge. */
+.badge-celebration {
   border-left-color: var(--gold);
   font-weight: 700;
+}
+
+.badge-celebration p {
+  margin: 0;
 }
 
 .badges,
@@ -1144,6 +1149,12 @@ select.field__input {
 .milestone:not(.milestone--reached) .milestone__state {
   color: var(--ink-soft);
   font-weight: 400;
+}
+
+/* "What studies found …": the words that say how to read the list, right above it. */
+.milestones__lead {
+  margin: 0;
+  font-weight: 700;
 }
 
 .milestones__note {

@@ -1,20 +1,23 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { dayMonthAndYearAt, timeAt } from '@/app/dates';
-import { useBusy } from '@/app/hooks';
+import { useRetry } from '@/app/hooks';
 import { explain } from '@/app/problems';
 import type { HealthState, Loaded } from '@/app/useProgress';
 import type { Language } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { Alert, Status } from '@/ui/Notice';
 
-// The health milestones (FR-GAME-09, LEG-04): the eight of SRS Appendix C, each reached or with the day it is due if
-// no session is logged before. What is reached and when is the server's word (`reached`, `reachedAt`): the app works
-// out nothing and reads no clock of the device. Nothing here is celebrated or sent anywhere.
+// The health milestones (FR-GAME-09, LEG-04): the eight of SRS Appendix C, each with whether its time is reached or
+// the day it will be if no session is logged before. What is reached and when is the server's word (`reached`,
+// `reachedAt`): the app works out nothing and reads no clock of the device. Nothing here is celebrated or sent
+// anywhere.
 //
-// The disclaimer and the sources belong to the screen whatever else it shows: while loading, after a failure, and
-// with nothing to count from.
+// The milestones are told as what studies found for people who stopped smoking, never as facts about this user's
+// body and never as a promise for a day: the disclaimer and a lead sentence that says so stand before the list. The
+// disclaimer and the sources belong to the screen whatever else it shows: while loading, after a failure, and with
+// nothing to count from.
 
 interface HealthSectionProps {
   health: Loaded<HealthState>;
@@ -25,15 +28,17 @@ interface HealthSectionProps {
 export function HealthSection({ health, timeZone, language }: HealthSectionProps) {
   const { t } = useTranslation();
   const heading = useId();
-  const lane = useBusy();
+  const title = useRef<HTMLHeadingElement>(null);
+  const lane = useRetry(health.load, title);
   const { value, error } = health;
   const date = (instant: string) => dayMonthAndYearAt(instant, timeZone, language);
 
   return (
     <section className="panel" aria-labelledby={heading}>
-      <h2 id={heading} className="section-title">
+      <h2 id={heading} ref={title} tabIndex={-1} className="section-title">
         {t('progressScreen.health')}
       </h2>
+      <p className="milestones__fine">{t('progressScreen.disclaimer')}</p>
       {error === null ? null : (
         <>
           <Alert takesFocus={false}>
@@ -41,7 +46,13 @@ export function HealthSection({ health, timeZone, language }: HealthSectionProps
               {t('progressScreen.healthFailed')} {explain(error, t).message}
             </p>
           </Alert>
-          <Button variant="secondary" busy={lane.busy} onClick={() => void lane.run(health.load)}>
+          <Button
+            variant="secondary"
+            busy={lane.busy}
+            onClick={(event) => {
+              lane.retry(event.currentTarget);
+            }}
+          >
             {t('common.tryAgain')}
           </Button>
         </>
@@ -57,6 +68,7 @@ export function HealthSection({ health, timeZone, language }: HealthSectionProps
       ) : (
         <>
           <p className="muted">{t('progressScreen.since', { date: date(value.since), time: timeAt(value.since, timeZone, language) })}</p>
+          <p className="milestones__lead">{t('progressScreen.lead')}</p>
           {value.vapingOnly ? <p className="milestones__note">{t('progressScreen.vaping')}</p> : null}
           <ul className="milestones">
             {value.milestones.map((milestone) => (
@@ -71,7 +83,6 @@ export function HealthSection({ health, timeZone, language }: HealthSectionProps
           </ul>
         </>
       )}
-      <p className="milestones__fine">{t('progressScreen.disclaimer')}</p>
       <p className="milestones__fine">{t('progressScreen.sources')}</p>
     </section>
   );

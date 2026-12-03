@@ -1,9 +1,9 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { BADGE_KEYS } from '@/app/achievements';
 import { dayMonthAndYearAt } from '@/app/dates';
-import { useBusy } from '@/app/hooks';
+import { useRetry } from '@/app/hooks';
 import { explain } from '@/app/problems';
 import type { BadgeState, Loaded } from '@/app/useProgress';
 import type { Language } from '@/i18n';
@@ -11,8 +11,9 @@ import { Button } from '@/ui/Button';
 import { Alert, LiveStatus, Status } from '@/ui/Notice';
 
 // The badges (FR-GAME-08): all seventeen of this version, each with what it is for and either the day it was earned
-// or "Not yet" in words (never by colour alone). A badge earned that this account was not shown on this device yet
-// is celebrated once (FR-GAME-06): in words and with a quiet look, without a sound and without moving anything.
+// or "Not yet" in words (never by colour alone). A badge of the last 14 days that this account was not shown on this
+// device yet is celebrated once (FR-GAME-06): in words and with a quiet look, without a sound and without moving
+// anything.
 
 interface BadgeSectionProps {
   badges: Loaded<BadgeState>;
@@ -23,18 +24,19 @@ interface BadgeSectionProps {
 export function BadgeSection({ badges, timeZone, language }: BadgeSectionProps) {
   const { t } = useTranslation();
   const heading = useId();
+  const title = useRef<HTMLHeadingElement>(null);
   // The region's own lane: "Try again" sends nothing while its load is on its way.
-  const lane = useBusy();
+  const lane = useRetry(badges.load, title);
   const { value, error } = badges;
   const fresh = value?.fresh ?? [];
 
   return (
     <section className="panel progress-badges" aria-labelledby={heading}>
-      <h2 id={heading} className="section-title">
+      <h2 id={heading} ref={title} tabIndex={-1} className="section-title">
         {t('progressScreen.badges')}
       </h2>
       {/* In the page from the start, so that the celebration is read out when the badges arrive. */}
-      <LiveStatus label={t('progressScreen.newBadgeLabel')} className="celebration">
+      <LiveStatus label={t('progressScreen.newBadgeLabel')} className="badge-celebration">
         {fresh.length === 0 ? null : fresh.map((key) => <p key={key}>{t('progressScreen.newBadge', { badge: t(`badges.name.${key}`) })}</p>)}
       </LiveStatus>
       {error === null ? null : (
@@ -45,7 +47,13 @@ export function BadgeSection({ badges, timeZone, language }: BadgeSectionProps) 
               {t('progressScreen.badgesFailed')} {explain(error, t).message}
             </p>
           </Alert>
-          <Button variant="secondary" busy={lane.busy} onClick={() => void lane.run(badges.load)}>
+          <Button
+            variant="secondary"
+            busy={lane.busy}
+            onClick={(event) => {
+              lane.retry(event.currentTarget);
+            }}
+          >
             {t('common.tryAgain')}
           </Button>
         </>

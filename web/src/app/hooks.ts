@@ -51,6 +51,38 @@ export function useFocusWhenFree(busy: boolean): (target: HTMLElement | null) =>
 }
 
 /**
+ * "Try again" of a region that could not be loaded, in a lane of its own (one load at a time). The button is
+ * disabled while the load is on its way, and a disabled button loses the focus (NFR-09): afterwards the focus goes
+ * back to the button when it is still there (the load failed again), or to `fallback` (the region's heading) when
+ * it is gone with the alert (the load succeeded). Never to the top of the page.
+ */
+export function useRetry(
+  load: () => Promise<void>,
+  fallback: RefObject<HTMLElement | null>,
+): { busy: boolean; retry: (button: HTMLElement) => void } {
+  const { busy, run } = useBusy();
+  const pending = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const button = pending.current;
+    if (!busy && button !== null) {
+      pending.current = null;
+      (button.isConnected ? button : fallback.current)?.focus();
+    }
+  }, [busy, fallback]);
+
+  const retry = useCallback(
+    (button: HTMLElement) => {
+      pending.current = button;
+      void run(load);
+    },
+    [run, load],
+  );
+
+  return { busy, retry };
+}
+
+/**
  * The `token` of the mail link this page was opened with, or `null` when it came without one.
  *
  * The address bar no longer holds it: the shell took it out before the first request (`LinkTokenGate` in

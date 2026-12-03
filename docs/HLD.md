@@ -1933,7 +1933,8 @@ level 3."). An entry of a type, badge or milestone this version does not know, o
 (a `level_up` without a level, whether the value is `null` or missing from the JSON), is left out; with nothing left: "Nothing here yet. What you and your friends reach
 shows up here." No entry has a time, and the page has no `<time>` (FR-FRND-03). The names of all badges and the
 milestone words are under `badges.name.<key>` and `milestones.name.<key>` (`app/achievements.ts` says which keys this
-version knows), for the badges screen to reuse.
+version knows), for the badges screen to reuse. In German the milestone words say "seit dem letzten Eintrag", the
+app's word for a session (as English says "session"), not "Rauchen": the friend may only vape.
 
 - *Reactions.* An entry of somebody else has a group named "Your reaction: <the entry's sentence>", so that a
   screen reader says which entry the buttons are for, with three toggle buttons (`aria-pressed`):
@@ -1957,30 +1958,48 @@ version knows), for the badges screen to reuse.
 itself (`useBadges` and `useHealthMilestones` in `app/useProgress.ts`), each with "Loading" until it answers, only its
 newest load shown, and its own lane: if one fails, it says "The badges could not be loaded." (or "The health
 milestones could not be loaded.") with the words of `explain()` and a "Try again" that loads only that one; the other
-region stays as it is. Dates are said in the account's time zone (`me.timeZone`) and language, never the device's.
+region stays as it is. "Try again" gives the focus back to itself when the load fails again, and to the region's
+heading when it succeeds (`useRetry` in `app/hooks.ts`): never to the top of the page (NFR-09). Dates are said in the
+account's time zone (`me.timeZone`) and language, never the device's.
 
 - *Badges.* All 17 of `BadgeKey`, in its order (`BADGE_KEYS` in `app/achievements.ts`), each a card with its name
   (`badges.name.<key>`), what it is for (`badges.about.<key>`, written from SRS Appendix B) and "Earned on 22 November
   2026" or "Not yet". Above them "N of 17 earned", which counts only the badges this version knows; a badge the
   server sends that this version does not know is left out. Earned and not yet differ in words; a gold edge only adds
-  to that. Nothing is red.
-- *A new badge* (FR-GAME-06). An earned badge that this account was not shown on this device yet is celebrated once:
-  a status "New badge" says "New badge: <name>" (one line per badge), and its card carries the word "New". It is
-  remembered as shown as soon as the answer is there, in `localStorage` under `smoke-detector.shown-badges.<user id>`
-  (`app/shownBadges.ts`, kept like the last product): per account, so that another account in the same browser has
-  its own. A few keys need no database of their own. Where the browser keeps nothing, every visit celebrates again,
-  which is accepted. The celebration is words and a quiet gold edge: no sound and no animation.
-- *Health milestones.* "Counted from your last logged session: 1 December 2026, 08:00." (a 24-hour clock in both
-  languages), then the 8 of `HealthMilestoneKey` in its order, each with a heading "After 20 minutes" … "After 15
-  years" (`milestones.after.<key>`), the summary of SRS Appendix C as a sentence (`milestones.summary.<key>`; where the
-  appendix gives a span of time, the sentence says it), and "Reached" or "On 15 December 2026, without another
-  session". Both come from the server (`reached`, `reachedAt`): the app works out no milestone and reads no clock of
-  the device. A milestone this version does not know is left out. With `vapingOnly`: "These milestones were worked
-  out for smoking. For vaping the evidence is thinner and differs." With `since: null`: "Nothing to count from yet.
-  The milestones start with your first logged session." and no list. The disclaimer ("This is general information,
-  not medical advice. …", LEG-04) and the sources (the World Health Organization and the US Centers for Disease
-  Control and Prevention, named without links) are always there, also while loading and after a failure. No
-  milestone is celebrated or sent anywhere from this screen, and the region has no button except "Try again".
+  to that. Nothing is red. "Limit halved" and "Target reached" are about a checked-in day, "Target reached" only in a
+  plan that began above the target, and a league champion is first among at least three people who reduced, as
+  Appendix B says.
+- *A new badge* (FR-GAME-06). A badge is new when this device has not shown it to this account and it was awarded
+  in the last 14 days by the device's clock. This is the one place where the web client reads the device's clock: a
+  device that has shown nothing yet (a new browser, cleared storage) must not celebrate badges of years ago, and a
+  wrong clock costs a celebration, nothing else. A new badge is celebrated once: a status "New badge" says "New
+  badge: <name>" (one line per badge, its own class `.badge-celebration`), and its card carries the word "New". It is
+  remembered as shown only after the render that put it on the screen (an effect in `useBadges`): an answer that
+  arrives after the user left the screen, or that was thrown away for a newer one, was not shown, and the next visit
+  celebrates it. It is kept in `localStorage` under `smoke-detector.shown-badges.<user id>` (`app/shownBadges.ts`,
+  kept like the last product): per account, so that another account in the same browser has its own. A few keys need
+  no database of their own. Logging out on the dashboard removes the entry of that account. Where the browser keeps
+  nothing, every visit celebrates the badges of the last 14 days again, which is accepted. The celebration is words
+  and a quiet gold edge: no sound and no animation.
+- *Health milestones* (LEG-04). They are told as what studies found for people who stopped smoking, never as facts
+  about the user's body and never as a promise for a day. First the disclaimer ("This is general information, not
+  medical advice. It says nothing about your own health."), then "Counted from 1 December 2026, 08:00." (a 24-hour
+  clock in both languages; it does not say what kind of start it is, since it can be a logged session or the day
+  named in the plan), then the lead "What studies found for people who stopped smoking, by the time since the last
+  cigarette:", then the 8 of `HealthMilestoneKey` in its order, each with a heading "After 20 minutes" … "After 15
+  years" (`milestones.after.<key>`), the summary of SRS Appendix C as a sentence and nothing more
+  (`milestones.summary.<key>`; where the appendix gives a span of time, "Time span: 2 weeks to 3 months."), and "Time
+  reached" or "This time is reached on 15 December 2026, if no session is logged before then." No sentence says
+  "your" heart, blood, lungs, circulation or risk; English and German say the same. German says "Eintrag" where
+  English says "session", and says "Rauchen" only where the sentence is about what the studies looked at (the lead,
+  the vaping note), since the words are also shown to somebody who only vapes. Both come from the server (`reached`,
+  `reachedAt`): the app works out no milestone and reads no clock of the device. A milestone this version does not
+  know is left out. With `vapingOnly`, after the lead: "These milestones were worked out for smoking. For vaping the
+  evidence base differs." With `since: null`: "Nothing to count from yet. The milestones start with your first
+  logged session." and no list. The disclaimer and the sources (the World Health Organization and the US Centers for
+  Disease Control and Prevention, named without links, at the end) are always there, also while loading and after a
+  failure. No milestone is celebrated or sent anywhere from this screen, and the region has no button except "Try
+  again".
 
 *Where ids travel.* Nowhere: both requests are for the signed-in user; the address bar stays `/progress`.
 
@@ -1990,7 +2009,8 @@ of the milestones (slice 5); badge images; a memory of the shown badges shared b
 
 **Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
 something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
-empties the logbook of the account on this device (`logbook.clear()`) before `session.logOut()`.
+empties the logbook of the account on this device (`logbook.clear()`) and forgets which badges it was shown
+(`forgetShownBadges`) before `session.logOut()`.
 
 **Changed after the audits of 2026-12-02.**
 
