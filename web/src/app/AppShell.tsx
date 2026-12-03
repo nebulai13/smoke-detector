@@ -15,6 +15,7 @@ import { OnboardingScreen } from '@/screens/OnboardingScreen';
 import { ProgressScreen } from '@/screens/ProgressScreen';
 import { RegisterScreen } from '@/screens/RegisterScreen';
 import { ResetPasswordScreen } from '@/screens/ResetPasswordScreen';
+import { SettingsScreen } from '@/screens/SettingsScreen';
 import { VerifyEmailScreen } from '@/screens/VerifyEmailScreen';
 import { Button } from '@/ui/Button';
 import { Alert } from '@/ui/Notice';
@@ -240,6 +241,7 @@ function AppRoutes() {
           <Route path="/leagues" element={<LeaguesScreen />} />
           <Route path="/feed" element={<FeedScreen />} />
           <Route path="/progress" element={<ProgressScreen />} />
+          <Route path="/settings" element={<SettingsScreen />} />
         </Route>
         <Route path="/onboarding" element={<OnboardingScreen />} />
       </Route>

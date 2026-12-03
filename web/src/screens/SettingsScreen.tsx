@@ -1,0 +1,34 @@
+import { useTranslation } from 'react-i18next';
+
+import { useAccount, useServices } from '@/app/context';
+import { useFriendSettings, useNotificationSettings } from '@/app/useSettings';
+import { Page } from '@/ui/Page';
+
+import { DataSection } from './settings/DataSection';
+import { NotificationSection } from './settings/NotificationSection';
+import { PrivacySection } from './settings/PrivacySection';
+import { ProfileSection } from './settings/ProfileSection';
+
+// The settings screen (FR-ACC-07, FR-ACC-09, FR-GAME-09, FR-SOC-01, FR-NOTIF-03; HLD §6.2 "The settings screen"):
+// the profile, what friends see, the notifications and the export of the user's data. Every region is saved by
+// itself, one request at a time, and says what the server answered: nothing is shown as saved that the server did
+// not take. The two that need a load are loaded each by itself, so that one that fails does not take the other
+// away. Deleting the account and Web Push are not here yet (HLD "Not built yet"): no button stands in for them.
+
+export function SettingsScreen() {
+  const { t } = useTranslation();
+  const { apiFor } = useServices();
+  const { me } = useAccount();
+  const api = apiFor(me.id);
+  const friends = useFriendSettings(api);
+  const notifications = useNotificationSettings(api);
+
+  return (
+    <Page title={t('settings.title')}>
+      <ProfileSection />
+      <PrivacySection loaded={friends} />
+      <NotificationSection loaded={notifications} />
+      <DataSection />
+    </Page>
+  );
+}

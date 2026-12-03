@@ -1761,9 +1761,10 @@ rather than yesterday's.
 **The progress** (FR-GAME-06): check-in streak, under-limit streak, freezes, level and XP as the server has them
 (numbers formatted for the language), a progress bar "XP to the next level", and a note while `provisional`.
 
-**The main navigation.** The dashboard, the friends, duels, leagues, feed and progress screens share a layout route with
+**The main navigation.** The dashboard, the friends, duels, leagues, feed, progress and settings screens share a layout route with
 `<nav aria-label="Main">` ("Hauptmenü"): "Today" (`/`), "Friends" (`/friends`), "Duels" (`/duels`, "Duelle"),
-"Leagues" (`/leagues`, "Ligen"), "Feed" (`/feed`) and "Progress" (`/progress`, "Fortschritt"), the current one with `aria-current="page"` (react-router's
+"Leagues" (`/leagues`, "Ligen"), "Feed" (`/feed`), "Progress" (`/progress`, "Fortschritt") and "Settings"
+(`/settings`, "Einstellungen"), the current one with `aria-current="page"` (react-router's
 `NavLink`), filled so it does not depend on colour alone. Where the words do not fit a phone width, the row wraps.
 The onboarding has none.
 
@@ -2004,8 +2005,63 @@ account's time zone (`me.timeZone`) and language, never the device's.
 *Where ids travel.* Nowhere: both requests are for the signed-in user; the address bar stays `/progress`.
 
 **Not built yet** (slice 4b): a celebration of a new badge on other screens (the dashboard, the feed) or as a
-notification; sound and haptics (FR-GAME-06 names them; the web client stays silent); the setting of what friends see
-of the milestones (slice 5); badge images; a memory of the shown badges shared between devices (each device celebrates a badge once).
+notification; sound and haptics (FR-GAME-06 names them; the web client stays silent); badge images; a memory of the shown badges shared between devices (each device celebrates a badge once).
+
+**The settings screen** (FR-ACC-07, FR-ACC-09, FR-GAME-09, FR-SOC-01, FR-NOTIF-03; slice 5a). `/settings`,
+"Settings" ("Einstellungen") last in the main navigation. Four regions, each saved by itself with its own button and
+its own lane (one request at a time), each saying what the server answered: nothing is shown as saved that the
+server did not take. A button that is disabled while its request is on its way gets the focus back after a success;
+after a problem the alert or the field takes it (NFR-09).
+
+- *Profile* (`screens/settings/ProfileSection.tsx`). Display name, avatar (the 12 presets of `AvatarKey` as radios
+  "Avatar 1" … "Avatar 12": there is no artwork yet), language (a select, each language named in its own words) and
+  time zone (a select of the browser's zones, `Intl.supportedValuesOf('timeZone')`, with the account's own and the
+  device's added when the browser does not list them, so that a zone the server knows under another name is still
+  shown as it is). When the device's zone differs from the one chosen, a button "Use this device's time zone
+  (<zone>)" chooses it and gives the focus to the select. The email address is shown as text, with "It cannot be
+  changed here." "Save profile" sends `PATCH /me` with only the members that differ from the account, the name
+  exactly as typed (the server trims it); with none it sends nothing and says "Nothing was changed.". An empty name
+  is caught before ("Please enter a display name." at the field). A refused name or zone is said at the field, which
+  takes the focus, as on the register screen. After a success the form shows the account the server answered with
+  ("Profile saved."), and the account goes to the whole app through `setMe`: a changed language switches the app
+  only then, after the server took it. After a failure the choice stays, and the next "Save profile" sends it again.
+- *What friends see* (`PrivacySection.tsx`; FR-GAME-09, FR-SOC-01). Loaded with `GET /me/settings`. A radiogroup
+  "Your health milestones" with "From two weeks on", "None" and "All" (`from_two_weeks`, `private`, `all`), each with
+  a sentence of what friends see with it, and a checkbox "Show my achievements in my friends' feed" with what "off"
+  means. "Save" sends both with `PUT /me/settings`, exactly as chosen, and says "Saved. It counts from now on." with
+  what the server answered. This changes what other people see, so it is exact: a sharing value this version does
+  not know is shown as no choice with a note (never replaced by a guess that the next "Save" would store), and
+  saving without a choice asks for one ("Please choose what friends see of your health milestones.") and sends
+  nothing. After a failure the choice stays on the screen, and an alert says "Not saved: what was set before still
+  counts." with the words of `explain()`.
+- *Notifications* (`NotificationSection.tsx`; FR-NOTIF-03). Loaded with `GET /me/notification-settings`. First "Notifications
+  in this browser are not built yet. Your choices are kept for when they are." Then a checkbox for each kind, in the
+  order of the contract ("Daily check-in reminder", "Streak at risk", "Duels: invitation, start and result",
+  "Overtaken in a league", "Reactions to your entries", "Nudges from friends", "Badges"), the reminder time as a
+  select of the 96 quarter hours (the contract's steps), and the quiet hours "Quiet from" and "Quiet until" as the
+  same selects (a time set elsewhere that is not a quarter hour is added as it is). Under them "Quiet hours hold
+  back everything except the check-in reminder: it comes at the time you chose.", and with the same time twice
+  "The same time twice: no quiet hours." "Save" sends every member with `PUT /me/notification-settings` (it replaces
+  all) and says "Saved." with what the server answered; a refused time is said at its field, with "Not saved" in
+  the alert.
+- *Your data* (`DataSection.tsx`; FR-ACC-07). "Everything we store about you, as one JSON file. It holds your logs:
+  keep it somewhere safe." and "Download my data": `GET /me/export` with the signed-in API client (a plain link
+  could not carry the access token), handed to the browser as `smoke-detector-data.json` through a link to an object
+  URL, which is revoked in the next task. The export lives only in that function: it is not kept in the state of
+  the screen, not written to storage and not logged. "Your data was downloaded as a file." after it; at the limit of
+  5 exports an hour the alert says when the next one is possible ("… in 30 minutes.").
+
+"What friends see" and "Notifications" are loaded each by itself (`app/useSettings.ts`, with `useLoaded` in
+`app/useLoaded.ts`, which the progress screen uses too), each with "Loading" until it answers. One that cannot be
+loaded says "These settings could not be loaded." with "Try again" and shows no form: a form over settings that
+were never loaded would show defaults as if they were the user's, and saving it would overwrite them. The other
+regions stay as they are.
+
+*Where ids travel.* Nowhere: every request is for the signed-in user; the address bar stays `/settings`.
+
+**Not built yet** (slice 5a): deleting the account (`DELETE /me`: it needs a change to the session code, which
+waits for the owner), and Web Push in this browser (the subscription, `POST /devices`, and the browser's permission). The screen
+shows no button for either. Avatar artwork.
 
 **Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
 something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
@@ -2104,8 +2160,8 @@ do: a logout still owed to the server would end the new session.
 
 | Folder | What |
 |---|---|
-| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), of the duels screen (`useDuels.ts`) and of the feed screen (`useFeed.ts`) and of the progress screen (`useProgress.ts`), the badges and milestones this version knows (`achievements.ts`), the badges shown on this device (`shownBadges.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
-| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/`, of the feed screen in `screens/feed/`, of the progress screen in `screens/progress/` |
+| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), of the duels screen (`useDuels.ts`) and of the feed screen (`useFeed.ts`) and of the progress screen (`useProgress.ts`) and of the settings screen (`useSettings.ts`), a region's own load (`useLoaded.ts`), the badges and milestones this version knows (`achievements.ts`), the badges shown on this device (`shownBadges.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
+| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/`, of the feed screen in `screens/feed/`, of the progress screen in `screens/progress/`, of the settings screen in `screens/settings/` |
 | `ui/` | Small shared pieces: page frame, text field, checkbox, radios and select, button, alert and status notices, the modal question, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
 | `i18n/` | The words in German and English (`de.ts`, `en.ts`), with the same keys (the compiler checks), i18next |
 
@@ -2189,8 +2245,8 @@ of its text. The registration also sends the language of the app as `locale` and
   of each text, so a wording cannot change without its version.
 - **No Content Security Policy yet.** There is no `.htaccess` for the web app yet; a CSP (and a
   `Referrer-Policy: no-referrer` header next to the meta element) belongs there.
-- **The avatar** is a fixed preset (`avatar-01`) at registration until the profile screen lets the user
-  choose one.
+- **The avatar** is a fixed preset (`avatar-01`) at registration; the settings screen lets the user choose another
+  of the 12 presets, which have no artwork yet (they are offered by number).
 - **Nunito is not self-hosted.** `BRAND.md` names Nunito from Google Fonts; loading it from there is a
   request to another origin. Self-hosting the font files is open; until then the system's rounded font is
   used.

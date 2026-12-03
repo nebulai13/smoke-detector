@@ -20,7 +20,7 @@ import { TextField } from '@/ui/TextField';
 
 type AvatarKey = components['schemas']['AvatarKey'];
 
-/** Until the profile screen exists, every new account starts with this preset (HLD §6.2 "Open points"). */
+/** Every new account starts with this preset; the settings screen lets the user choose another (HLD §6.2 "Open points"). */
 export const DEFAULT_AVATAR: AvatarKey = 'avatar-01';
 
 type Versions = { state: 'loading' } | { state: 'failed'; error: unknown } | { state: 'outdated' } | { state: 'ready' };

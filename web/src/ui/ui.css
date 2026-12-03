@@ -1169,3 +1169,89 @@ select.field__input {
   font-size: 0.875rem;
   color: var(--ink-soft);
 }
+
+/* The settings screen (src/screens/SettingsScreen.tsx): four regions, each a .panel with its own form. */
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+}
+
+.settings-form > .live:empty {
+  margin-top: calc(-1 * var(--space));
+}
+
+.settings-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-small);
+  background: var(--notice-bg);
+}
+
+.settings-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.settings-fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-switch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-quiet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings-quiet > legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+
+.settings-quiet__times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.settings-quiet__times > .field {
+  flex: 1 1 8rem;
+}
+
+/* Options with what they mean (what friends see): cards one under the other, the meaning under the pill. */
+.choice--described .choice__options {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.choice--described .choice__option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.choice__hint {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--ink-soft);
+}
+
+/* A group with a problem: its words under it, as a field's. Never red (docs/BRAND.md). */
+.choice[aria-invalid='true'] .choice__label {
+  border-style: dashed;
+  border-color: var(--problem);
+}

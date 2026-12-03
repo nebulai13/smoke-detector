@@ -9,7 +9,16 @@ import { ApiProblem, NetworkError } from '@/core/api/errors';
 export { ApiProblem, NetworkError };
 
 /** The fields the screens have, with words of their own for each code of the contract. */
-export type FieldName = 'email' | 'displayName' | 'password' | 'startingBaseline' | 'target';
+export type FieldName =
+  | 'email'
+  | 'displayName'
+  | 'password'
+  | 'startingBaseline'
+  | 'target'
+  | 'timeZone'
+  | 'reminderTime'
+  | 'quietHours.from'
+  | 'quietHours.until';
 
 export type FieldErrors = Partial<Record<FieldName, string>>;
 
@@ -134,6 +143,14 @@ function fieldWords(t: T, field: FieldName, code: string): string {
         default:
           return t('field.other');
       }
+    case 'timeZone':
+      // `invalid_value`: a zone newer than the server's tz database (the contract says to fall back to a neighbour).
+      return code === 'invalid_value' ? t('field.timeZone.invalid_value') : t('field.other');
+    case 'reminderTime':
+      return code === 'invalid_format' ? t('field.reminderTime.invalid_format') : t('field.other');
+    case 'quietHours.from':
+    case 'quietHours.until':
+      return code === 'invalid_format' ? t('field.quietTime.invalid_format') : t('field.other');
   }
 }
 

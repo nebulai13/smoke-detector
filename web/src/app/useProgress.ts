@@ -1,61 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect } from 'react';
 
 import type { components } from '@/api/schema';
 import type { Api } from '@/core/api/api';
 
 import { BADGE_KEYS, isKnownBadge, MILESTONE_KEYS, type BadgeKey } from './achievements';
 import { NEW_FOR_MS, rememberShownBadges, shownBadges } from './shownBadges';
+import { useLoaded, type Loaded } from './useLoaded';
+
+export type { Loaded };
 
 // The state of the progress screen (HLD §6.2 "The progress screen"): the user's badges (`GET /me/badges`) and health
 // milestones (`GET /me/health-milestones`). The two are loaded each by itself, so that one that fails does not take
-// the other away. Only the answer of the newest load of each is shown: an older one that arrives late does not
-// replace it. Nothing is worked out here: what is earned and what is reached is the server's word.
+// the other away (`useLoaded`). Nothing is worked out here: what is earned and what is reached is the server's word.
 
 type Schemas = components['schemas'];
 export type HealthMilestone = Schemas['HealthMilestone'];
-
-export interface Loaded<T> {
-  /** `null` until the first load succeeds. */
-  value: T | null;
-  /** Why the last load failed; `null` after one that succeeded. */
-  error: unknown;
-  /** Loads it again ("Try again"). */
-  load: () => Promise<void>;
-}
-
-/** Loads once when the screen opens, and again on `load`; `fetch` must not change between renders. */
-function useLoaded<T>(fetch: () => Promise<T>): Loaded<T> {
-  const [value, setValue] = useState<T | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const newest = useRef(0);
-  const started = useRef(false);
-
-  const load = useCallback(async () => {
-    newest.current += 1;
-    const number = newest.current;
-    try {
-      const answer = await fetch();
-      if (number === newest.current) {
-        setValue(answer);
-        setError(null);
-      }
-    } catch (failure) {
-      if (number === newest.current) {
-        setError(failure);
-      }
-    }
-  }, [fetch]);
-
-  useEffect(() => {
-    // Once: a second effect of React's strict mode asks nothing again.
-    if (!started.current) {
-      started.current = true;
-      void load();
-    }
-  }, [load]);
-
-  return { value, error, load };
-}
 
 export interface BadgeState {
   /** When each badge this version knows was earned; a badge not in it is not earned yet. */
