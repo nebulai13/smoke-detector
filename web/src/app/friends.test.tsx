@@ -373,7 +373,7 @@ describe('friends', () => {
 
     await app.user.click(screen.getByRole('button', { name: 'Remove Bob' }));
     const question = await screen.findByRole('alertdialog', { name: 'Remove Bob?' });
-    expect(question).toHaveTextContent('You will not see each other any more. Running duels between you two end. Bob is not told.');
+    expect(question).toHaveTextContent('You will not see each other any more. Running duels between you two end. Bob gets no message about it.');
     await app.user.click(within(question).getByRole('button', { name: 'Keep Bob' }));
     expect(removed.bodies).toEqual([]);
     expect(within(list('Your friends')).getAllByRole('listitem')).toHaveLength(2);

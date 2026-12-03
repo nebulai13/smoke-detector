@@ -314,9 +314,13 @@ describe('duels', () => {
     expect(asked.bodies).toEqual([{ duelId: id(1) }]);
     const rows = within(days).getAllByRole('row');
     expect(within(rows[0] as HTMLElement).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Day', 'You', 'Bob']);
-    expect(within(rows[1] as HTMLElement).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['1', 'Smoke-free', 'Under']);
-    expect(within(rows[2] as HTMLElement).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['2', 'Well under', 'Not final yet']);
-    expect(within(rows[3] as HTMLElement).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['3', 'Still open', 'Not final yet']);
+    // The day names its row, for a screen reader that reads a cell with its headers.
+    expect(within(rows[1] as HTMLElement).getByRole('rowheader')).toHaveTextContent('1');
+    expect(within(rows[1] as HTMLElement).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['Smoke-free', 'Under']);
+    expect(within(rows[2] as HTMLElement).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['Well under', 'Not final yet']);
+    expect(within(rows[3] as HTMLElement).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['Still open', 'Not final yet']);
+    // The button was disabled while the days were loaded: the focus is back on it, not lost.
+    expect(show).toHaveFocus();
 
     await app.user.click(show);
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
@@ -329,7 +333,7 @@ describe('duels', () => {
     await app.user.click(screen.getByRole('button', { name: 'Show the days of the duel with Bob' }));
 
     const cells = within(await screen.findByRole('table')).getAllByRole('cell');
-    expect(cells.map((cell) => cell.textContent)).toEqual(['1', 'Not under', 'Not under']);
+    expect(cells.map((cell) => cell.textContent)).toEqual(['Not under', 'Not under']);
   });
 
   it.each([
@@ -423,5 +427,32 @@ describe('duels', () => {
     expect(item).toHaveTextContent('Du: 40 % weniger');
     expect(item).toHaveTextContent('Du liegst vorn.');
     expect(screen.getByRole('button', { name: 'Duell mit Carol annehmen' })).toBeInTheDocument();
+    // What is written on a button is part of its name (for somebody who speaks to the device).
+    expect(screen.getByRole('button', { name: 'Tage zeigen: Duell mit Bob' })).toHaveTextContent('Tage zeigen');
+  });
+
+  it('NFR-09: while one answer is on its way, no other action can be started and dropped', async () => {
+    const { app } = await open([duel(1), duel(2, { opponent: CAROL }), duel(3, { challenger: true, opponent: DAVE })]);
+    let release: () => void = () => undefined;
+    server.use(
+      http.post(`${BASE}/duels/decline`, async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    await app.user.click(screen.getByRole('button', { name: 'Decline the duel with Bob' }));
+
+    for (const name of ['Accept the duel with Carol', 'Decline the duel with Carol', 'Take back the challenge to Dave', 'Challenge']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+    }
+    release();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Accept the duel with Carol' })).toBeEnabled();
+    });
+    expect(screen.getByRole('button', { name: 'Challenge' })).toBeEnabled();
   });
 });
