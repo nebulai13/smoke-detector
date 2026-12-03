@@ -41,7 +41,7 @@ final class HealthWithCronHeartbeatTest extends HttpTestCase
     public function test_before_the_first_cron_run_the_heartbeat_is_null(): void
     {
         self::assertSame(
-            ['status' => 'ok', 'version' => 'test-release', 'cronLastRunAt' => null],
+            ['status' => 'ok', 'version' => 'test-release', 'cronLastRunAt' => null, 'push' => ['ios' => false, 'android' => false, 'web' => false]],
             $this->call('GET', '/health')->json(),
         );
     }
@@ -56,7 +56,7 @@ final class HealthWithCronHeartbeatTest extends HttpTestCase
 
         self::assertSame(200, $response->status());
         self::assertSame(
-            ['status' => 'ok', 'version' => 'test-release', 'cronLastRunAt' => '2026-11-17T12:01:05+00:00'],
+            ['status' => 'ok', 'version' => 'test-release', 'cronLastRunAt' => '2026-11-17T12:01:05+00:00', 'push' => ['ios' => false, 'android' => false, 'web' => false]],
             $response->json(),
         );
 

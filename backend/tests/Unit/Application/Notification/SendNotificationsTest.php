@@ -104,6 +104,8 @@ final class SendNotificationsTest extends TestCase
             'about Bob',
             // What the app opens: ids, nothing else (FR-NOTIF-04).
             ['friendId' => TestData::uuid(9), 'duelId' => TestData::uuid(700)],
+            // Until when it is worth delivering: a push service keeps it no longer for a device that is off.
+            TestData::time('2026-11-18 12:00:00'),
         );
         // Each device by the sender of its platform, and nobody else's device.
         self::assertEquals([['token' => self::PHONE, 'message' => $message]], $this->fcm->attempts);
@@ -123,7 +125,7 @@ final class SendNotificationsTest extends TestCase
         self::assertEquals(new NotificationSendReport(sent: 1), $this->sender()->execute());
 
         self::assertEquals(
-            new PushMessage(TestData::uuid(10), NotificationType::BadgeEarned, 'badge_earned [en]', 'about nobody', []),
+            new PushMessage(TestData::uuid(10), NotificationType::BadgeEarned, 'badge_earned [en]', 'about nobody', [], TestData::time('2026-11-18 12:00:00')),
             $this->fcm->attempts[0]['message'],
         );
     }

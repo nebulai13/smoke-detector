@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 use SmokeDetector\Application\Health\CheckHealth;
 use SmokeDetector\Application\Health\CronHeartbeat;
 use SmokeDetector\Application\Health\DatabaseProbe;
+use SmokeDetector\Domain\Notification\DevicePlatform;
 use SmokeDetector\Tests\Support\SettingsFixture;
 use SmokeDetector\Tests\Support\TestData;
 
@@ -36,7 +37,7 @@ final class CheckHealthTest extends TestCase
     public function test_the_version_is_the_release_of_the_settings(): void
     {
         // The release alone is handed in, not the settings with every secret in them.
-        $checkHealth = new CheckHealth(self::probe(true), self::heartbeat(null), SettingsFixture::settings(['release' => '32ce3f8ed5ea'])->release);
+        $checkHealth = new CheckHealth(self::probe(true), self::heartbeat(null), SettingsFixture::settings(['release' => '32ce3f8ed5ea'])->release, []);
 
         self::assertSame('32ce3f8ed5ea', $checkHealth->execute()->version);
     }
@@ -69,9 +70,18 @@ final class CheckHealthTest extends TestCase
         self::assertEquals($lastRun, $this->checkHealth(databaseReachable: false, cronLastRunAt: $lastRun)->execute()->cronLastRunAt);
     }
 
+    public function test_FR_NOTIF_01_the_platforms_with_push_credentials_are_reported_also_when_the_database_is_down(): void
+    {
+        // The names alone are handed in, not the credentials.
+        $checkHealth = new CheckHealth(self::probe(false), self::heartbeat(null), 'test-release', [DevicePlatform::Web, DevicePlatform::Ios]);
+
+        self::assertSame([DevicePlatform::Web, DevicePlatform::Ios], $checkHealth->execute()->pushPlatforms);
+        self::assertSame([], $this->checkHealth(databaseReachable: true)->execute()->pushPlatforms);
+    }
+
     private function checkHealth(bool $databaseReachable, ?DateTimeImmutable $cronLastRunAt = null): CheckHealth
     {
-        return new CheckHealth(self::probe($databaseReachable), self::heartbeat($cronLastRunAt), SettingsFixture::settings()->release);
+        return new CheckHealth(self::probe($databaseReachable), self::heartbeat($cronLastRunAt), SettingsFixture::settings()->release, []);
     }
 
     private static function heartbeat(?DateTimeImmutable $lastBeat): CronHeartbeat

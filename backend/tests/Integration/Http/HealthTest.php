@@ -21,7 +21,8 @@ final class HealthTest extends HttpTestCase
         self::assertSame(200, $response->status());
         self::assertSame('application/json', $response->header('Content-Type'));
         self::assertSame(
-            ['status' => 'ok', 'version' => $this->settings()->release, 'cronLastRunAt' => null],
+            // No platform has push credentials in the tests.
+            ['status' => 'ok', 'version' => $this->settings()->release, 'cronLastRunAt' => null, 'push' => ['ios' => false, 'android' => false, 'web' => false]],
             $response->json(),
         );
         self::assertSame('test-release', $this->settings()->release);

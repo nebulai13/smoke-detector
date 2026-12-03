@@ -16,6 +16,8 @@ use SmokeDetector\Application\TransactionRunner;
  *
  * - Friends only: an open request, a removed friend and a blocked user are not in it. An entry whose
  *   account is gone is left out.
+ * - A friend who switched the feed off is in nobody's feed but their own, and is named as the
+ *   opponent of a duel only to that friend and to the user whose entry it is.
  * - A health milestone of a friend is shown as far as that friend's setting allows now; the own ones
  *   always.
  * - The opponent of a duel is named only to that user and to friends of that user.

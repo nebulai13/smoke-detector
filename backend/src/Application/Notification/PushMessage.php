@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SmokeDetector\Application\Notification;
 
+use DateTimeImmutable;
+
 /**
  * What a push service delivers to one device (HLD §4.15 "Sending" and "Payloads"; SRS FR-NOTIF-04): the
  * text, the type and the ids the app opens. Never a count, a limit, a time of a log or a health milestone
@@ -25,6 +27,12 @@ final readonly class PushMessage
         public string $title,
         public string $body,
         public array $params,
+        /**
+         * The notification's expires_at: until when it is worth delivering. A sender tells the push
+         * service (APNs `apns-expiration`, FCM `ttl`, the Web Push `TTL` header), which then keeps it no
+         * longer for a device that is off.
+         */
+        public DateTimeImmutable $expiresAt,
     ) {
     }
 }
