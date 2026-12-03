@@ -15,12 +15,13 @@ import { Page } from '@/ui/Page';
 import { LogButtons } from './dashboard/LogButtons';
 import { LogoutQuestion } from './dashboard/LogoutQuestion';
 import { Celebration, Rejections } from './dashboard/Notes';
+import { Nudges } from './dashboard/Nudges';
 import { OpenDays } from './dashboard/OpenDays';
 import { ProgressPanel } from './dashboard/ProgressPanel';
 import { TodayCount } from './dashboard/TodayCount';
 
 // The dashboard (FR-LOG-01 to FR-LOG-07, FR-GAME-06; HLD §6.2): today's count against the limit, one click to log,
-// the check-in, and the progress. Logging works without a connection; everything else needs the server.
+// the check-in, who nudged the user to check in (FR-SOC-03), and the progress. Logging works without a connection; everything else needs the server.
 
 export function DashboardScreen() {
   const { t } = useTranslation();
@@ -155,6 +156,7 @@ export function DashboardScreen() {
           });
         }}
       />
+      {day.loadError === null ? <Nudges nudgedBy={day.nudgedBy} /> : null}
       {today === null || day.loadError !== null ? null : today.checkedIn ? (
         <p className="checked-in">{t('dashboard.checkedIn')}</p>
       ) : (

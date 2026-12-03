@@ -467,6 +467,27 @@ select.field__input {
   font-weight: 700;
 }
 
+/* Who nudged the user today: a quiet card above the check-in, like "Still open". */
+.nudges {
+  padding: 16px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+}
+
+.nudges > .section-title {
+  margin-top: 0;
+}
+
+.nudges__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .open-days,
 .progress {
   padding: 20px var(--space);
@@ -684,6 +705,22 @@ select.field__input {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* The sentence in place of the nudge button: it takes the focus, so its ring is drawn as on a heading. */
+.person__note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.person__note:focus {
+  outline: none;
+}
+
+.person__note:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .invite__code {
@@ -975,4 +1012,51 @@ select.field__input {
   .page__header {
     padding-top: 48px;
   }
+}
+
+/* The feed screen (src/screens/FeedScreen.tsx): one card per entry, the sentence first, then the reactions. */
+
+.feed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feed-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+}
+
+.feed-entry__text {
+  margin: 0;
+  font-weight: 700;
+}
+
+/* The three reactions side by side; on a narrow phone they wrap. */
+.feed-entry__react .toggle {
+  flex: 1 1 0;
+  white-space: nowrap;
+}
+
+.feed-entry__reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-soft);
+}
+
+/* Empty, the live region of an entry takes no room, but stays in the page (hidden, it might not be read out). */
+.feed-entry > .live:empty {
+  margin-top: -10px;
 }

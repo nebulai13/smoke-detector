@@ -10,7 +10,7 @@ import { addDays } from './dates';
 import { isProblem } from './problems';
 
 // The state of the dashboard (HLD §6.2 "Counting"): today's day and the progress from the server, the logs of this
-// visit that the server has not counted yet, the outbox, and the check-in.
+// visit that the server has not counted yet, the outbox, the check-in, and who nudged the user today.
 //
 // A log counts at once (optimistic): it is added on top of the server's day until the server has it. When a sync
 // has emptied the outbox, everything written before is in the server's count, and the day the sync answered with
@@ -21,6 +21,7 @@ import { isProblem } from './problems';
 export type Day = components['schemas']['Day'];
 export type Progress = components['schemas']['Progress'];
 export type DayEvent = components['schemas']['DayEvent'];
+export type PublicUser = components['schemas']['PublicUser'];
 
 /** A change of the count that the server's day does not hold yet. `written`: it is in the outbox (or gone from it). */
 interface Unsettled {
@@ -49,6 +50,8 @@ export interface Today {
   rejections: Rejected[];
   /** The earlier days (the two before today) that are open and not checked in. */
   openDays: Day[];
+  /** Who nudged the user today, the first one first (FR-SOC-03); none once today is checked in. */
+  nudgedBy: PublicUser[];
   canUndo: boolean;
   log: (productType: ProductType) => Promise<void>;
   undo: () => Promise<void>;
@@ -76,6 +79,7 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
   const [pending, setPending] = useState(0);
   const [rejections, setRejections] = useState<Rejected[]>([]);
   const [earlier, setEarlier] = useState<Day[]>([]);
+  const [nudges, setNudges] = useState<PublicUser[]>([]);
   const [lastLog, setLastLog] = useState<LastLog | null>(null);
   const unsettled = useRef(new Map<string, Unsettled>());
   const [, changed] = useReducer((version: number) => version + 1, 0);
@@ -124,6 +128,23 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
       }
     }
   }, [api, takeDay]);
+
+  // The number of the newest question for the nudges: only its answer is shown.
+  const nudgesAsked = useRef(0);
+
+  /** Who nudged the user today. Silent on failure: a nudge is a hint, and the dashboard works without it. */
+  const loadNudges = useCallback(async () => {
+    nudgesAsked.current += 1;
+    const number = nudgesAsked.current;
+    try {
+      const answer = await api.GET('/nudges');
+      if (alive.current && number === nudgesAsked.current) {
+        setNudges(answer.nudges.map((nudge) => nudge.user));
+      }
+    } catch {
+      // What was shown stays; nothing is said.
+    }
+  }, [api]);
 
   const refreshRejections = useCallback(async (book: Logbook) => {
     const refused = await book.rejections();
@@ -226,12 +247,14 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
   useEffect(() => {
     alive.current = true;
     void loadDashboard();
+    void loadNudges();
     void openLogbook().then(refreshRejections, () => undefined);
     const stop = startAutoSync({ sync: syncNow });
-    // Another device may have logged meanwhile: coming back to the app loads the day again.
+    // Another device may have logged meanwhile, or a friend nudged: coming back to the app loads both again.
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         void loadDashboard();
+        void loadNudges();
       }
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -241,7 +264,7 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
       stop();
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [openLogbook, loadDashboard, refreshRejections, syncNow]);
+  }, [openLogbook, loadDashboard, loadNudges, refreshRejections, syncNow]);
 
   // The two days before the server's today, by the date string alone (never the device's clock). Silent on failure.
   const todayDate = server?.date;
@@ -393,6 +416,9 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
     pending,
     rejections,
     openDays: earlier.filter((day) => day.status === 'provisional' && !day.checkedIn && day.date !== server?.date),
+    // A nudge is about today's check-in: once the day shown is checked in, there is nothing to nudge about, whatever an
+    // earlier answer said (the server's list is empty then too).
+    nudgedBy: today === null || today.checkedIn ? [] : nudges,
     canUndo: lastLog !== null,
     log,
     undo,

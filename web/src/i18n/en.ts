@@ -117,6 +117,8 @@ export const en = {
     checkInYesterday: 'Check in yesterday',
     checkInDay: 'Check in {{day}}',
     ok: 'OK',
+    nudgesTitle: 'Nudges',
+    nudgedBy: '{{name}} nudged you to check in.',
   },
   // What a check-in gives (`DayEventType`). A type that is not here is left out.
   event: {
@@ -161,6 +163,7 @@ export const en = {
     friends: 'Friends',
     duels: 'Duels',
     leagues: 'Leagues',
+    feed: 'Feed',
   },
   // A percentage has a non-breaking space before the sign ("40 %"): the number and its sign stay on one line.
   duels: {
@@ -356,6 +359,11 @@ export const en = {
     unblock: 'Unblock',
     unblockName: 'Unblock {{name}}',
     unblocked: '{{name}} is not blocked any more.',
+    // A nudge is never said to have arrived: the server does not tell, on purpose (FR-SOC-03).
+    nudge: 'Nudge',
+    nudgeName: 'Nudge {{name}}',
+    nudged: 'Nudge sent to {{name}}. {{name}} sees it only on a day without a check-in.',
+    alreadyNudged: 'You nudged {{name}} today already.',
     problem: {
       inviteNotFound: 'Nobody you can ask has this code. Is it typed right? It may also have been replaced by a new one.',
       ownInvite: 'That is your own code.',
@@ -364,6 +372,85 @@ export const en = {
       friendGone: '{{name}} is not among your friends any more.',
       requestGone: 'This request is not there any more.',
       blockGone: '{{name}} is not blocked any more.',
+    },
+  },
+  // The feed (FR-SOC-01, FR-SOC-02). An entry has no time, on purpose (FR-FRND-03).
+  feed: {
+    title: 'Feed',
+    list: 'What you and your friends reached',
+    empty: 'Nothing here yet. What you and your friends reach shows up here.',
+    loadFailed: 'The feed could not be loaded.',
+    levelUp: '{{name}} reached level {{level, number}}.',
+    levelUpMine: 'You reached level {{level, number}}.',
+    badge: '{{name}} earned the badge “{{badge}}”.',
+    badgeMine: 'You earned the badge “{{badge}}”.',
+    duelWon: '{{name}} won a duel against {{opponent}}.',
+    duelWonMine: 'You won a duel against {{opponent}}.',
+    duelWonAnonymous: '{{name}} won a duel.',
+    duelWonAnonymousMine: 'You won a duel.',
+    duelDraw: '{{name}} and {{opponent}} drew a duel.',
+    duelDrawMine: 'You and {{opponent}} drew a duel.',
+    duelDrawAnonymous: '{{name}} drew a duel.',
+    duelDrawAnonymousMine: 'You drew a duel.',
+    milestone: '{{name}} reached a health milestone: {{milestone}}.',
+    milestoneMine: 'You reached a health milestone: {{milestone}}.',
+    yourReaction: 'Your reaction',
+    reactions: 'Reactions',
+    // The names of the reactions of the contract (`ReactionKey`); the screen shows each with its emoji.
+    reaction: {
+      cheer: 'Cheer',
+      strong: 'Strong',
+      keep_going: 'Keep going',
+    },
+    // Who reacted to an entry of the user's own.
+    reacted: {
+      cheer: '{{name}} cheers',
+      strong: '{{name}} says stay strong',
+      keep_going: '{{name}} says keep going',
+    },
+    earned: '+{{xp, number}} XP for your reaction.',
+    problem: {
+      entryGone: 'This entry is not in your feed any more.',
+      ownEntry: 'You cannot react to an entry of your own.',
+    },
+  },
+  // Reactions and nudges together (FR-SOC-04).
+  social: {
+    limit: 'That was the last reaction or nudge for today. Tomorrow there are new ones.',
+  },
+  // The names of the badges of the contract (`BadgeKey`), for the feed and the screens that list badges.
+  badges: {
+    name: {
+      first_check_in: 'First check-in',
+      first_smoke_free_day: 'First smoke-free day',
+      check_in_streak_7: '7-day check-in streak',
+      check_in_streak_30: '30-day check-in streak',
+      check_in_streak_100: '100-day check-in streak',
+      check_in_streak_365: '365-day check-in streak',
+      under_limit_streak_7: '7 days under the limit',
+      under_limit_streak_30: '30 days under the limit',
+      limit_halved: 'Limit halved',
+      target_reached: 'Target reached',
+      first_duel_won: 'First duel won',
+      five_duels_won: 'Five duels won',
+      league_champion_week: 'League champion of the week',
+      league_champion_month: 'League champion of the month',
+      league_champion_quarter: 'League champion of the quarter',
+      league_champion_half_year: 'League champion of the half-year',
+      cheerleader: 'Cheerleader',
+    },
+  },
+  // The health milestones of the contract (`HealthMilestoneKey`), by the time since the last session.
+  milestones: {
+    name: {
+      heart_rate: '20 minutes since the last session',
+      carbon_monoxide: '12 hours since the last session',
+      circulation: '2 weeks since the last session',
+      breathing: '30 days since the last session',
+      heart_disease_halved: '1 year since the last session',
+      stroke: '5 years since the last session',
+      lung_cancer_halved: '10 years since the last session',
+      heart_disease_gone: '15 years since the last session',
     },
   },
   logout: {

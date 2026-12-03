@@ -4,21 +4,21 @@ import { useTranslation } from 'react-i18next';
 import { useAccount, useServices } from '@/app/context';
 import { useBusy, useFocusWhenFree } from '@/app/hooks';
 import { useInvites } from '@/app/invite';
-import { explain, explainFriends, isProblem, isStaleFriends } from '@/app/problems';
-import { byName, useFriends, without, type PublicUser } from '@/app/useFriends';
+import { explain, explainFriends, explainNudge, isProblem, isStaleFriends } from '@/app/problems';
+import { byName, useFriends, without, type Friend, type PublicUser } from '@/app/useFriends';
 import { Button } from '@/ui/Button';
 import { Alert, LiveStatus } from '@/ui/Notice';
 import { LoadingPage, Page } from '@/ui/Page';
 import { Question } from '@/ui/Question';
 
 import { AddFriend, type SendOutcome } from './friends/AddFriend';
-import { FriendList } from './friends/FriendList';
+import { FriendList, type Nudged } from './friends/FriendList';
 import { InvitePanel } from './friends/InvitePanel';
 import { BlockedList, IncomingRequests, OutgoingRequests } from './friends/Requests';
 
 // Friends (FR-FRND-01 to FR-FRND-04; HLD §4.7, §6.2 "The friends screen"): the friends and what they see of each
 // other, the requests in both directions, the user's invite code, adding somebody by their code, removing and
-// blocking. An invite link that was opened (`/invite#<code>`, held by the shell) is answered here, once.
+// blocking, nudging a friend to check in (FR-SOC-03). An invite link that was opened (`/invite#<code>`, held by the shell) is answered here, once.
 //
 // Every request about another user names them in its body, never in its URL (HLD §4.7). Words come from the app
 // (`explainFriends`), never from the server.
@@ -43,6 +43,9 @@ export function FriendsScreen() {
   // sent can be put there (the address does not have it any more). It goes with the screen: another account gets a
   // screen of its own (AccountGate).
   const [code, setCode] = useState('');
+  // The friends nudged in this visit of the screen. Not kept anywhere else: loaded anew, the screen offers the nudge
+  // again, and the server answers `already_nudged` to a second one of the same day.
+  const [nudged, setNudged] = useState<ReadonlyMap<string, Nudged>>(() => new Map());
   const acting = useBusy();
   const locked = acting.busy;
   const focusWhenFree = useFocusWhenFree(acting.busy);
@@ -174,6 +177,32 @@ export function FriendsScreen() {
     });
   }
 
+  /** Nudges a friend (FR-SOC-03). Taken or not, the answer says nothing about whether the friend will see it. */
+  async function nudge(friend: Friend) {
+    const { userId, displayName: name } = friend.user;
+    const done = (outcome: Nudged) => {
+      // The sentence that takes the place of the button takes the focus too (FriendList).
+      setNudged((before) => new Map(before).set(userId, outcome));
+    };
+    await act(`nudge:${userId}`, async () => {
+      try {
+        await api.POST('/friends/nudge', { body: { userId } });
+        done('sent');
+      } catch (error) {
+        if (isProblem(error, 'already_nudged')) {
+          done('already');
+
+          return;
+        }
+        // At the daily limit (or without a connection) the button stays, to be tried again.
+        setMessage(explainNudge(error, t, name));
+        if (isStaleFriends(error)) {
+          await friends.load();
+        }
+      }
+    });
+  }
+
   async function remove(user: PublicUser) {
     const name = user.displayName;
     await act(`remove:${user.userId}`, async () => {
@@ -282,6 +311,8 @@ export function FriendsScreen() {
             friends={lists.overview.friends}
             working={working}
             locked={locked}
+            nudged={nudged}
+            onNudge={(friend) => void nudge(friend)}
             onRemove={(friend, event) => {
               ask({ kind: 'remove', user: friend.user }, event);
             }}

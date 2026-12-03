@@ -5,6 +5,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { createI18n, type Language } from '@/i18n';
 import { DashboardScreen } from '@/screens/DashboardScreen';
 import { DuelsScreen } from '@/screens/DuelsScreen';
+import { FeedScreen } from '@/screens/FeedScreen';
 import { FriendsScreen } from '@/screens/FriendsScreen';
 import { ForgotPasswordScreen } from '@/screens/ForgotPasswordScreen';
 import { LeaguesScreen } from '@/screens/LeaguesScreen';
@@ -236,6 +237,7 @@ function AppRoutes() {
           <Route path="/friends" element={<FriendsScreen />} />
           <Route path="/duels" element={<DuelsScreen />} />
           <Route path="/leagues" element={<LeaguesScreen />} />
+          <Route path="/feed" element={<FeedScreen />} />
         </Route>
         <Route path="/onboarding" element={<OnboardingScreen />} />
       </Route>
