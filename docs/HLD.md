@@ -2275,23 +2275,36 @@ written by hand (no Workbox) and stays small. Plain TypeScript in `web/src/pwa/`
 |---|---|
 | `strategy.ts` | Which requests the worker answers: `routeOf(request, scope, files)` is `shell` (a page), `file` (a file of this version) or `network` (left to the browser). The cache of a version is `cacheNameOf(version)` |
 | `worker.ts` | `install`, `activate` and `answer`, with the scope, the version, the list of files, `fetch` and the caches passed in (`WorkerWorld`), so they are tested under Vitest |
-| `sw/sw.ts` | The glue: the browser's `install`, `activate` and `fetch` events call `worker.ts` with the real caches and `fetch`. It has its own `tsconfig.json` (the types of a worker, not of a page); `npm run typecheck` checks both |
-| `build.ts`, `plugin.ts` | A Vite plugin (build only) bundles `sw/sw.ts` into one classic script and writes `sw.js` at the root of `dist/`, with the list of the build's files in front of it (`precacheOf`: everything except source maps and `sw.js`) and the version, a hash of the sorted list (`workerSource`) |
-| `register.ts` | Registers `sw.js` from `main.tsx`: only in a production build, only when the browser has service workers, after the page has loaded, with `updateViaCache: 'none'`; a failure is silent (the app works as before, only not offline). The dev server and the tests have no worker |
+| `sw/sw.ts` | The glue: the browser's `install`, `activate` and `fetch` events call `worker.ts` with the real caches and `fetch`. Anything thrown or rejected while answering falls back to the browser's own `fetch(event.request)`; keeping a page or filling the cache again is handed to `event.waitUntil` and does not hold back the answer. The worker's own fetches send no credentials. It has its own `tsconfig.json` (the types of a worker, not of a page); `npm run typecheck` checks both |
+| `build.ts`, `plugin.ts` | A Vite plugin (build only) bundles `sw/sw.ts` into one classic script and writes `sw.js` at the root of `dist/`, with the list of the build's files in front of it (`precacheOf`: everything except source maps, `sw.js` and names beginning with a dot such as `.htaccess`) and the version (`versionOf`: a hash of the worker's code and of every file's name and bytes, as written to `dist/`). The same build gives a byte-identical `sw.js`. The plugin fails the build if `dist/assets/` has more than one `.js` file (see "How a version replaces another") |
+| `register.ts` | Registers `sw.js` from `main.tsx`: only in a production build, only when the browser has service workers, after the page has loaded, with `updateViaCache: 'none'`. When the app comes back to the front it asks the browser to look for a new `sw.js` (`registration.update()`), at most once an hour. Failures are silent (the app works as before, only not offline). The dev server and the tests have no worker |
 
 **What is kept.** Only the files of the build: `index.html`, `assets/`, the manifest and the icons, in one cache
-per version (`smoke-detector-app-<version>`).
+per version (`smoke-detector-app-<version>`). The cache is a favour, never a condition: a cache that cannot be
+read counts as empty, and one that cannot be written (the storage is full) changes nothing for the answer.
 
-- Installing fetches every file of the list, or fails as a whole: a half app is never served. It also fails
-  when the server's `index.html` names a built file that is not in the list (the server already has a newer
-  build); the browser tries again later.
-- A file of the app is answered from the cache, and from the network only if the cache lost it.
-- A page (a navigation) is answered with the app's `index.html`, never with its own address. With a
-  connection the network's `index.html` is shown and, when it is good, kept in place of the old one; without
-  one, or when the server answers badly, the kept one is shown. "Good" means a success, not redirected, HTML,
-  and naming only built files of this version: an error page, a portal of a hotel network or an `index.html`
-  of a newer build is never kept over a good one.
+- Installing fetches every file of the list and checks every answer: a failure status, a redirect, an HTML
+  answer where a script, a style sheet, the manifest or an image belongs (a server that answers a missing file
+  with the app's page), or an `index.html` that is not **this build's page** fails the install. This build's
+  page is a positive check: an HTML success, not redirected, that names at least one script of this version's
+  list and no built file (below `assets/`) that is not in it. Everything is checked before anything is kept,
+  and `index.html` is kept last; if keeping fails half way, the version's cache is removed again. A failed
+  install leaves the running version in charge; the browser tries again at its next update check.
+- A file of the app is answered from the cache, and from the network if the cache lost it or cannot be read.
+- A page (a navigation) is answered with the app's `index.html`, never with its own address. With a connection:
+  this build's page from the network is shown and replaces the kept one. If no page is kept (the browser threw
+  the cache away, or it was never filled), the whole version is fetched and kept again instead; if that fails,
+  nothing is kept. **A page is never kept without its files.** The page of another build (it names built files
+  this version does not have) gives the kept page, whose files are all on the device. A server error gives the
+  kept page. Any other success (a maintenance page, a hotel portal) is shown as without a worker and never kept.
+  Without a connection the kept page is shown.
+- A navigation to an address whose last segment has a file ending and is not a file of the app (`sw.js`,
+  `robots.txt`) goes to the network: it is a file of the server, not a page of the app. A dot in a folder name
+  does not count.
 - Without a connection and with nothing kept, a page fails as it would without a worker.
+
+What the device has is not always a whole app: when the browser evicts the cache, or storage is full, the
+device may hold some files of a version, or none. It never holds a page without the files that page names.
 
 **What is never kept or answered.** Anything of the API (every request below `api/` of the scope, also a
 navigation to it): personal data stays between the browser and the server. Requests other than `GET`. Other
@@ -2302,33 +2315,58 @@ anywhere it would not go without a worker (the network is asked for `index.html`
 it; the registration uses Vite's `base` (`import.meta.env.BASE_URL`). The manifest's `start_url` and `scope`
 are `.`.
 
-**How a version replaces another.** A build with other files has another list, so another version and a
-`sw.js` that differs; the browser installs it next to the running one, into a cache of its own. It waits until
-no page of the app is open any more and takes over at the next start of the app; activating then removes the
-caches of older versions of this app (and nothing else). There is no `skipWaiting()` and no `clients.claim()`:
-either could give a running page files of two builds. The price is that an update shows one start later.
+**How a version replaces another.** Any change to a file of the build or to the worker's code gives another
+version and a `sw.js` that differs. The browser installs it into a cache of its own. As soon as the install is
+complete the new version takes over (`skipWaiting()`, then `clients.claim()`): the next navigation of every
+open page is answered by it, and activating removes the caches of older versions of this app (and nothing
+else). A page that is already open keeps running the code it loaded until its next navigation or reload;
+nothing reloads it.
+
+Taking over at once (instead of waiting until no page of the app is open) is a decision: a waiting version
+cannot repair a running one that is broken, and an installed app is rarely closed completely. It is safe
+**only because the app is one script and one style sheet with no parts loaded later** (no dynamic `import()`,
+no split chunks, no fonts or images fetched from `assets/` by the style sheet): a running page needs nothing
+more from the old cache. The plugin fails the build if `dist/assets/` ever has more than one `.js` file, so the
+condition cannot silently stop being true. Whoever adds a part loaded later must change this rule first.
+
+**How a device gets out of a bad state.**
+
+- *Storage full:* keeping fails, answering does not; pages and files come from the network. An install that
+  cannot keep its files fails and the running version stays.
+- *Cache thrown away by the browser:* files come from the network; the next page with a connection fetches and
+  keeps the whole version again.
+- *A broken deploy* (missing files, a page answered where a file should be, a maintenance page): the new
+  version's install fails, the running version stays and keeps showing its own page. Once the deploy is
+  repaired, the next update check (a navigation, or the app coming back to the front, at most once an hour)
+  installs the repaired version, which takes over at once.
+- *A broken worker:* anything thrown while answering falls back to the browser's own `fetch`. A fixed `sw.js`
+  is fetched past the HTTP cache (`updateViaCache: 'none'`) and takes over as soon as it is installed. As a
+  last resort, a `sw.js` that only unregisters itself can be deployed.
 
 **Installing.** `web/public/manifest.webmanifest` (name "Smoke Detector", short name "Smoke Detect",
 `display: standalone`, the brand's `--air` as the theme colour, `--cloud` as background) and two icons,
 192 and 512 pixels. The icons are **placeholders** (a light circle on the brand's green) until the artwork of
-Dex exists (`BRAND.md`, "App icon"). `index.html` links the manifest and names the theme colour.
+Dex exists (`BRAND.md`, "App icon"). `index.html` links the manifest and names two theme colours, `--air` of
+light and of dark mode, one per colour scheme.
 
-**For deployment** (a setting of the web server, not part of this change): `sw.js` and `index.html` must not
-be cached for long by the server or a proxy (`Cache-Control: no-cache` for both); the files in `assets/` can
-be cached for a long time, their names change with their content. The registration already asks the browser
-not to use its HTTP cache for `sw.js`.
+**For deployment** (settings of the web server, not part of this change):
+
+- A missing file must be answered with **404**, never with the app's page (no "fallback to `index.html`" for
+  addresses with a file ending). A page where a file belongs makes every install fail.
+- `index.html` must not be redirected (for example to `/`): a redirected answer is never kept.
+- `sw.js` and `index.html` must not be cached for long by the server or a proxy (`Cache-Control: no-cache` for
+  both). The files in `assets/` can be cached for a long time; their names change with their content. The
+  registration already asks the browser not to use its HTTP cache for `sw.js`.
 
 **Not built yet.**
 
+- A hint "an update is available" with a button to take it at once (today an open page gets the new version at
+  its next navigation or reload).
+- Starting the app without a connection: opening offline loads the app, but the shell restores the session
+  from the server first (§6.2, "The shell"); without a connection it says so and offers "Try again". Logging
+  after a start without a connection needs the shell to start from what the device knows.
 - Web Push in the browser (the worker has no `push` handler yet).
 - Artwork for the icons (see above), and an `apple-touch-icon`.
-- A hint "an update is available" with a button to take it at once.
-- The version is a hash of the file names, not of their content. The built files carry a hash of their content
-  in their names, but the manifest and the icons do not: a change only to them reaches devices with the next
-  build that changes another file.
-- Opening offline loads the app, but the shell restores the session from the server first (§6.2, "The
-  shell"); without a connection it says so and offers "Try again". Logging after a start without a connection
-  needs the shell to start from what the device knows.
 
 ---
 

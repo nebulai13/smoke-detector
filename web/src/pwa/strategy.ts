@@ -4,7 +4,7 @@
 /** Every cache of this app starts with this, so that activating removes only caches of this app. */
 export const CACHE_PREFIX = 'smoke-detector-app-';
 
-/** The page of the app. Every navigation is answered with it: the app finds its screen from the address. */
+/** The page of the app. A navigation to a page of the app is answered with it: the app finds its screen from the address. */
 export const SHELL_FILE = 'index.html';
 
 /** The requests below this folder of the scope belong to the server's API and are never touched. */
@@ -38,6 +38,13 @@ export function pathInScope(url: URL, scope: string): string | null {
   return url.pathname.slice(base.pathname.length);
 }
 
+/** Whether the last segment of a path has a file ending ("robots.txt"); a dot in a folder ("v1.2/") does not count. */
+function namesAFile(path: string): boolean {
+  const last = path.slice(path.lastIndexOf('/') + 1);
+
+  return /\.[a-z0-9]+$/i.test(last);
+}
+
 export function routeOf(request: AskedFor, scope: string, files: readonly string[]): Route {
   // Only reading is answered from the device; a form that is sent, or a change, always goes to the server.
   if (request.method !== 'GET') {
@@ -49,9 +56,11 @@ export function routeOf(request: AskedFor, scope: string, files: readonly string
   if (path === null || path === API_FOLDER || path.startsWith(`${API_FOLDER}/`)) {
     return 'network';
   }
-  // A file of the app opened in a tab (an icon, say) is that file; any other page is the app.
+  // A file of the app opened in a tab (an icon, say) is that file; any other page is the app, except an
+  // address that names a file the app does not have (sw.js, robots.txt, a download of the server): answered
+  // with the app, it would be a blank screen of the router instead of the file or the server's 404.
   if (request.mode === 'navigate' && (path === SHELL_FILE || !files.includes(path))) {
-    return 'shell';
+    return path !== SHELL_FILE && namesAFile(path) ? 'network' : 'shell';
   }
   // The build never asks for its files with a query; such an address is not one of the kept files.
   if (url.search === '' && files.includes(path)) {

@@ -10,9 +10,11 @@
          (the contract's note "Mail links"; HLD §6.2). -->
     <meta name="referrer" content="no-referrer" />
     <title>Smoke Detector</title>
-    <!-- Installing the app (HLD §6.3). The colour is --air of the brand (ui/tokens.css). -->
+    <!-- Installing the app (HLD §6.3). The colours are --air of the brand (ui/tokens.css), in light and in dark
+         mode, so that the browser's frame follows the app's colour scheme. -->
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#12a07c" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#12a07c" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#3dd4ac" />
   </head>
   <body>
     <div id="root"></div>

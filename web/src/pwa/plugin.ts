@@ -1,11 +1,11 @@
 // The Vite plugin that writes sw.js at the root of the build output (HLD §6.3). It runs at build time in
 // Node, never in the browser: vite.config.ts imports it, the app does not.
 
-import { readdir, writeFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { build, type Plugin } from 'vite';
 
-import { WORKER_FILE, precacheOf, workerSource } from './build.js';
+import { WORKER_FILE, precacheOf, versionOf, workerSource, type FileContent } from './build.js';
 
 /** Every file below a folder, as paths relative to it with "/" (the form of an address). */
 async function filesIn(folder: string): Promise<string[]> {
@@ -40,6 +40,24 @@ async function bundledWorker(root: string): Promise<string> {
   throw new Error('The service worker could not be bundled');
 }
 
+/**
+ * The condition that makes taking over at once safe (sw/sw.ts, HLD §6.3): the app is one script (and one style
+ * sheet) with no part loaded later, so a running page needs nothing more from the cache of the version it was
+ * loaded from. A second script under assets/ (a dynamic import(), a split chunk) would be such a part: a page of
+ * the old version could ask for it after the new version removed the old cache, and the server no longer has
+ * it. The build stops instead of shipping a worker that can break a running page.
+ */
+function checkOneScript(files: readonly string[]): void {
+  const scripts = files.filter((file) => file.startsWith('assets/') && file.endsWith('.js'));
+  if (scripts.length > 1) {
+    throw new Error(
+      `The service worker takes over a running page at once, which is safe only while the app is one script. ` +
+        `The build has ${String(scripts.length)} scripts under assets/ (${scripts.join(', ')}). ` +
+        `Remove the dynamic import() or chunk splitting, or change the worker's update rule (HLD §6.3) first.`,
+    );
+  }
+}
+
 export function serviceWorker(): Plugin {
   let root = '';
   let outDir = '';
@@ -58,7 +76,14 @@ export function serviceWorker(): Plugin {
         return;
       }
       const files = precacheOf(await filesIn(outDir));
-      await writeFile(join(outDir, WORKER_FILE), workerSource(await bundledWorker(root), files));
+      checkOneScript(files);
+      // The version follows the bytes of every file as written (binary files too) and the worker's code.
+      const contents: Record<string, FileContent> = {};
+      for (const file of files) {
+        contents[file] = new Uint8Array(await readFile(join(outDir, file)));
+      }
+      const code = await bundledWorker(root);
+      await writeFile(join(outDir, WORKER_FILE), workerSource(code, files, versionOf(code, contents)));
     },
   };
 }
