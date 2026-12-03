@@ -2265,6 +2265,71 @@ of its text. The registration also sends the language of the app as `locale` and
 - **No artwork for Dex.** `ui/DexPlaceholder.tsx` stands in for the mascot until the artwork and its moods
   exist.
 
+### 6.3 Web client: opening offline and installing
+
+Slice 5b of step 8 (FR-LOG-02, NFR-03). The outbox (§6.1) lets the app log without a connection; a service
+worker lets the page itself open without one, and a web app manifest makes the app installable. The worker is
+written by hand (no Workbox) and stays small. Plain TypeScript in `web/src/pwa/`:
+
+| Module | What it does |
+|---|---|
+| `strategy.ts` | Which requests the worker answers: `routeOf(request, scope, files)` is `shell` (a page), `file` (a file of this version) or `network` (left to the browser). The cache of a version is `cacheNameOf(version)` |
+| `worker.ts` | `install`, `activate` and `answer`, with the scope, the version, the list of files, `fetch` and the caches passed in (`WorkerWorld`), so they are tested under Vitest |
+| `sw/sw.ts` | The glue: the browser's `install`, `activate` and `fetch` events call `worker.ts` with the real caches and `fetch`. It has its own `tsconfig.json` (the types of a worker, not of a page); `npm run typecheck` checks both |
+| `build.ts`, `plugin.ts` | A Vite plugin (build only) bundles `sw/sw.ts` into one classic script and writes `sw.js` at the root of `dist/`, with the list of the build's files in front of it (`precacheOf`: everything except source maps and `sw.js`) and the version, a hash of the sorted list (`workerSource`) |
+| `register.ts` | Registers `sw.js` from `main.tsx`: only in a production build, only when the browser has service workers, after the page has loaded, with `updateViaCache: 'none'`; a failure is silent (the app works as before, only not offline). The dev server and the tests have no worker |
+
+**What is kept.** Only the files of the build: `index.html`, `assets/`, the manifest and the icons, in one cache
+per version (`smoke-detector-app-<version>`).
+
+- Installing fetches every file of the list, or fails as a whole: a half app is never served. It also fails
+  when the server's `index.html` names a built file that is not in the list (the server already has a newer
+  build); the browser tries again later.
+- A file of the app is answered from the cache, and from the network only if the cache lost it.
+- A page (a navigation) is answered with the app's `index.html`, never with its own address. With a
+  connection the network's `index.html` is shown and, when it is good, kept in place of the old one; without
+  one, or when the server answers badly, the kept one is shown. "Good" means a success, not redirected, HTML,
+  and naming only built files of this version: an error page, a portal of a hotel network or an `index.html`
+  of a newer build is never kept over a good one.
+- Without a connection and with nothing kept, a page fails as it would without a worker.
+
+**What is never kept or answered.** Anything of the API (every request below `api/` of the scope, also a
+navigation to it): personal data stays between the browser and the server. Requests other than `GET`. Other
+sites. The address of a page: a mail link carries a token in it, so it is never a cache key and is never sent
+anywhere it would not go without a worker (the network is asked for `index.html` instead). `sw.js` itself.
+
+**Below a folder.** The worker takes its scope from the registration, and every file is named relative to
+it; the registration uses Vite's `base` (`import.meta.env.BASE_URL`). The manifest's `start_url` and `scope`
+are `.`.
+
+**How a version replaces another.** A build with other files has another list, so another version and a
+`sw.js` that differs; the browser installs it next to the running one, into a cache of its own. It waits until
+no page of the app is open any more and takes over at the next start of the app; activating then removes the
+caches of older versions of this app (and nothing else). There is no `skipWaiting()` and no `clients.claim()`:
+either could give a running page files of two builds. The price is that an update shows one start later.
+
+**Installing.** `web/public/manifest.webmanifest` (name "Smoke Detector", short name "Smoke Detect",
+`display: standalone`, the brand's `--air` as the theme colour, `--cloud` as background) and two icons,
+192 and 512 pixels. The icons are **placeholders** (a light circle on the brand's green) until the artwork of
+Dex exists (`BRAND.md`, "App icon"). `index.html` links the manifest and names the theme colour.
+
+**For deployment** (a setting of the web server, not part of this change): `sw.js` and `index.html` must not
+be cached for long by the server or a proxy (`Cache-Control: no-cache` for both); the files in `assets/` can
+be cached for a long time, their names change with their content. The registration already asks the browser
+not to use its HTTP cache for `sw.js`.
+
+**Not built yet.**
+
+- Web Push in the browser (the worker has no `push` handler yet).
+- Artwork for the icons (see above), and an `apple-touch-icon`.
+- A hint "an update is available" with a button to take it at once.
+- The version is a hash of the file names, not of their content. The built files carry a hash of their content
+  in their names, but the manifest and the icons do not: a change only to them reaches devices with the next
+  build that changes another file.
+- Opening offline loads the app, but the shell restores the session from the server first (§6.2, "The
+  shell"); without a connection it says so and offers "Try again". Logging after a start without a connection
+  needs the shell to start from what the device knows.
+
 ---
 
 ## 7. Cross-cutting concerns
