@@ -37,11 +37,13 @@ interface IncomingProps {
   duels: Duel[];
   timeZone: string;
   working: string | null;
+  /** Something of the screen is on its way: no other action can start. */
+  locked: boolean;
   onAccept: (duel: Duel) => void;
   onDecline: (duel: Duel) => void;
 }
 
-export function IncomingChallenges({ duels, timeZone, working, onAccept, onDecline }: IncomingProps) {
+export function IncomingChallenges({ duels, timeZone, working, locked, onAccept, onDecline }: IncomingProps) {
   const { t, i18n } = useTranslation();
   const nameFor = useName();
 
@@ -63,6 +65,7 @@ export function IncomingChallenges({ duels, timeZone, working, onAccept, onDecli
                 <Button
                   aria-label={t('duels.acceptName', { name })}
                   busy={working === `accept:${duel.id}`}
+                  disabled={locked}
                   onClick={() => {
                     onAccept(duel);
                   }}
@@ -73,6 +76,7 @@ export function IncomingChallenges({ duels, timeZone, working, onAccept, onDecli
                   variant="secondary"
                   aria-label={t('duels.declineName', { name })}
                   busy={working === `decline:${duel.id}`}
+                  disabled={locked}
                   onClick={() => {
                     onDecline(duel);
                   }}
@@ -91,10 +95,12 @@ export function IncomingChallenges({ duels, timeZone, working, onAccept, onDecli
 interface OutgoingProps {
   duels: Duel[];
   working: string | null;
+  /** Something of the screen is on its way: no other action can start. */
+  locked: boolean;
   onWithdraw: (duel: Duel) => void;
 }
 
-export function OutgoingChallenges({ duels, working, onWithdraw }: OutgoingProps) {
+export function OutgoingChallenges({ duels, working, locked, onWithdraw }: OutgoingProps) {
   const { t } = useTranslation();
   const nameFor = useName();
 
@@ -119,6 +125,7 @@ export function OutgoingChallenges({ duels, working, onWithdraw }: OutgoingProps
                   variant="secondary"
                   aria-label={t('duels.withdrawName', { name })}
                   busy={working === `withdraw:${duel.id}`}
+                  disabled={locked}
                   onClick={() => {
                     onWithdraw(duel);
                   }}

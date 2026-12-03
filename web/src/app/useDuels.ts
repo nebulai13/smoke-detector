@@ -5,7 +5,8 @@ import type { Api } from '@/core/api/api';
 
 // The state of the duels screen (HLD §6.2 "The duels screen"): the duels (`GET /duels`) and, for whom to challenge,
 // the friends (`GET /friends`), loaded together. Only the answer of the newest load is shown: an older one that
-// arrives late does not replace it.
+// arrives late does not replace it. The screen runs every load after the first in its one lane of requests, so that
+// a change cannot come while a load is on its way (and throw its answer away).
 
 type Schemas = components['schemas'];
 export type Duel = Schemas['Duel'];
@@ -40,7 +41,10 @@ const byName = (people: PublicUser[]): PublicUser[] =>
 export function useDuels(api: Api): DuelsState {
   const [lists, setLists] = useState<DuelLists | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
+  // The number of the newest load, and how many changes were made: a load's answer is shown only when it is the
+  // newest and nothing was changed while it was on its way.
   const newest = useRef(0);
+  const changes = useRef(0);
   const started = useRef(false);
   const shown = useRef(false);
   shown.current = lists !== null;
@@ -48,10 +52,15 @@ export function useDuels(api: Api): DuelsState {
   const load = useCallback(async () => {
     newest.current += 1;
     const number = newest.current;
+    const changesBefore = changes.current;
     try {
       const [duels, overview] = await Promise.all([api.GET('/duels'), api.GET('/friends')]);
       if (number === newest.current) {
-        setLists({ duels: duels.duels, friends: byName(overview.friends.map((friend) => friend.user)) });
+        // A change made meanwhile is newer than this answer, which was asked before it: the answer is not shown.
+        // But it did load: what failed before is not said any more.
+        if (changesBefore === changes.current) {
+          setLists({ duels: duels.duels, friends: byName(overview.friends.map((friend) => friend.user)) });
+        }
         setLoadError(null);
       }
     } catch (error) {
@@ -62,9 +71,9 @@ export function useDuels(api: Api): DuelsState {
   }, [api]);
 
   const update = useCallback((change: (before: DuelLists) => DuelLists) => {
-    // A load that is on its way was asked before this change: its answer is not shown.
+    // A load that is on its way was asked before this change: its answer is not shown (and does not stay "failed").
     if (shown.current) {
-      newest.current += 1;
+      changes.current += 1;
     }
     setLists((before) => (before === null ? before : change(before)));
   }, []);

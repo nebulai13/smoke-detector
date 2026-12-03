@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useAccount, useServices } from '@/app/context';
 import { dayAndMonth } from '@/app/dates';
-import { useBusy } from '@/app/hooks';
+import { useBusy, useFocusWhenFree } from '@/app/hooks';
 import { explain, explainDuels, isStaleDuels } from '@/app/problems';
 import { useDuels, type Duel, type DuelDetail, type DuelPeriod, type PublicUser } from '@/app/useDuels';
 import type { Language } from '@/i18n';
@@ -21,6 +21,9 @@ import { nameOf } from './duels/words';
 // Every request about a duel names it in its body, never in its URL (HLD §4.8). Words come from the app
 // (`explainDuels`), never from the server. Of the other side the screen shows what the server sends and nothing it
 // could work out.
+//
+// One request at a time, for the whole screen (HLD §6.2): while one change is on its way (with the load of the
+// lists it asks for), every other is disabled. Showing the days of a duel is a read and not part of it.
 
 export function DuelsScreen() {
   const { t, i18n } = useTranslation();
@@ -32,14 +35,19 @@ export function DuelsScreen() {
   const [status, setStatus] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const acting = useBusy();
+  const locked = acting.busy;
+  const focusWhenFree = useFocusWhenFree(acting.busy);
   const newDuelHeading = useRef<HTMLHeadingElement>(null);
+  const challengeButton = useRef<HTMLButtonElement>(null);
 
-  /** One change at a time; its button is busy meanwhile. */
-  async function act(key: string, task: () => Promise<void>) {
+  /** One request at a time, for the whole screen; its button is busy meanwhile, the others are disabled. */
+  async function act(key: string, task: () => Promise<void>, { quiet = false } = {}) {
     await acting.run(async () => {
       setWorking(key);
-      setMessage(null);
-      setStatus(null);
+      if (!quiet) {
+        setMessage(null);
+        setStatus(null);
+      }
       try {
         await task();
       } finally {
@@ -48,11 +56,22 @@ export function DuelsScreen() {
     });
   }
 
-  /** A refusal in the words of the app. When the lists were out of date, they are loaded again. */
-  function refused(error: unknown) {
+  /** A refusal in the words of the app. When the lists were out of date, they are loaded again (in the lane). */
+  async function refused(error: unknown) {
     setMessage(explainDuels(error, t));
     if (isStaleDuels(error)) {
-      void duels.load();
+      await duels.load();
+    }
+  }
+
+  /**
+   * What went wrong when the days of a duel were asked for (a read, outside the lane). When the lists were out of
+   * date, they are loaded again in the lane (not while a change is on its way: then they are not loaded again).
+   */
+  function failedToShow(error: unknown) {
+    setMessage(explainDuels(error, t));
+    if (isStaleDuels(error)) {
+      void act('load', duels.load, { quiet: true });
     }
   }
 
@@ -63,9 +82,11 @@ export function DuelsScreen() {
       try {
         await api.POST('/duels', { body: { opponentId: friend.userId, periodDays } });
         setStatus(t('duels.challenged', { name: friend.displayName }));
-        void duels.load();
+        // The button is disabled until the lane is free.
+        focusWhenFree(challengeButton.current);
+        await duels.load();
       } catch (error) {
-        refused(error);
+        await refused(error);
       }
     });
   }
@@ -82,9 +103,9 @@ export function DuelsScreen() {
             : t('duels.accepted', { name, date: dayAndMonth(active.startsOn, i18n.language as Language) }),
         );
         newDuelHeading.current?.focus();
-        void duels.load();
+        await duels.load();
       } catch (error) {
-        refused(error);
+        await refused(error);
       }
     });
   }
@@ -101,7 +122,7 @@ export function DuelsScreen() {
         setStatus(words[key]);
         newDuelHeading.current?.focus();
       } catch (error) {
-        refused(error);
+        await refused(error);
       }
     });
   }
@@ -111,7 +132,7 @@ export function DuelsScreen() {
     try {
       return await api.POST('/duels/show', { body: { duelId: duel.id } });
     } catch (error) {
-      refused(error);
+      failedToShow(error);
 
       return null;
     }
@@ -140,7 +161,7 @@ export function DuelsScreen() {
           <Alert takesFocus={false}>
             <p>{explain(loadError, t).message}</p>
           </Alert>
-          <Button variant="secondary" onClick={() => void duels.load()}>
+          <Button variant="secondary" busy={working === 'load'} disabled={locked} onClick={() => void act('load', duels.load, { quiet: true })}>
             {t('common.tryAgain')}
           </Button>
         </>
@@ -158,12 +179,19 @@ export function DuelsScreen() {
             duels={incoming}
             timeZone={me.timeZone}
             working={working}
+            locked={locked}
             onAccept={(duel) => void accept(duel)}
             onDecline={(duel) => void close('decline', duel)}
           />
-          <OutgoingChallenges duels={outgoing} working={working} onWithdraw={(duel) => void close('withdraw', duel)} />
+          <OutgoingChallenges duels={outgoing} working={working} locked={locked} onWithdraw={(duel) => void close('withdraw', duel)} />
           <RunningDuels duels={running} onShow={show} />
-          <NewDuel ref={newDuelHeading} friends={lists.friends} busy={working === 'challenge'} onChallenge={(friend, days) => void challenge(friend, days)} />
+          <NewDuel
+            ref={newDuelHeading}
+            submitRef={challengeButton}
+            friends={lists.friends}
+            busy={working === 'challenge'}
+            locked={locked}
+            onChallenge={(friend, days) => void challenge(friend, days)} />
           <FinishedDuels duels={finished} onShow={show} />
         </>
       )}

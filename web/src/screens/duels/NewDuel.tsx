@@ -1,4 +1,4 @@
-import { forwardRef, useId, useState, type FormEvent } from 'react';
+import { forwardRef, useId, useState, type FormEvent, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
@@ -14,12 +14,17 @@ import { PERIODS, periodWords } from './words';
 
 interface NewDuelProps {
   friends: PublicUser[];
+  /** The challenge is on its way. */
   busy: boolean;
+  /** Something else of the screen is on its way: nobody can be challenged. */
+  locked: boolean;
+  /** The "Challenge" button: the screen gives the focus back to it after a challenge. */
+  submitRef?: Ref<HTMLButtonElement>;
   onChallenge: (friend: PublicUser, periodDays: DuelPeriod) => void;
 }
 
 /** The ref is the heading: the focus goes there when the button that had it is gone. */
-export const NewDuel = forwardRef<HTMLHeadingElement, NewDuelProps>(function NewDuel({ friends, busy, onChallenge }, ref) {
+export const NewDuel = forwardRef<HTMLHeadingElement, NewDuelProps>(function NewDuel({ friends, busy, locked, submitRef, onChallenge }, ref) {
   const { t } = useTranslation();
   const heading = useId();
   const [chosen, setChosen] = useState<string | null>(null);
@@ -64,7 +69,7 @@ export const NewDuel = forwardRef<HTMLHeadingElement, NewDuelProps>(function New
             value={period}
             onChange={setPeriod}
           />
-          <Button type="submit" busy={busy}>
+          <Button ref={submitRef} type="submit" busy={busy} disabled={locked}>
             {t('duels.challenge')}
           </Button>
         </form>
