@@ -89,7 +89,8 @@ describe('settings', () => {
     const app = renderApp('/');
     await screen.findByRole('region', { name: 'Today’s count' });
 
-    await app.user.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Settings' }));
+    await app.user.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'More' }));
+    await app.user.click(within(await screen.findByRole('main')).getByRole('link', { name: /^Settings/ }));
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
     expect(app.where()).toBe('/settings');

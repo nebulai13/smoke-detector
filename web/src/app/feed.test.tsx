@@ -93,11 +93,12 @@ describe('feed', () => {
     const app = renderApp('/');
     await screen.findByRole('region', { name: 'Today’s count' });
 
-    await app.user.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Feed' }));
+    await app.user.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'More' }));
+    await app.user.click(within(await screen.findByRole('main')).getByRole('link', { name: /^Feed/ }));
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Feed' })).toBeInTheDocument();
     expect(app.where()).toBe('/feed');
-    expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Feed' })).toHaveAttribute('aria-current', 'page');
+    expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'More' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('FR-SOC-01: nobody who is signed out sees the feed', async () => {

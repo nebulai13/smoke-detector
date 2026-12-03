@@ -87,7 +87,8 @@ describe('badges and health milestones', () => {
     const app = renderApp('/');
     await screen.findByRole('region', { name: 'Today’s count' });
 
-    await app.user.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Progress' }));
+    await app.user.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'More' }));
+    await app.user.click(within(await screen.findByRole('main')).getByRole('link', { name: /^Progress/ }));
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Progress' })).toBeInTheDocument();
     expect(app.where()).toBe('/progress');
