@@ -557,6 +557,7 @@ select.field__input {
 
 .main-nav__list {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   width: 100%;
   max-width: var(--column);
@@ -565,8 +566,9 @@ select.field__input {
   list-style: none;
 }
 
+/* Four links fit a phone width side by side; where the words are longer, they wrap to a second row. */
 .main-nav__list > li {
-  flex: 1;
+  flex: 1 1 auto;
 }
 
 .main-nav__link {
@@ -574,7 +576,7 @@ select.field__input {
   align-items: center;
   justify-content: center;
   min-height: var(--touch);
-  padding: 8px 12px;
+  padding: 8px 10px;
   border: 2px solid var(--line);
   border-radius: 999px;
   background: var(--surface);
@@ -797,6 +799,111 @@ select.field__input {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* The leagues screen (src/screens/LeaguesScreen.tsx): the league reuses .panel and .section-title. */
+
+/* The kinds of league: toggle buttons in a row that wraps, the pressed one filled (not told by colour alone). */
+.toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.toggle {
+  flex: 1 1 auto;
+  min-height: var(--touch);
+  padding: 8px 14px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--link);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.toggle[aria-pressed='true'] {
+  border-color: var(--action-bg);
+  background: var(--action-bg);
+  color: var(--action-fg);
+}
+
+.league__dates {
+  font-weight: 800;
+}
+
+.league__award {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 4px solid var(--gold);
+  border-radius: 6px;
+  background: var(--cloud);
+  font-weight: 700;
+}
+
+.league__periods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.standings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The name and what is said of the person on one line where there is room, the figures under them. */
+.standing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'who result'
+    'facts facts';
+  column-gap: 12px;
+  row-gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--radius-small);
+  background: var(--cloud);
+}
+
+.standing--you {
+  border-left: 4px solid var(--air);
+}
+
+.standing__who,
+.standing__facts,
+.standing__result {
+  margin: 0;
+}
+
+.standing__who {
+  grid-area: who;
+  font-weight: 800;
+}
+
+.standing__rank {
+  font-variant-numeric: tabular-nums;
+}
+
+.standing__facts {
+  grid-area: facts;
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+}
+
+.standing__result {
+  grid-area: result;
+  font-weight: 700;
+  text-align: right;
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 /* Dex, until the artwork exists (src/ui/DexPlaceholder.tsx) */

@@ -7,6 +7,7 @@ import { DashboardScreen } from '@/screens/DashboardScreen';
 import { DuelsScreen } from '@/screens/DuelsScreen';
 import { FriendsScreen } from '@/screens/FriendsScreen';
 import { ForgotPasswordScreen } from '@/screens/ForgotPasswordScreen';
+import { LeaguesScreen } from '@/screens/LeaguesScreen';
 import { LoginScreen } from '@/screens/LoginScreen';
 import { NotFoundScreen } from '@/screens/NotFoundScreen';
 import { OnboardingScreen } from '@/screens/OnboardingScreen';
@@ -234,6 +235,7 @@ function AppRoutes() {
           <Route path="/" element={<DashboardScreen />} />
           <Route path="/friends" element={<FriendsScreen />} />
           <Route path="/duels" element={<DuelsScreen />} />
+          <Route path="/leagues" element={<LeaguesScreen />} />
         </Route>
         <Route path="/onboarding" element={<OnboardingScreen />} />
       </Route>
