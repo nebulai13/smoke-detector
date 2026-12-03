@@ -1633,7 +1633,9 @@ order, "30 November"). A failure of that request is silent.
 to the front again (`app/useToday.ts`). While today is not checked in, a region "Nudges" above the check-in lists
 "<name> nudged you to check in." per friend, the first one first; without a nudge there is no region. After the
 check-in it is gone, whatever an earlier answer said. A failure of that request is silent: a nudge is a hint, and
-the dashboard works without it.
+the dashboard works without it. A nudge belongs to the day it was asked for: when the date of the server's today
+changes, the nudges shown are dropped at once and asked for again, so that a failed request on the new day shows none
+rather than yesterday's.
 
 **The progress** (FR-GAME-06): check-in streak, under-limit streak, freezes, level and XP as the server has them
 (numbers formatted for the language), a progress bar "XP to the next level", and a note while `provisional`.
@@ -1807,12 +1809,13 @@ a card with one sentence (`screens/feed/words.ts`): "Bob reached level 5.", "Bob
 streak”.", "Bob won a duel against Carol." ("Bob won a duel." without an opponent), "Bob and Carol drew a duel.",
 "Bob reached a health milestone: 12 hours since the last session."; an own entry speaks to the user ("You reached
 level 3."). An entry of a type, badge or milestone this version does not know, or without the value its type needs
-(a `level_up` without a level), is left out; with nothing left: "Nothing here yet. What you and your friends reach
+(a `level_up` without a level, whether the value is `null` or missing from the JSON), is left out; with nothing left: "Nothing here yet. What you and your friends reach
 shows up here." No entry has a time, and the page has no `<time>` (FR-FRND-03). The names of all badges and the
 milestone words are under `badges.name.<key>` and `milestones.name.<key>` (`app/achievements.ts` says which keys this
 version knows), for the badges screen to reuse.
 
-- *Reactions.* An entry of somebody else has a group "Your reaction" with three toggle buttons (`aria-pressed`):
+- *Reactions.* An entry of somebody else has a group named "Your reaction: <the entry's sentence>", so that a
+  screen reader says which entry the buttons are for, with three toggle buttons (`aria-pressed`):
   👏 Cheer, 💪 Strong, 🔥 Keep going (the emoji hidden from screen readers). `POST /feed/reactions` with the entry id
   in the body; the button marked is the reaction the answer says is stored. XP above zero are said in a status inside
   the entry ("+2 XP for your reaction."); a changed reaction earns nothing and says nothing. The reaction chosen
