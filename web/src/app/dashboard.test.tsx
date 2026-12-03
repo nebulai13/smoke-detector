@@ -665,8 +665,10 @@ describe('the dashboard', () => {
     expect(await screen.findByText('1 log waiting to be sent')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Done for today' })).not.toBeInTheDocument();
 
-    givenSomebodyIsSignedIn({ me: signedIn.me });
-    const sync = givenLogsAreAccepted(signedIn);
+    // The server that answers again is one server: the dashboard it gives counts the logs it accepted, whether
+    // the outbox is sent before "Try again" (by itself) or after it.
+    const back = givenSomebodyIsSignedIn({ me: signedIn.me });
+    const sync = givenLogsAreAccepted(back);
     await app.user.click(screen.getByRole('button', { name: 'Try again' }));
 
     await waitFor(() => {
