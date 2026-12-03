@@ -387,7 +387,8 @@ export const de: Messages = {
     duelDrawAnonymousMine: 'Du hast ein Duell unentschieden beendet.',
     milestone: '{{name}} hat einen Gesundheits-Meilenstein erreicht: {{milestone}}.',
     milestoneMine: 'Du hast einen Gesundheits-Meilenstein erreicht: {{milestone}}.',
-    yourReaction: 'Deine Reaktion',
+    // The group of the reaction buttons of an entry, named with that entry's sentence (NFR-09).
+    yourReaction: 'Deine Reaktion: {{sentence}}',
     reactions: 'Reaktionen',
     reaction: {
       cheer: 'Applaus',

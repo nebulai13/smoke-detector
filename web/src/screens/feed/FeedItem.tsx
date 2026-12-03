@@ -47,7 +47,8 @@ export function FeedItem({ entry, sentence, working, locked, earned, onReact }: 
   return (
     <li className="feed-entry">
       <p className="feed-entry__text">{sentence}</p>
-      <div className="toggles feed-entry__react" role="group" aria-label={t('feed.yourReaction')}>
+      {/* Named with the entry's sentence: going from button to button, a screen reader says which entry they are for. */}
+      <div className="toggles feed-entry__react" role="group" aria-label={t('feed.yourReaction', { sentence })}>
         {REACTIONS.map((reaction) => {
           const words = t(`feed.reaction.${reaction}`);
           const busy = working === `${entry.id}:${reaction}`;

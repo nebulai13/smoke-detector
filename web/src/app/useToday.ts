@@ -266,8 +266,33 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
     };
   }, [openLogbook, loadDashboard, loadNudges, refreshRejections, syncNow]);
 
-  // The two days before the server's today, by the date string alone (never the device's clock). Silent on failure.
   const todayDate = server?.date;
+
+  // A nudge belongs to the day it was asked for (FR-SOC-03: "check in today"). When the server's today becomes
+  // another date, what was shown is dropped and asked for again; an answer still on its way is not shown (it may be
+  // of the day before). If the new question fails, no nudge is shown rather than one of yesterday.
+  // Dropped while rendering (React's way to adjust state to a changed value), so that no render shows the new day
+  // with the old nudges; asked again in the effect below.
+  const [nudgesDate, setNudgesDate] = useState<string | undefined>(undefined);
+  if (todayDate !== undefined && todayDate !== nudgesDate) {
+    setNudgesDate(todayDate);
+    if (nudgesDate !== undefined) {
+      setNudges([]);
+    }
+  }
+  const nudgesAskedFor = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (todayDate === undefined) {
+      return;
+    }
+    const before = nudgesAskedFor.current;
+    nudgesAskedFor.current = todayDate;
+    if (before !== undefined && before !== todayDate) {
+      void loadNudges();
+    }
+  }, [todayDate, loadNudges]);
+
+  // The two days before the server's today, by the date string alone (never the device's clock). Silent on failure.
   useEffect(() => {
     if (todayDate === undefined) {
       return undefined;

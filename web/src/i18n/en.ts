@@ -394,7 +394,8 @@ export const en = {
     duelDrawAnonymousMine: 'You drew a duel.',
     milestone: '{{name}} reached a health milestone: {{milestone}}.',
     milestoneMine: 'You reached a health milestone: {{milestone}}.',
-    yourReaction: 'Your reaction',
+    // The group of the reaction buttons of an entry, named with that entry's sentence (NFR-09).
+    yourReaction: 'Your reaction: {{sentence}}',
     reactions: 'Reactions',
     // The names of the reactions of the contract (`ReactionKey`); the screen shows each with its emoji.
     reaction: {
