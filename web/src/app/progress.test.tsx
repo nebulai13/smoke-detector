@@ -1,6 +1,6 @@
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { components } from '@/api/schema';
 import { BASE, givenNobodyIsSignedIn, givenSomebodyIsSignedIn, member, problem, renderApp } from '@/test/app';
@@ -72,6 +72,13 @@ const items = (within_: HTMLElement) => within(within_).getAllByRole('listitem')
 describe('badges and health milestones', () => {
   beforeEach(() => {
     localStorage.clear();
+    // Only the date is faked (the timers run): "new" is a badge of the last 14 days by the clock of the device.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('the main menu leads to the progress screen', async () => {
@@ -147,7 +154,7 @@ describe('badges and health milestones', () => {
 
       const badges = await region('Badges');
       expect(items(badges)[0]).toHaveTextContent('Your first day checked in.');
-      expect(items(badges)[8]).toHaveTextContent('A day kept at half of your first limit, or less.');
+      expect(items(badges)[8]).toHaveTextContent('A checked-in day kept at half of your first limit, or less.');
       expect(items(badges)[16]).toHaveTextContent('50 reactions sent to friends.');
     });
 
@@ -205,6 +212,79 @@ describe('badges and health milestones', () => {
       expect(celebration).not.toHaveTextContent('First check-in');
     });
 
+    it('FR-GAME-06: on a device that has shown nothing yet, only the badges of the last 14 days are new', async () => {
+      await open({
+        badges: [
+          { key: 'first_check_in', awardedAt: '2026-10-01T10:00:00Z' },
+          { key: 'check_in_streak_7', awardedAt: '2026-11-18T11:59:00Z' },
+          { key: 'first_duel_won', awardedAt: '2026-11-18T12:01:00Z' },
+        ],
+      });
+
+      const celebration = await screen.findByRole('status', { name: 'New badge' });
+      expect(celebration).toHaveTextContent('New badge: First duel won');
+      expect(celebration).not.toHaveTextContent('First check-in');
+      expect(celebration).not.toHaveTextContent('7-day check-in streak');
+      const badges = await region('Badges');
+      expect(within(items(badges)[0]!).queryByText('New')).not.toBeInTheDocument();
+      expect(within(items(badges)[10]!).getByText('New')).toBeInTheDocument();
+    });
+
+    it('FR-GAME-06: a badge whose answer arrived after the user left the screen was not shown, and is celebrated at the next visit', async () => {
+      const me = member();
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const badges: Badge[] = [{ key: 'first_check_in', awardedAt: '2026-11-22T10:00:00Z' }];
+      givenSomebodyIsSignedIn({ me });
+      givenProgress();
+      server.use(
+        http.get(`${BASE}/me/badges`, async () => {
+          await held;
+
+          return HttpResponse.json({ badges });
+        }),
+      );
+      renderApp('/progress');
+      await screen.findByRole('heading', { level: 1, name: 'Progress' });
+      cleanup();
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      givenSomebodyIsSignedIn({ me });
+      givenProgress({ badges });
+      renderApp('/progress');
+
+      expect(await screen.findByRole('status', { name: 'New badge' })).toHaveTextContent('New badge: First check-in');
+    });
+
+    it('NFR-03: logging out leaves nothing about the account’s badges on the device', async () => {
+      const { app, account } = await open({ badges: [{ key: 'first_check_in', awardedAt: '2026-11-22T10:00:00Z' }] });
+      await screen.findByRole('status', { name: 'New badge' });
+      server.use(http.post(`${BASE}/auth/logout`, () => new HttpResponse(null, { status: 204 })));
+
+      await app.user.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Today' }));
+      await app.user.click(await screen.findByRole('button', { name: 'Log out' }));
+
+      expect(await screen.findByRole('heading', { level: 1, name: 'Log in' })).toBeInTheDocument();
+      const left = Object.keys(localStorage).filter((key) => key.includes('badge') || (localStorage.getItem(key) ?? '').includes('first_check_in'));
+      expect(left).toEqual([]);
+      expect(Object.keys(localStorage).filter((key) => key.includes(account.me.id) && key.includes('badge'))).toEqual([]);
+    });
+
+    it('NFR-09: "Try again" that fails again does not drop the keyboard to the top of the page', async () => {
+      const { app } = await open({ badges: problem(503, 'service_unavailable') });
+      await screen.findByRole('alert');
+
+      await app.user.click(screen.getByRole('button', { name: 'Try again' }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('The badges could not be loaded.');
+      expect(document.body).not.toHaveFocus();
+      expect(document.activeElement).not.toBeNull();
+    });
+
     it('FR-GAME-06: what was shown is remembered for each account by itself', async () => {
       const badges: Badge[] = [{ key: 'first_check_in', awardedAt: '2026-11-22T10:00:00Z' }];
       for (const me of [member(), member()]) {
@@ -249,19 +329,19 @@ describe('badges and health milestones', () => {
         'After 15 years',
       ]);
       expect(list[0]).toHaveTextContent('Heart rate and blood pressure drop.');
-      expect(list[0]).toHaveTextContent('Reached');
-      expect(list[1]).toHaveTextContent('Reached');
+      expect(list[0]).toHaveTextContent('Time reached');
+      expect(list[1]).toHaveTextContent('Time reached');
       expect(list[2]).toHaveTextContent('Circulation improves and lung function increases.');
-      expect(list[2]).toHaveTextContent('On 15 December 2026, without another session');
-      expect(list[2]).not.toHaveTextContent('Reached');
-      expect(list[7]).toHaveTextContent('On 27 November 2041, without another session');
+      expect(list[2]).toHaveTextContent('This time is reached on 15 December 2026, if no session is logged before then.');
+      expect(list[2]).not.toHaveTextContent('Time reached');
+      expect(list[7]).toHaveTextContent('This time is reached on 27 November 2041, if no session is logged before then.');
     });
 
     it('FR-GAME-09: it says from when it counts, in the time zone of the account', async () => {
       await open();
 
       const health = await region('Health milestones');
-      expect(within(health).getByText('Counted from your last logged session: 1 December 2026, 08:00.')).toBeInTheDocument();
+      expect(within(health).getByText('Counted from 1 December 2026, 08:00.')).toBeInTheDocument();
     });
 
     it('LEG-04: the source and the disclaimer are on the screen', async () => {
@@ -272,12 +352,24 @@ describe('badges and health milestones', () => {
       expect(within(health).getByText(/^Sources: /)).toHaveTextContent('World Health Organization');
     });
 
+    it('LEG-04: the disclaimer stands before the milestones, and they are told as what studies found, not as the user’s own body', async () => {
+      await open();
+
+      const health = await region('Health milestones');
+      const disclaimer = within(health).getByText('This is general information, not medical advice. It says nothing about your own health.');
+      const lead = within(health).getByText('What studies found for people who stopped smoking, by the time since the last cigarette:');
+      const first = items(health)[0]!;
+      expect(disclaimer.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(lead.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(health).not.toHaveTextContent(/your (heart|blood|lung|circulation|risk)/i);
+    });
+
     it('FR-GAME-09: for somebody who only vapes it says that the evidence differs', async () => {
       await open({ health: { ...HEALTH, vapingOnly: true } });
 
       const health = await region('Health milestones');
       expect(
-        within(health).getByText('These milestones were worked out for smoking. For vaping the evidence is thinner and differs.'),
+        within(health).getByText('These milestones were worked out for smoking. For vaping the evidence base differs.'),
       ).toBeInTheDocument();
     });
 
@@ -332,7 +424,7 @@ describe('badges and health milestones', () => {
     expect(items(badges)[2]).toHaveTextContent('7 Tage Check-in in Folge');
     const health = await region('Gesundheits-Meilensteine');
     expect(items(health)[0]).toHaveTextContent('Nach 20 Minuten');
-    expect(items(health)[2]).toHaveTextContent('Am 15. Dezember 2026, ohne weiteren Eintrag');
+    expect(items(health)[2]).toHaveTextContent('Diese Zeit ist am 15. Dezember 2026 erreicht, wenn bis dahin kein Eintrag dazukommt.');
     expect(within(health).getByText('Das sind allgemeine Informationen, kein medizinischer Rat. Sie sagen nichts über deine eigene Gesundheit.')).toBeInTheDocument();
   });
 });
