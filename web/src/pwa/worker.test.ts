@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { precacheOf, versionOf, workerSource } from '@/pwa/build';
 import { CACHE_PREFIX, cacheNameOf, routeOf, type AskedFor } from '@/pwa/strategy';
-import { activate, answer, install, type WorkerWorld } from '@/pwa/worker';
+import { activate, answer, install, newMemory, type WorkerWorld } from '@/pwa/worker';
 
 // The service worker (HLD §6.3, slice 5b; SRS FR-LOG-02, NFR-03): the app opens without a connection, so that a
 // log can be written anywhere. It keeps the app's own files and nothing else: no answer of the API (personal
@@ -43,6 +43,8 @@ function world(
     scope: SCOPE,
     version: 'v2',
     files: FILES,
+    // What the worker remembers between requests while it runs (the glue makes one when the worker starts).
+    memory: newMemory(),
     fetch: (url) => {
       fetched.push(url);
       if (given.online === false) {
@@ -89,7 +91,9 @@ describe('what the worker does with a request', () => {
     ['a page behind a mail link', page('verify-email?x=1'), 'shell'],
     ['a file of the app', asked('assets/index-abc123.js'), 'file'],
     ['the manifest', asked('manifest.webmanifest'), 'file'],
-    ['a file the app does not have', asked('assets/old-000.js'), 'network'],
+    ['a built file this version does not have (of the version before, for a page that still runs it)', asked('assets/old-000.js'), 'earlier'],
+    ['something else this version does not have', asked('icons/old.png'), 'network'],
+    ['a built file with a query', asked('assets/index-abc123.js?x=1'), 'network'],
     ['the API', asked('api/v1/me'), 'network'],
     ['a page of the API (a link somebody typed)', page('api/v1/me/export'), 'network'],
     ['something that changes something', asked('api/v1/logs/sync', { method: 'POST' }), 'network'],
@@ -150,12 +154,28 @@ describe('installing and activating', () => {
     await expect(install(w.self)).rejects.toThrow();
   });
 
-  it('activating removes the caches of older versions of this app, and nothing else', async () => {
-    const w = world({ caches: { [cacheNameOf('v1')]: { 'index.html': 'old' }, [CURRENT]: { 'index.html': 'new' }, 'somebody-elses-cache': { x: 'y' } } });
+  it('activating keeps the version before this one (a page may still be running it) and removes the ones before that, and nothing else', async () => {
+    // In the order they were made, as the browser lists them.
+    const w = world({
+      caches: {
+        [cacheNameOf('v0')]: { 'index.html': 'older' },
+        'somebody-elses-cache': { x: 'y' },
+        [cacheNameOf('v1')]: { 'index.html': 'old' },
+        [CURRENT]: { 'index.html': 'new' },
+      },
+    });
 
     await activate(w.self);
 
-    expect(w.names().sort()).toEqual([CURRENT, 'somebody-elses-cache'].sort());
+    expect(w.names().sort()).toEqual([cacheNameOf('v1'), CURRENT, 'somebody-elses-cache'].sort());
+  });
+
+  it('activating with only this version and the one before removes nothing', async () => {
+    const w = world({ caches: { [cacheNameOf('v1')]: { 'index.html': 'old' }, [CURRENT]: { 'index.html': 'new' } } });
+
+    await activate(w.self);
+
+    expect(w.names().sort()).toEqual([cacheNameOf('v1'), CURRENT].sort());
   });
 });
 
@@ -271,6 +291,68 @@ describe('answering', () => {
     expect(await answer(asked('api/v1/logs/sync', { method: 'POST' }), w.self)).toBeNull();
     expect(w.fetched).toEqual([]);
     expect(w.urlsIn(CURRENT)).toEqual([...FILES].sort());
+  });
+
+  describe('a page that still runs the version before', () => {
+    const withEarlier = { [cacheNameOf('v1')]: { 'index.html': 'the page of v1', 'assets/old-000.js': 'the script of v1' }, ...installed };
+
+    it('gets its built files from what was kept of that version, without the network', async () => {
+      const w = world({ caches: withEarlier });
+
+      const response = await answer(asked('assets/old-000.js'), w.self);
+
+      expect(await response?.text()).toBe('the script of v1');
+      expect(w.fetched).toEqual([]);
+    });
+
+    it('a built file nobody kept is left to the browser', async () => {
+      const w = world({ caches: installed });
+
+      expect(await answer(asked('assets/old-000.js'), w.self)).toBeNull();
+      expect(w.fetched).toEqual([]);
+    });
+
+    it('never gets a page from the version before: pages come from this version or the network', async () => {
+      const w = world({ online: false, caches: { [cacheNameOf('v1')]: { 'index.html': 'the page of v1' } } });
+
+      await expect(answer(page('friends'), w.self)).rejects.toThrow('Failed to fetch');
+    });
+  });
+
+  describe('filling a cache that was thrown away', () => {
+    const count = (fetched: string[], path: string): number => fetched.filter((url) => url === `${SCOPE}${path}`).length;
+
+    it('two pages at the same moment fill it once', async () => {
+      const w = world();
+
+      await Promise.all([answer(page('friends'), w.self), answer(page('duels'), w.self)]);
+
+      expect(count(w.fetched, 'assets/index-abc123.js')).toBe(1);
+      expect(count(w.fetched, 'assets/index-def456.css')).toBe(1);
+      expect(w.urlsIn(CURRENT)).toEqual([...FILES].sort());
+    });
+
+    it('a fill that failed is not tried again at every page: the worker tries once while it runs', async () => {
+      const w = world({ network: { 'assets/index-def456.css': { status: 500, body: 'oops' } } });
+
+      await answer(page('friends'), w.self);
+      await answer(page('duels'), w.self);
+      const response = await answer(page('leagues'), w.self);
+
+      expect(await response?.text()).toBe(FRESH_PAGE);
+      expect(count(w.fetched, 'assets/index-def456.css')).toBe(1);
+      expect(w.urlsIn(CURRENT)).toEqual([]);
+    });
+
+    it('a worker that starts anew tries again', async () => {
+      const failing = world({ network: { 'assets/index-def456.css': { status: 500, body: 'oops' } } });
+      await answer(page('friends'), failing.self);
+      const restarted = world();
+
+      await answer(page('friends'), restarted.self);
+
+      expect(restarted.urlsIn(CURRENT)).toEqual([...FILES].sort());
+    });
   });
 
   it('a page without a connection and without anything kept fails as the network failed', async () => {
