@@ -1694,12 +1694,17 @@ backlog was compared, so a lead that existed for one intermediate day only was t
 - **One small transaction per pair of friends.** It locks both accounts first, in the fixed order of `LockedPair`
   (the smaller id as text first, §4.7 "Locks"), and only then reads the friend's calendar, the two scores and the two
   stored views, and writes. An account that is gone (deleted since, the link not yet erased) passes the pair over
-  without a word. Any other look at the same pair waits for the locks, and a transaction's snapshot begins with its
+  without a word. So does a pair that is no friendship any more: the friends are listed in a transaction of their
+  own before the pairs, and in between one of the two may have removed or blocked the other, so whether the two
+  still have an accepted link is asked again under the two locks (which every change of a link takes, §4.7). Any other look at the same pair waits for the locks, and a transaction's snapshot begins with its
   first plain read, after the locks: the views it reads are the ones the look before wrote, nobody is told twice,
   and no order of the two row writes is needed.
 - **A failure costs a notification, never a day.** A pair that fails is rolled back as a whole (neither view is
   written), logged as an error with the class of the failure only (no ids, no message), and the other pairs go on.
-  Nothing is thrown back to `FinalizeDays`: the days stay final and the report of the run does not change.
+  A failure while listing the friends is logged the same way and looks at nobody. Nothing is thrown back to
+  `FinalizeDays`, not even when the log line itself cannot be written (it is then given up): `FinalizeDays` calls
+  the look outside its own guards, so anything thrown would end the run for every user after this one. The days
+  stay final and the report of the run does not change.
 - **Only where things stand at the end.** After an outage the backlog of a user is made final in one run, and only
   its last day is compared: a lead that held for one day of the backlog was never the state of things anybody could
   have seen.
@@ -1746,7 +1751,17 @@ view of the user is the friend's data and is not in the user's export. The erase
 
 - **The cost:** per user that a run of `days:finalize` makes a day final for, one small transaction per friend
   (two account locks, one stored-result lookup and one range of day records per side, at most two view rows
-  written). Fine for the expected circles of friends; a large one would want the friends' scores kept.
+  written, and the link of the two asked again). Fine for the expected circles of friends; a large one would want
+  the friends' scores kept.
+- **The user's own score is read again for every friend,** inside each pair's transaction, though it is the same
+  for all of them. Cheap at the expected sizes, and it keeps every pair's reads after its locks.
+- **The looks are not counted into the time budget of `days:finalize`** (20 seconds, §5.2): a run that made days
+  final for many users with many friends still does one small transaction per friend after its 20 seconds are
+  over. Bounded by the batch size of the run, not by the budget.
+- **A look that keeps failing shows only as error lines** with the class of the exception, not in the report of
+  the command or its exit code.
+- **A user whose first comparison of the week already finds the friend ahead is not told:** the first look of a
+  week tells nobody, because nobody moved.
 - **The notification comes about two days after the day it is about,** because a day is final 48 hours after
   it ended (§4.6), and a friend's days count only once final.
 - **A failed look is not tried again.** The pair is looked at again only when the next day of either becomes

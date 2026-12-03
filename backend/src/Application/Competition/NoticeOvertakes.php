@@ -30,8 +30,9 @@ use Throwable;
  *
  * - One transaction per pair of friends, which locks both accounts first (LockedPair) and only then reads the
  *   friend's calendar, the two scores and the two stored views. A pair of which an account is gone is passed
- *   over. A pair that fails is rolled back as a whole and logged with the class of the failure only, and the
- *   other pairs go on: a failure costs a notification, never a day. Nothing is thrown.
+ *   over, and so is a pair that is no friendship any more (asked again under the locks). A pair that fails is
+ *   rolled back as a whole and logged with the class of the failure only, and the other pairs go on: a failure
+ *   costs a notification, never a day. Nothing is thrown, not even by a logger that fails.
  * - A week that ended more than NEWS_FOR_DAYS days before the user's today is not compared: it is no news.
  * - Each pair is written down from both sides: the user's view of the friend and the friend's view of the
  *   user. A friend without a plan, or a pair of which one has no score (no final day in the week), is not
@@ -64,31 +65,47 @@ final readonly class NoticeOvertakes
     }
 
     /**
-     * Only outside a transaction: it runs its own, one per friend.
+     * Only outside a transaction: it runs its own, one for the list of friends and one per friend. Nothing gets
+     * out of it, not even a log line that cannot be written: FinalizeDays calls it outside its own guards, and
+     * anything thrown here would end the run for every user after this one.
      *
      * @param Calendar  $calendar The calendar of the user whose day has become final.
      * @param LocalDate $date     That day, stored as final already (the last one a run made final for the user).
      */
     public function dayFinalized(Calendar $calendar, LocalDate $date, DateTimeImmutable $now): void
     {
-        $league = CalendarPeriod::containing(LeaguePeriod::Week, $date);
-        if ($league->last()->plusDays(self::NEWS_FOR_DAYS)->isBefore($calendar->today($now))) {
-            return;
-        }
-        $userId = $calendar->plan->userId;
-
-        $friends = $this->safely(fn (): array => LeagueFriends::of($this->links, $userId)) ?? [];
-        foreach ($friends as $friendId) {
-            $this->safely(function () use ($calendar, $userId, $friendId, $league, $now): null {
-                $this->pair($calendar, $userId, $friendId, $league, $now);
-
-                return null;
-            });
+        // Everything that can go wrong runs inside safely(): what is left here cannot throw.
+        foreach ($this->safely(fn (): array => $this->looks($calendar, $date, $now)) ?? [] as $look) {
+            $this->safely($look);
         }
     }
 
     /**
-     * Runs the work in a transaction of its own. A failure is rolled back and logged, never thrown.
+     * The looks to take, one per friend of today, each for a transaction of its own; none when the week is no news.
+     *
+     * @return list<callable(): null>
+     */
+    private function looks(Calendar $calendar, LocalDate $date, DateTimeImmutable $now): array
+    {
+        $league = CalendarPeriod::containing(LeaguePeriod::Week, $date);
+        if ($league->last()->plusDays(self::NEWS_FOR_DAYS)->isBefore($calendar->today($now))) {
+            return [];
+        }
+        $userId = $calendar->plan->userId;
+
+        return array_map(
+            fn (UserId $friendId): callable => function () use ($calendar, $userId, $friendId, $league, $now): null {
+                $this->pair($calendar, $userId, $friendId, $league, $now);
+
+                return null;
+            },
+            LeagueFriends::of($this->links, $userId),
+        );
+    }
+
+    /**
+     * Runs the work in a transaction of its own. A failure is rolled back and logged, never thrown; a log line
+     * that cannot be written is given up.
      *
      * @template T
      *
@@ -101,8 +118,12 @@ final readonly class NoticeOvertakes
         try {
             return $this->transactions->run($work);
         } catch (Throwable $failure) {
-            // The class only: the message of a failure may hold a value of a row.
-            $this->logger->error('Who moved ahead in a league could not be looked at.', ['exception' => $failure::class]);
+            try {
+                // The class only: the message of a failure may hold a value of a row.
+                $this->logger->error('Who moved ahead in a league could not be looked at.', ['exception' => $failure::class]);
+            } catch (Throwable) {
+                // Nowhere left to tell: a notification is lost, the run goes on.
+            }
 
             return null;
         }
@@ -121,6 +142,11 @@ final readonly class NoticeOvertakes
         }
         if ($friend === null) {
             // An account is gone (the link goes with it a moment later): nothing to tell anybody.
+            return;
+        }
+        // The friends were listed in a transaction of their own: since then, one of the two may have removed or
+        // blocked the other. Asked again under the locks of both accounts, which every change of the link takes.
+        if ($this->links->between($userId, $friendId)?->isAccepted() !== true) {
             return;
         }
         $ownResult = $this->results->find($userId, $league);
