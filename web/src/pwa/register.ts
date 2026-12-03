@@ -32,18 +32,33 @@ export function registerWorker(): void {
 /**
  * An installed app is rarely started anew, and the browser looks for a new sw.js mostly at a navigation. So
  * when the app comes back to the front, it asks, at most once an hour: a fixed version (a repaired deploy)
- * reaches a device that keeps the app open for days. A failure (no connection) is silent; the next time asks
- * again.
+ * reaches a device that keeps the app open for days. A failure (no connection) is silent and is not counted as
+ * asked: the next time the app comes to the front asks again.
  */
 function lookForUpdatesWhenVisible(registration: ServiceWorkerRegistration): void {
+  // The registration itself fetched sw.js, so it counts as the first successful check.
   let lastAsked = Date.now();
+  let asking = false;
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible' || Date.now() - lastAsked < UPDATE_EVERY_MS) {
+    const now = Date.now();
+    // A clock that went backwards (set by hand, or corrected) would otherwise hold back every check until it
+    // has caught up again; it counts as "ask now".
+    const recently = now >= lastAsked && now - lastAsked < UPDATE_EVERY_MS;
+    if (document.visibilityState !== 'visible' || recently || asking) {
       return;
     }
-    lastAsked = Date.now();
-    registration.update().catch(() => {
-      // No connection, or the server answered badly: nothing changes, the next time asks again.
-    });
+    asking = true;
+    registration
+      .update()
+      .then(() => {
+        // Only a check that succeeded counts: a failed one is tried again at the next return to the front.
+        lastAsked = Date.now();
+      })
+      .catch(() => {
+        // No connection, or the server answered badly: nothing changes, the next time asks again.
+      })
+      .finally(() => {
+        asking = false;
+      });
   });
 }

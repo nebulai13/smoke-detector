@@ -2,32 +2,47 @@
 // own tsconfig.json, because it runs with the types of a worker, not of a page. The build bundles it into
 // sw.js and puts the list of files and the version in front of it (plugin.ts, build.ts).
 //
-// Updating: a new version takes over as soon as it is installed (skipWaiting() after a complete install, then
-// clients.claim(), so the next navigation of an open page is answered by it). A worker that waits behind the
-// old one until no page is open cannot repair an old one that is broken, and an installed app is rarely closed
-// completely, so a broken version could stay for weeks.
+// How a version replaces another: a new version takes over as soon as it is installed (skipWaiting() after a
+// complete install, then clients.claim(), so the next navigation of an open page is answered by it). A worker
+// that waits behind the old one until no page is open cannot repair an old one that is broken, and an installed
+// app is rarely closed completely, so a broken version could stay for weeks.
 //
-// This is safe only while the app is ONE script and ONE style sheet with no part loaded later (no dynamic
-// import(), no split chunks, no fonts or images fetched by the style sheet from assets/): a page that is
-// already running has everything it needs and asks nothing more of the old version's cache, which activating
-// removes. The build fails if it ever writes more than one script under assets/ (plugin.ts, checkOneScript).
-// A running page keeps its old code until its next navigation or reload; nothing reloads it.
+// A page that still runs the version before (or is still loading it) keeps its code until its next navigation
+// or reload; nothing reloads it. It may still ask for a built file of its version after the server has moved
+// on, so activating keeps the cache of the version before for one generation, and such a file (route
+// 'earlier') is answered from it. Built files carry a hash of their content in their name, so whatever version
+// kept a file under that name kept that file.
+//
+// The build fails if it ever writes more than one script under assets/ (plugin.ts, checkOneScript): a running
+// page then has all of its code and never depends on the kept cache for code. What the guard does not cover: a
+// second style sheet, an image or a font from assets/ loaded later is served from the kept earlier cache (only
+// one generation back, and only while the browser has not thrown it away); a changed file in public/ without a
+// hash in its name (an icon, the manifest) is answered with the new version's file.
+//
+// A broken version costs this: the page stays broken until the next version is installed and the page is opened
+// once more. Nothing reloads a page by itself.
 
 import { routeOf } from '../strategy';
-import { activate, answer, install, type WorkerWorld } from '../worker';
+import { activate, answer, install, newMemory, type WorkerWorld } from '../worker';
 
 declare const self: ServiceWorkerGlobalScope;
 declare const SMOKE_DETECTOR_PRECACHE: { version: string; files: string[] };
+
+// One memory for as long as this worker runs: made when the script starts, shared by every event. The browser
+// stops an idle worker and runs the script anew later, which starts with a fresh one (worker.ts, WorkerMemory).
+const memory = newMemory();
 
 function world(later?: (work: Promise<void>) => void): WorkerWorld {
   return {
     scope: self.registration.scope,
     version: SMOKE_DETECTOR_PRECACHE.version,
     files: SMOKE_DETECTOR_PRECACHE.files,
+    memory,
     // The worker fetches only the app's static files. 'no-cache': the browser's HTTP cache may hold an
-    // index.html of an older build, so the server is asked. 'omit': static files need no cookie, so none is
-    // sent and none is set by them.
-    fetch: (url) => fetch(url, { cache: 'no-cache', credentials: 'omit' }),
+    // index.html of an older build, so the server is asked. Credentials stay at the browser's default
+    // (same-origin), as for the page's own requests: a staging host behind HTTP basic auth would otherwise answer
+    // the worker with 401 and every install would fail.
+    fetch: (url) => fetch(url, { cache: 'no-cache' }),
     caches: {
       keys: () => caches.keys(),
       delete: (name) => caches.delete(name),
@@ -39,15 +54,29 @@ function world(later?: (work: Promise<void>) => void): WorkerWorld {
   };
 }
 
+/** Only the message of an error: our own messages name a file of the list at most, never a query or a person. */
+function messageOf(error: unknown): string {
+  return typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string' ? error.message : 'unknown error';
+}
+
 self.addEventListener('install', (event) => {
   // Only a complete install skips waiting; a failed one is thrown away and the running version stays.
-  event.waitUntil(install(world()).then(() => self.skipWaiting()));
+  event.waitUntil(
+    install(world())
+      .then(() => self.skipWaiting())
+      .catch((error: unknown) => {
+        // A deploy that breaks installing breaks it for everybody, and nothing else shows it: one line in the
+        // browser's tools, where whoever looks into it can see it.
+        console.warn(`Smoke Detector: the new version of the app could not be installed: ${messageOf(error)}`);
+        throw error;
+      }),
+  );
 });
 
 self.addEventListener('activate', (event) => {
-  // Take the open pages first: from now on their navigations are answered by this version. Then the old
-  // caches go (a running page needs nothing from them, see above). A failure of either changes nothing for
-  // the pages: an old cache is removed at the next activation.
+  // Take the open pages first: from now on their navigations are answered by this version. Then the caches of
+  // older versions go, except the one before this (see above). A failure of either changes nothing for the
+  // pages: an old cache is removed at the next activation.
   event.waitUntil(
     self.clients
       .claim()
@@ -76,9 +105,10 @@ self.addEventListener('fetch', (event) => {
     // Anything wrong with the worker itself: the browser handles the request as if there were none.
     return;
   }
-  // Whatever goes wrong inside the worker (a cache, a bug), the request goes to the network as it would without
-  // a worker, so a broken worker can never stand between the user and the server. A real network failure
-  // without anything kept fails here once more, as it would without a worker.
+  // Every other route ('shell', 'file', 'earlier') is answered here. Whatever goes wrong inside the worker (a
+  // cache, a bug), and whatever it leaves unanswered (a built file of an earlier version nobody kept: null), goes
+  // to the network as it would without a worker, so a broken worker can never stand between the user and the
+  // server. A real network failure without anything kept fails here once more, as it would without a worker.
   event.respondWith(
     answer(event.request, here)
       .then((response) => response ?? fetch(event.request))

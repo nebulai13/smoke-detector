@@ -2273,14 +2273,16 @@ written by hand (no Workbox) and stays small. Plain TypeScript in `web/src/pwa/`
 
 | Module | What it does |
 |---|---|
-| `strategy.ts` | Which requests the worker answers: `routeOf(request, scope, files)` is `shell` (a page), `file` (a file of this version) or `network` (left to the browser). The cache of a version is `cacheNameOf(version)` |
-| `worker.ts` | `install`, `activate` and `answer`, with the scope, the version, the list of files, `fetch` and the caches passed in (`WorkerWorld`), so they are tested under Vitest |
-| `sw/sw.ts` | The glue: the browser's `install`, `activate` and `fetch` events call `worker.ts` with the real caches and `fetch`. Anything thrown or rejected while answering falls back to the browser's own `fetch(event.request)`; keeping a page or filling the cache again is handed to `event.waitUntil` and does not hold back the answer. The worker's own fetches send no credentials. It has its own `tsconfig.json` (the types of a worker, not of a page); `npm run typecheck` checks both |
+| `strategy.ts` | Which requests the worker answers: `routeOf(request, scope, files)` is `shell` (a page), `file` (a file of this version), `earlier` (a built file below `assets/` this version does not have, asked for by a page of an earlier version) or `network` (left to the browser). The cache of a version is `cacheNameOf(version)` |
+| `worker.ts` | `install`, `activate` and `answer`, with the scope, the version, the list of files, `fetch`, the caches and the worker's memory (`newMemory()`: what it remembers between requests while it runs) passed in (`WorkerWorld`), so they are tested under Vitest |
+| `sw/sw.ts` | The glue: the browser's `install`, `activate` and `fetch` events call `worker.ts` with the real caches and `fetch`, and one memory made when the script starts. Anything thrown or rejected while answering, and anything left unanswered, falls back to the browser's own `fetch(event.request)`; keeping a page or filling the cache again is handed to `event.waitUntil` and does not hold back the answer. The worker's own fetches use `cache: 'no-cache'` and the browser's default credentials (same-origin, so a staging host behind HTTP basic auth answers them). A failed install writes one `console.warn` with the error's message. It has its own `tsconfig.json` (the types of a worker, not of a page); `npm run typecheck` checks both |
 | `build.ts`, `plugin.ts` | A Vite plugin (build only) bundles `sw/sw.ts` into one classic script and writes `sw.js` at the root of `dist/`, with the list of the build's files in front of it (`precacheOf`: everything except source maps, `sw.js` and names beginning with a dot such as `.htaccess`) and the version (`versionOf`: a hash of the worker's code and of every file's name and bytes, as written to `dist/`). The same build gives a byte-identical `sw.js`. The plugin fails the build if `dist/assets/` has more than one `.js` file (see "How a version replaces another") |
-| `register.ts` | Registers `sw.js` from `main.tsx`: only in a production build, only when the browser has service workers, after the page has loaded, with `updateViaCache: 'none'`. When the app comes back to the front it asks the browser to look for a new `sw.js` (`registration.update()`), at most once an hour. Failures are silent (the app works as before, only not offline). The dev server and the tests have no worker |
+| `register.ts` | Registers `sw.js` from `main.tsx`: only in a production build, only when the browser has service workers, after the page has loaded, with `updateViaCache: 'none'`. When the app comes back to the front it asks the browser to look for a new `sw.js` (`registration.update()`), at most once an hour after the last check that succeeded (a failed check does not count; a clock that went backwards means "ask now"). Failures are silent (the app works as before, only not offline). The dev server and the tests have no worker |
 
-**What is kept.** Only the files of the build: `index.html`, `assets/`, the manifest and the icons, in one cache
-per version (`smoke-detector-app-<version>`). The cache is a favour, never a condition: a cache that cannot be
+**What is kept.** Only the files of the build: everything Vite writes to `dist/` except source maps, `sw.js` and
+names beginning with a dot (today `index.html`, `assets/`, the manifest and the icons), in one cache per version
+(`smoke-detector-app-<version>`). The cache of the version before is kept for one generation (see "How a
+version replaces another"). The cache is a favour, never a condition: a cache that cannot be
 read counts as empty, and one that cannot be written (the storage is full) changes nothing for the answer.
 
 - Installing fetches every file of the list and checks every answer: a failure status, a redirect, an HTML
@@ -2291,10 +2293,17 @@ read counts as empty, and one that cannot be written (the storage is full) chang
   and `index.html` is kept last; if keeping fails half way, the version's cache is removed again. A failed
   install leaves the running version in charge; the browser tries again at its next update check.
 - A file of the app is answered from the cache, and from the network if the cache lost it or cannot be read.
+- A built file below `assets/` that this version does not have (`earlier`: not a navigation, no query) is
+  answered from the kept caches of earlier versions of this app; if none has it, the browser asks the network.
+  Built files carry a hash of their content in their name, so a file kept under that name is that file,
+  whichever version kept it. A page is never answered from an earlier version's cache.
 - A page (a navigation) is answered with the app's `index.html`, never with its own address. With a connection:
   this build's page from the network is shown and replaces the kept one. If no page is kept (the browser threw
   the cache away, or it was never filled), the whole version is fetched and kept again instead; if that fails,
-  nothing is kept. **A page is never kept without its files.** The page of another build (it names built files
+  nothing is kept. The page is answered from the network meanwhile. There is one such fill at a time, shared by
+  every page that asks meanwhile, and after a fill that failed the worker does not try again until it is
+  started anew (the browser stops an idle worker), so a bad deploy or a full device does not fetch the whole
+  app at every navigation. **A page is never kept without its files.** The page of another build (it names built files
   this version does not have) gives the kept page, whose files are all on the device. A server error gives the
   kept page. Any other success (a maintenance page, a hotel portal) is shown as without a worker and never kept.
   Without a connection the kept page is shown.
@@ -2318,16 +2327,24 @@ are `.`.
 **How a version replaces another.** Any change to a file of the build or to the worker's code gives another
 version and a `sw.js` that differs. The browser installs it into a cache of its own. As soon as the install is
 complete the new version takes over (`skipWaiting()`, then `clients.claim()`): the next navigation of every
-open page is answered by it, and activating removes the caches of older versions of this app (and nothing
-else). A page that is already open keeps running the code it loaded until its next navigation or reload;
-nothing reloads it.
+open page is answered by it. Taking over at once (instead of waiting until no page of the app is open) is a
+decision: a waiting version cannot repair a running one that is broken, and an installed app is rarely closed
+completely.
 
-Taking over at once (instead of waiting until no page of the app is open) is a decision: a waiting version
-cannot repair a running one that is broken, and an installed app is rarely closed completely. It is safe
-**only because the app is one script and one style sheet with no parts loaded later** (no dynamic `import()`,
-no split chunks, no fonts or images fetched from `assets/` by the style sheet): a running page needs nothing
-more from the old cache. The plugin fails the build if `dist/assets/` ever has more than one `.js` file, so the
-condition cannot silently stop being true. Whoever adds a part loaded later must change this rule first.
+A page that is already open, or is still loading, keeps running the version it loaded until its next
+navigation or reload; nothing reloads it. Such a page may still ask for a built file of its version after the
+server has moved on. So activating **keeps the version before for one generation**: it removes the caches of
+this app except its own and the one made last before it (the browser lists caches in the order they were made),
+and leaves caches of anybody else alone. A cache of this app made after its own (a newer version installing
+right now) is left alone too. A built file of the version before is answered from the kept cache (`earlier`).
+
+The plugin fails the build if `dist/assets/` ever has more than one `.js` file. What this guard guarantees: a
+running page has all of its code and never needs code of its version from the server or a cache again. What
+it does not: a second style sheet, an image or a font from `assets/` loaded later is served from the kept
+earlier cache, which holds only one generation back and only while the browser has not thrown it away (after
+two deploys during one open page, or an evicted cache, it gets the server's 404). A changed file in `public/`
+without a hash in its name (an icon, the manifest) is answered with the new version's file. Whoever adds a
+script loaded later (a dynamic `import()`, a split chunk) must change this rule first.
 
 **How a device gets out of a bad state.**
 
@@ -2342,6 +2359,17 @@ condition cannot silently stop being true. Whoever adds a part loaded later must
 - *A broken worker:* anything thrown while answering falls back to the browser's own `fetch`. A fixed `sw.js`
   is fetched past the HTTP cache (`updateViaCache: 'none'`) and takes over as soon as it is installed. As a
   last resort, a `sw.js` that only unregisters itself can be deployed.
+- *A broken version* (one that installs but does not work): an open page stays broken until the next version
+  is installed and the page is opened once more (a navigation or a reload). Nothing reloads a page by itself.
+
+**Known limits.**
+
+- An install that fails for everybody (a deploy that breaks installing) is silent apart from one
+  `console.warn` in the browser's tools with the error's message; the running version stays in charge and
+  nothing tells the user or the server.
+- The glue (`sw/sw.ts`) and the registration (`register.ts`) have no automated test; they were checked by
+  hand in headless Chromium (install, a second build taking over an open page, a page of the first build
+  fetching its script after the server no longer has it, opening with the server stopped).
 
 **Installing.** `web/public/manifest.webmanifest` (name "Smoke Detector", short name "Smoke Detect",
 `display: standalone`, the brand's `--air` as the theme colour, `--cloud` as background) and two icons,
@@ -2360,8 +2388,8 @@ light and of dark mode, one per colour scheme.
 
 **Not built yet.**
 
-- A hint "an update is available" with a button to take it at once (today an open page gets the new version at
-  its next navigation or reload).
+- A hint "an update is available", or an automatic reload, to take a new version at once (today an open page
+  gets the new version at its next navigation or reload).
 - Starting the app without a connection: opening offline loads the app, but the shell restores the session
   from the server first (§6.2, "The shell"); without a connection it says so and offers "Try again". Logging
   after a start without a connection needs the shell to start from what the device knows.

@@ -41,11 +41,12 @@ async function bundledWorker(root: string): Promise<string> {
 }
 
 /**
- * The condition that makes taking over at once safe (sw/sw.ts, HLD §6.3): the app is one script (and one style
- * sheet) with no part loaded later, so a running page needs nothing more from the cache of the version it was
- * loaded from. A second script under assets/ (a dynamic import(), a split chunk) would be such a part: a page of
- * the old version could ask for it after the new version removed the old cache, and the server no longer has
- * it. The build stops instead of shipping a worker that can break a running page.
+ * Part of what makes taking over at once safe (sw/sw.ts, HLD §6.3): the app is one script, so a running page
+ * has all of its code and never needs code of its version again. A second script under assets/ (a dynamic
+ * import(), a split chunk) would be loaded later: a page of the version before could ask for it after a new
+ * version took over and the server no longer has it. The worker keeps the version before for such requests,
+ * but only one generation back and only while the browser does not throw the cache away, which is not enough to
+ * rest the app's code on. The build stops instead. Style sheets, images and fonts are not checked (HLD §6.3).
  */
 function checkOneScript(files: readonly string[]): void {
   const scripts = files.filter((file) => file.startsWith('assets/') && file.endsWith('.js'));
