@@ -173,9 +173,9 @@ export function DashboardScreen() {
       {question === null ? null : (
         <LogoutQuestion
           waiting={question}
+          returnTo={logOutButton}
           onStay={() => {
             setQuestion(null);
-            logOutButton.current?.focus();
           }}
           onLeave={() => {
             setQuestion(null);

@@ -1,18 +1,21 @@
+import type { RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Question } from '@/ui/Question';
 
 // Logging out with logs that could not be sent (NFR-03): they are lost with the logout, so it asks first, in the
-// shared modal question (src/ui/Question.tsx). The safe answer is "Stay logged in". Where the focus goes after it
-// is the screen's business (back to "Log out").
+// shared modal question (src/ui/Question.tsx). The safe answer is "Stay logged in"; the focus goes back to "Log
+// out" (`returnTo`) after it.
 
 interface LogoutQuestionProps {
   waiting: number;
+  /** The "Log out" button. */
+  returnTo: RefObject<HTMLElement | null>;
   onStay: () => void;
   onLeave: () => void;
 }
 
-export function LogoutQuestion({ waiting, onStay, onLeave }: LogoutQuestionProps) {
+export function LogoutQuestion({ waiting, returnTo, onStay, onLeave }: LogoutQuestionProps) {
   const { t } = useTranslation();
 
   return (
@@ -23,6 +26,7 @@ export function LogoutQuestion({ waiting, onStay, onLeave }: LogoutQuestionProps
       act={t('logout.anyway')}
       onSafe={onStay}
       onAct={onLeave}
+      returnTo={returnTo}
     />
   );
 }
