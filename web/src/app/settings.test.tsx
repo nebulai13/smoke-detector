@@ -71,7 +71,8 @@ describe('settings', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    Reflect.deleteProperty(URL, 'createObjectURL');
+    Reflect.deleteProperty(URL, 'revokeObjectURL');
   });
 
   it('the main menu leads to the settings', async () => {
@@ -425,7 +426,8 @@ describe('settings', () => {
       const document_ = { exportedAt: '2026-12-02T10:00:00Z', account: { displayName: 'Kim' } };
       server.use(http.get(`${BASE}/me/export`, () => HttpResponse.json(document_)));
       const made: Blob[] = [];
-      vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: (blob: Blob) => (made.push(blob), 'blob:export'), revokeObjectURL: vi.fn() }));
+      // jsdom has neither: they are put there for this test and taken away after it (see `afterEach`).
+      Object.assign(URL, { createObjectURL: (blob: Blob) => (made.push(blob), 'blob:export'), revokeObjectURL: vi.fn() });
       const clicked: { download: string; href: string }[] = [];
       vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click(this: HTMLAnchorElement) {
         clicked.push({ download: this.download, href: this.href });
