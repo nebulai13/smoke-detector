@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-import { precacheOf, workerSource } from '@/pwa/build';
+import { precacheOf, versionOf, workerSource } from '@/pwa/build';
 import { CACHE_PREFIX, cacheNameOf, routeOf, type AskedFor } from '@/pwa/strategy';
 import { activate, answer, install, type WorkerWorld } from '@/pwa/worker';
 
@@ -14,11 +14,26 @@ import { activate, answer, install, type WorkerWorld } from '@/pwa/worker';
 const SCOPE = 'https://app.example.org/';
 const FILES = ['index.html', 'assets/index-abc123.js', 'assets/index-def456.css', 'manifest.webmanifest', 'icons/icon-192.png'];
 
+/** The app's page as the build writes it: it names the script of this version. */
+const pageSaying = (words: string): string => `<!doctype html><html><body><div id="root"></div><script type="module" src="/assets/index-abc123.js"></script><!-- ${words} --></body></html>`;
+const FRESH_PAGE = pageSaying('fresh');
+const KEPT_PAGE = pageSaying('kept');
+const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css', webmanifest: 'application/manifest+json', png: 'image/png' };
+const typeOf = (path: string): string => TYPES[path.split('.').pop() ?? ''] ?? 'application/octet-stream';
+
 const asked = (path: string, over: Partial<AskedFor> = {}): AskedFor => ({ method: 'GET', url: new URL(path, SCOPE).href, mode: 'cors', ...over });
 const page = (path: string): AskedFor => asked(path, { mode: 'navigate' });
 
 /** A stand-in for the browser's caches and network, with what was put where. */
-function world(given: { online?: boolean; caches?: Record<string, Record<string, string>>; network?: Record<string, { status: number; body: string; type?: string }> } = {}) {
+function world(
+  given: {
+    online?: boolean;
+    caches?: Record<string, Record<string, string>>;
+    network?: Record<string, { status: number; body: string; type?: string }>;
+    /** The device's storage is full, or broken: writing or reading the cache throws. */
+    broken?: ('put' | 'match')[];
+  } = {},
+) {
   const stores = new Map<string, Map<string, Response>>();
   for (const [name, entries] of Object.entries(given.caches ?? {})) {
     stores.set(name, new Map(Object.entries(entries).map(([url, body]) => [new URL(url, SCOPE).href, new Response(body)])));
@@ -34,15 +49,18 @@ function world(given: { online?: boolean; caches?: Record<string, Record<string,
         return Promise.reject(new TypeError('Failed to fetch'));
       }
       const path = new URL(url).pathname.slice(1);
-      const found = given.network?.[path] ?? (FILES.includes(path) ? { status: 200, body: `fresh ${path}` } : { status: 404, body: 'not found' });
+      const found = given.network?.[path] ?? (FILES.includes(path) ? { status: 200, body: path === 'index.html' ? FRESH_PAGE : `fresh ${path}` } : { status: 404, body: 'not found' });
 
-      return Promise.resolve(new Response(found.body, { status: found.status, headers: { 'Content-Type': found.type ?? (path.endsWith('.html') ? 'text/html' : 'application/octet-stream') } }));
+      return Promise.resolve(new Response(found.body, { status: found.status, headers: { 'Content-Type': found.type ?? typeOf(path) } }));
     },
     caches: {
       keys: () => Promise.resolve([...stores.keys()]),
       delete: (name) => Promise.resolve(stores.delete(name)),
-      match: (name, url) => Promise.resolve(stores.get(name)?.get(url)?.clone()),
+      match: (name, url) => (given.broken?.includes('match') === true ? Promise.reject(new Error('The cache cannot be read')) : Promise.resolve(stores.get(name)?.get(url)?.clone())),
       put: (name, url, response) => {
+        if (given.broken?.includes('put') === true) {
+          return Promise.reject(new DOMException('The quota has been exceeded.', 'QuotaExceededError'));
+        }
         if (!stores.has(name)) {
           stores.set(name, new Map());
         }
@@ -77,6 +95,9 @@ describe('what the worker does with a request', () => {
     ['something that changes something', asked('api/v1/logs/sync', { method: 'POST' }), 'network'],
     ['another site', asked('https://elsewhere.example/assets/index-abc123.js'), 'network'],
     ['the worker itself', asked('sw.js'), 'network'],
+    ['the worker itself, opened as a page', page('sw.js'), 'network'],
+    ['a file of the server that is not the app’s, opened as a page', page('robots.txt'), 'network'],
+    ['a page whose name has a dot only in a folder', page('v1.2/friends'), 'shell'],
   ] as const)('%s: %s → %s', (_name, request, route) => {
     expect(routeOf(request, SCOPE, FILES)).toBe(route);
   });
@@ -108,7 +129,19 @@ describe('installing and activating', () => {
     await install(w.self);
 
     expect(w.urlsIn(CURRENT)).toEqual([...FILES].sort());
-    expect(await w.textIn(CURRENT, 'index.html')).toBe('fresh index.html');
+    expect(await w.textIn(CURRENT, 'index.html')).toBe(FRESH_PAGE);
+  });
+
+  it('an install that gets a page where a script should be (a server that answers every address with its page) fails', async () => {
+    const w = world({ network: { 'assets/index-abc123.js': { status: 200, body: FRESH_PAGE, type: 'text/html' } } });
+
+    await expect(install(w.self)).rejects.toThrow();
+  });
+
+  it('an install that gets some other page for the app’s page (maintenance, a portal) fails', async () => {
+    const w = world({ network: { 'index.html': { status: 200, body: '<html><body>Back soon</body></html>', type: 'text/html' } } });
+
+    await expect(install(w.self)).rejects.toThrow();
   });
 
   it('an install that cannot get a file fails as a whole: a half app is never served', async () => {
@@ -127,15 +160,56 @@ describe('installing and activating', () => {
 });
 
 describe('answering', () => {
-  const installed = { [CURRENT]: Object.fromEntries(FILES.map((file) => [file, `cached ${file}`])) };
+  const installed = { [CURRENT]: Object.fromEntries(FILES.map((file) => [file, file === 'index.html' ? KEPT_PAGE : `cached ${file}`])) };
 
   it('a page with a connection comes from the network, and the kept start page is renewed', async () => {
     const w = world({ caches: installed });
 
     const response = await answer(page('friends'), w.self);
 
-    expect(await response?.text()).toBe('fresh index.html');
-    expect(await w.textIn(CURRENT, 'index.html')).toBe('fresh index.html');
+    expect(await response?.text()).toBe(FRESH_PAGE);
+    expect(await w.textIn(CURRENT, 'index.html')).toBe(FRESH_PAGE);
+  });
+
+  it('a device whose storage is full still gets the page from the network: keeping it is a favour, not a condition', async () => {
+    const w = world({ caches: installed, broken: ['put'] });
+
+    const response = await answer(page('friends'), w.self);
+
+    expect(await response?.text()).toBe(FRESH_PAGE);
+  });
+
+  it('a cache that cannot be read does not stand between the user and the network', async () => {
+    const w = world({ caches: installed, broken: ['match'] });
+
+    expect(await (await answer(page('friends'), w.self))?.text()).toBe(FRESH_PAGE);
+    expect(await (await answer(asked('assets/index-abc123.js'), w.self))?.text()).toBe('fresh assets/index-abc123.js');
+  });
+
+  it('a page of the server that is not the app (maintenance, with status 200) is shown but never kept over the app', async () => {
+    const w = world({ caches: installed, network: { 'index.html': { status: 200, body: '<html><body>Back soon</body></html>', type: 'text/html' } } });
+
+    await answer(page(''), w.self);
+
+    expect(await w.textIn(CURRENT, 'index.html')).toBe(KEPT_PAGE);
+  });
+
+  it('a cache the browser threw away is filled again, whole, at the next page with a connection', async () => {
+    const w = world();
+
+    const response = await answer(page('friends'), w.self);
+
+    expect(await response?.text()).toBe(FRESH_PAGE);
+    expect(w.urlsIn(CURRENT)).toEqual([...FILES].sort());
+  });
+
+  it('a page is never kept alone: when the files cannot be fetched again, nothing is kept', async () => {
+    const w = world({ network: { 'assets/index-def456.css': { status: 500, body: 'oops' } } });
+
+    const response = await answer(page('friends'), w.self);
+
+    expect(await response?.text()).toBe(FRESH_PAGE);
+    expect(w.urlsIn(CURRENT)).not.toContain('index.html');
   });
 
   it('FR-LOG-02: a page without a connection is the app as it was kept', async () => {
@@ -143,7 +217,7 @@ describe('answering', () => {
 
     const response = await answer(page('friends'), w.self);
 
-    expect(await response?.text()).toBe('cached index.html');
+    expect(await response?.text()).toBe(KEPT_PAGE);
   });
 
   it('the network is asked for the app’s start page, never for the address of the page: a token in it goes nowhere new', async () => {
@@ -161,8 +235,8 @@ describe('answering', () => {
 
     const response = await answer(page(''), w.self);
 
-    expect(await response?.text()).toBe('cached index.html');
-    expect(await w.textIn(CURRENT, 'index.html')).toBe('cached index.html');
+    expect(await response?.text()).toBe(KEPT_PAGE);
+    expect(await w.textIn(CURRENT, 'index.html')).toBe(KEPT_PAGE);
   });
 
   it('an answer for the page that is not HTML (a portal of a hotel network) is not kept', async () => {
@@ -170,7 +244,7 @@ describe('answering', () => {
 
     await answer(page(''), w.self);
 
-    expect(await w.textIn(CURRENT, 'index.html')).toBe('cached index.html');
+    expect(await w.textIn(CURRENT, 'index.html')).toBe(KEPT_PAGE);
   });
 
   it('a file of the app comes from the device without asking the network', async () => {
@@ -217,14 +291,28 @@ describe('what the build puts into the worker', () => {
     ]);
   });
 
-  it('the version changes when a file of the build changes, and only then', () => {
-    const one = workerSource('/* worker */', ['index.html', 'assets/a-1.js']);
-    const same = workerSource('/* worker */', ['assets/a-1.js', 'index.html']);
-    const other = workerSource('/* worker */', ['index.html', 'assets/a-2.js']);
+  it('files a web server does not hand out are not listed', () => {
+    expect(precacheOf(['index.html', '.htaccess', 'icons/.DS_Store', 'assets/a-1.js'])).toEqual(['assets/a-1.js', 'index.html']);
+  });
+
+  it('the version follows what the files hold and the worker’s own code, not only the names', () => {
+    const contents = { 'index.html': 'page', 'manifest.webmanifest': '{"name":"A"}' };
+    const one = versionOf('/* worker */', contents);
+
+    expect(versionOf('/* worker */', { 'manifest.webmanifest': '{"name":"A"}', 'index.html': 'page' })).toBe(one);
+    expect(versionOf('/* worker */', { ...contents, 'manifest.webmanifest': '{"name":"B"}' })).not.toBe(one);
+    expect(versionOf('/* worker, corrected */', contents)).not.toBe(one);
+    expect(one).toMatch(/^[a-z0-9]{6,}$/);
+  });
+
+  it('the worker’s source carries the version it is given, the files and the code', () => {
+    const one = workerSource('/* worker */', ['index.html', 'assets/a-1.js'], 'abc123');
+    const same = workerSource('/* worker */', ['assets/a-1.js', 'index.html'], 'abc123');
 
     expect(same).toBe(one);
-    expect(other).not.toBe(one);
+    expect(workerSource('/* worker */', ['index.html', 'assets/a-1.js'], 'def456')).not.toBe(one);
     expect(one).toContain('assets/a-1.js');
+    expect(one).toContain('"abc123"');
     expect(one).toContain('/* worker */');
   });
 });
@@ -260,6 +348,8 @@ describe('the app as something that can be installed', () => {
     const html = read('index.html');
 
     expect(html).toMatch(/<link rel="manifest" href="[^"]*manifest\.webmanifest"/);
-    expect(html).toMatch(/<meta name="theme-color" content="#[0-9a-fA-F]{6}"/);
+    // One for each colour scheme: the frame of the browser follows the app's.
+    expect(html).toMatch(/<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#[0-9a-fA-F]{6}"/);
+    expect(html).toMatch(/<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#[0-9a-fA-F]{6}"/);
   });
 });
