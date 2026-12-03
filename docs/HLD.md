@@ -1629,13 +1629,19 @@ from the device's clock or zone); the days among them that are open and not chec
 open" ("Yesterday", the day before by its date, with day and month from `Intl` in UTC; English uses the British
 order, "30 November"). A failure of that request is silent.
 
+**Nudges on the dashboard** (FR-SOC-03; §4.12). The dashboard asks `GET /nudges` when it opens and when the app comes
+to the front again (`app/useToday.ts`). While today is not checked in, a region "Nudges" above the check-in lists
+"<name> nudged you to check in." per friend, the first one first; without a nudge there is no region. After the
+check-in it is gone, whatever an earlier answer said. A failure of that request is silent: a nudge is a hint, and
+the dashboard works without it.
+
 **The progress** (FR-GAME-06): check-in streak, under-limit streak, freezes, level and XP as the server has them
 (numbers formatted for the language), a progress bar "XP to the next level", and a note while `provisional`.
 
-**The main navigation.** The dashboard, the friends, duels and leagues screens share a layout route with
-`<nav aria-label="Main">` ("Hauptmenü"): "Today" (`/`), "Friends" (`/friends`), "Duels" (`/duels`, "Duelle") and
-"Leagues" (`/leagues`, "Ligen"), the current one with `aria-current="page"` (react-router's `NavLink`), filled so it
-does not depend on colour alone. The four fit a phone width side by side; where the words are longer, the row wraps.
+**The main navigation.** The dashboard, the friends, duels, leagues and feed screens share a layout route with
+`<nav aria-label="Main">` ("Hauptmenü"): "Today" (`/`), "Friends" (`/friends`), "Duels" (`/duels`, "Duelle"),
+"Leagues" (`/leagues`, "Ligen") and "Feed" (`/feed`), the current one with `aria-current="page"` (react-router's
+`NavLink`), filled so it does not depend on colour alone. Where the words do not fit a phone width, the row wraps.
 The onboarding has none.
 
 **The friends screen** (FR-FRND-01 to FR-FRND-04; §4.7). It loads `GET /friends`, `GET /me/invite` and
@@ -1666,6 +1672,13 @@ the URL.
   region and the lists are loaded again; the field is emptied. `invite_not_found`, `own_invite`, `already_friends`
   and `friend_limit_reached` have words of their own in an alert, and the code stays to be corrected. A 422 on
   `code` is said at the field.
+- *Nudging* (FR-SOC-03, FR-SOC-04). Every friend has "Nudge" ("Nudge <name>"), `POST /friends/nudge` with the user
+  id in the body, in the screen's one lane. The app never suggests it knows whether the nudge arrived (the server
+  answers the same either way, §4.12). After 204 the button gives way to "Nudge sent to <name>. <name> sees it only
+  on a day without a check-in.", after `already_nudged` to "You nudged <name> today already."; the sentence takes the
+  focus (the button that had it is gone). It is held in the screen's state only: loaded anew, the screen offers the
+  nudge again. A 429 is the daily limit of reactions and nudges ("That was the last reaction or nudge for today…",
+  not a wait in minutes) and the button stays; `friend_not_found` says so and loads the lists again.
 - *The invite code.* The code, what it allows, "Copy the link" (`navigator.clipboard.writeText` with the server's
   `url`; "Copied." in a status region of the panel; when the browser refuses or has no clipboard, a read-only field
   "Your invite link", focused and selected, to copy by hand), and "Get a new code" behind its question.
@@ -1787,6 +1800,34 @@ a person; the address bar stays `/leagues`.
 **Not built yet** (slice 3c): the avatar; the period shown in the address (a reload starts with the running week
 again); a period chosen directly (only one step back at a time); a way forward other than "The current one".
 
+**The feed screen** (FR-SOC-01, FR-SOC-02, FR-SOC-04; §4.12). It loads `GET /feed` once and shows "Loading" until it
+answers; only the newest load is shown (`app/useFeed.ts`). If it fails: "The feed could not be loaded." with the words
+of `explain()` and "Try again". The entries are a list "What you and your friends reached" in the server's order, each
+a card with one sentence (`screens/feed/words.ts`): "Bob reached level 5.", "Bob earned the badge “7-day check-in
+streak”.", "Bob won a duel against Carol." ("Bob won a duel." without an opponent), "Bob and Carol drew a duel.",
+"Bob reached a health milestone: 12 hours since the last session."; an own entry speaks to the user ("You reached
+level 3."). An entry of a type, badge or milestone this version does not know, or without the value its type needs
+(a `level_up` without a level), is left out; with nothing left: "Nothing here yet. What you and your friends reach
+shows up here." No entry has a time, and the page has no `<time>` (FR-FRND-03). The names of all badges and the
+milestone words are under `badges.name.<key>` and `milestones.name.<key>` (`app/achievements.ts` says which keys this
+version knows), for the badges screen to reuse.
+
+- *Reactions.* An entry of somebody else has a group "Your reaction" with three toggle buttons (`aria-pressed`):
+  👏 Cheer, 💪 Strong, 🔥 Keep going (the emoji hidden from screen readers). `POST /feed/reactions` with the entry id
+  in the body; the button marked is the reaction the answer says is stored. XP above zero are said in a status inside
+  the entry ("+2 XP for your reaction."); a changed reaction earns nothing and says nothing. The reaction chosen
+  already is not sent again. One request at a time for the whole screen: meanwhile every reaction button is
+  disabled, and the focus goes back to the clicked one afterwards. `feed_entry_not_found` says "This entry is not in
+  your feed any more." and loads the feed again; a 429 is the daily limit of reactions and nudges; everything else is
+  said by `explain()`. Nothing is marked after a failure.
+- *Own entries* have no buttons, and list who reacted ("Reactions": "👏 Bob cheers", "🔥 Carol says keep going"), as
+  the server sends it (only to the owner); without a reaction there is no list.
+
+*Where ids travel.* The entry id goes in the body of `POST /feed/reactions`, the friend's user id in the body of
+`POST /friends/nudge`; the address bar stays `/feed`.
+
+**Not built yet** (slice 4a): the avatar, the badges screen, and a feed that loads more than the server's 50 newest.
+
 **Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
 something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
 empties the logbook of the account on this device (`logbook.clear()`) before `session.logOut()`.
@@ -1883,8 +1924,8 @@ do: a logout still owed to the server would end the new session.
 
 | Folder | What |
 |---|---|
-| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`) and of the duels screen (`useDuels.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
-| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/` |
+| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), of the duels screen (`useDuels.ts`) and of the feed screen (`useFeed.ts`), the badges and milestones this version knows (`achievements.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
+| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/`, of the feed screen in `screens/feed/` |
 | `ui/` | Small shared pieces: page frame, text field, checkbox, radios and select, button, alert and status notices, the modal question, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
 | `i18n/` | The words in German and English (`de.ts`, `en.ts`), with the same keys (the compiler checks), i18next |
 
