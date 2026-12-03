@@ -226,6 +226,8 @@ export function explainDuels(error: unknown, t: T): string {
         return t('duels.problem.notOpen');
       case 'duel_not_found':
         return t('duels.problem.notFound');
+      case 'plan_required':
+        return t('duels.problem.planRequired');
     }
   }
 

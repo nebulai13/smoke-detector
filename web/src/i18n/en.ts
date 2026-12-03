@@ -242,6 +242,7 @@ export const en = {
       notFriends: 'You two are not friends any more.',
       notOpen: 'This challenge is not open any more.',
       notFound: 'This duel is not there any more.',
+      planRequired: 'Set up your plan first: a duel needs it.',
     },
   },
   friends: {
@@ -295,7 +296,7 @@ export const en = {
     declined: 'The request of {{name}} is declined.',
     withdrawn: 'Your request to {{name}} is taken back.',
     removeQuestion: 'Remove {{name}}?',
-    removeText: 'You will not see each other any more. Running duels between you two end. {{name}} is not told.',
+    removeText: 'You will not see each other any more. Running duels between you two end. {{name}} gets no message about it.',
     removeKeep: 'Keep {{name}}',
     removed: 'You and {{name}} are not friends any more.',
     blockQuestion: 'Block {{name}}?',
