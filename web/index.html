@@ -13,6 +13,8 @@
     <!-- Installing the app (HLD §6.3). The colours are --air of the brand (ui/tokens.css), in light and in dark
          mode, so that the browser's frame follows the app's colour scheme. -->
     <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- Without it a browser asks for /favicon.ico, which the app does not have. -->
+    <link rel="icon" type="image/png" href="/icons/icon-192.png" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#12a07c" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#3dd4ac" />
   </head>

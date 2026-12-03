@@ -1837,7 +1837,8 @@ only when it has a duel in it, in the server's order (newest first):
   with Accept and Decline ("Accept the duel with <name>"). Accept answers with the duel: the status says "The duel
   with <name> is on. It starts on <startsOn>." and the duels are loaded again.
 - "Your challenges" (`proposed`, the challenger): "Waiting for <name>." with the period and "Take back".
-- "Running" (`active`): "Against <name>", "<period>, until <endsOn>", the user's own reduction ("You: 40 % less", or
+- "Running" (`active`): "Against <name>", "<period>, <startsOn> to <endsOn>" ("1 week, 30 November to 6 December":
+  both dates, because an accepted duel starts on the next day; the period alone while a duel has no dates), the user's own reduction ("You: 40 % less", or
   "12 % more" above the baseline: never a minus sign), who is ahead ("You are ahead.", "<name> is ahead.", "You two
   are level."; without a standing "No day counts yet." when no day of either side counts, otherwise "Who is ahead
   shows once you both have a final day."), of the friend only "<name>: N days counted", and one note for the list:
@@ -1891,8 +1892,12 @@ boxed notice) that is in the page under the toggles from the start and stays the
 read out (NFR-09). When the user's own entry is the only one, "Nobody to compare with yet." follows the list with a
 link "Add friends" to `/friends`. The rows of the list:
 
-- *Running* (`final` false): one sentence that the league still runs and that of the friends the user sees who is
-  ahead, over the days final for both. A friend is "<name> … ahead of you", "level with you" or "behind you", without
+- *Running* (`final` false): of the period asked for as `current`, one sentence that the league still runs and that
+  of the friends the user sees who is ahead, over the days final for both. The server calls a league final only when
+  a result is stored for the user, so an earlier period can stay not final for good (the user was not in it, or its
+  result is still being worked out); of such a period the sentence is "This period is over. There is no final result
+  for you: it is still being worked out, or you were not in it." Which one is said follows the period the screen asked
+  for, never the device's clock. A friend is "<name> … ahead of you", "level with you" or "behind you", without
   a rank or a percentage (the screen shows none even if one were sent); without a standing "No day counts yet" when
   the friend has no day that counts, otherwise "compared once you have a final day". The user's own entry
   (`aria-current="true"`) is "<rank>. You … N % less" ("N % more" above the baseline, never a minus sign), without a
@@ -1965,7 +1970,9 @@ account's time zone (`me.timeZone`) and language, never the device's.
 
 - *Badges.* All 17 of `BadgeKey`, in its order (`BADGE_KEYS` in `app/achievements.ts`), each a card with its name
   (`badges.name.<key>`), what it is for (`badges.about.<key>`, written from SRS Appendix B) and "Earned on 22 November
-  2026" or "Not yet". Above them "N of 17 earned", which counts only the badges this version knows; a badge the
+  2026" or "Not yet". Under the heading, always: "A badge is awarded when what earns it is final: a day 48 hours after
+  it ended, a duel when it is decided, a league when its ranks are stored." (§4.10 "When a badge is awarded"), so that
+  nobody waits for one right after a check-in. Above them "N of 17 earned", which counts only the badges this version knows; a badge the
   server sends that this version does not know is left out. Earned and not yet differ in words; a gold edge only adds
   to that. Nothing is red. "Limit halved" and "Target reached" are about a checked-in day, "Target reached" only in a
   plan that began above the target, and a league champion is first among at least three people who reduced, as
@@ -2160,6 +2167,18 @@ has no logbook to empty that the dashboard would not have emptied).
   `localStorage` (the product logged last, the badges shown) and empties its logbook. A session that ends by itself
   (a refused renewal) or a logout in another tab leaves them on the device until the next logout of that account
   in this browser. Cleaning up there would need a change to the session module (`core/session`), which is not made.
+
+**First run against the real server (3 December 2026).** The web client was used against the real API for the first
+time. Fixed after it: a past league that is not final was called "still running"; a running duel did not say when it
+starts; the progress screen did not say when a badge comes; `index.html` had no icon link, so browsers asked for
+`/favicon.ico`. Found and left as they are:
+
+- The XP of the week count final days only, so they can show 0 while the dashboard already shows provisional XP.
+- The friends screen does not load again by itself when a friend request arrives.
+- Logging out is offered on the dashboard only (and in the onboarding), not on the other screens.
+- The local development stack answers the consent versions as `dev`, while the client is built for `draft-2`, so a
+  local registration offers "Load the page again" unless the versions are set when the API is started. That is a
+  setting of the local stack, not changed here.
 
 **Not built yet** (slice 2): back-dating a log, a list of today's logs to delete older ones (only the last log of
 the visit can be undone), `lastSessionBefore` in the onboarding, and changing the plan.

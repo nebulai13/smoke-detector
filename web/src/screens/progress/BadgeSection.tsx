@@ -35,6 +35,9 @@ export function BadgeSection({ badges, timeZone, language }: BadgeSectionProps) 
       <h2 id={heading} ref={title} tabIndex={-1} className="section-title">
         {t('progressScreen.badges')}
       </h2>
+      {/* A badge comes only when what earns it is final, not right after a check-in: said here so that nobody waits
+          for one that cannot come yet. */}
+      <p className="muted">{t('progressScreen.whenAwarded')}</p>
       {/* In the page from the start, so that the celebration is read out when the badges arrive. */}
       <LiveStatus label={t('progressScreen.newBadgeLabel')} className="badge-celebration">
         {fresh.length === 0 ? null : fresh.map((key) => <p key={key}>{t('progressScreen.newBadge', { badge: t(`badges.name.${key}`) })}</p>)}

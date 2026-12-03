@@ -141,14 +141,19 @@ export function OutgoingChallenges({ duels, working, locked, onWithdraw }: Outgo
   );
 }
 
-/** "1 week, until 6 December", or the period alone before the duel has dates. */
+/** "1 week, 30 November to 6 December", or the period alone before the duel has dates. Both dates, because an
+ *  accepted duel starts on the next day: "until …" alone hid that it had not begun yet. */
 function usePeriodLine() {
   const { t, i18n } = useTranslation();
 
   return (duel: Duel) => {
     const period = periodWords(t, duel.periodDays);
+    if (duel.startsOn === null || duel.endsOn === null) {
+      return period;
+    }
+    const language = i18n.language as Language;
 
-    return duel.endsOn === null ? period : t('duels.until', { period, date: dayAndMonth(duel.endsOn, i18n.language as Language) });
+    return t('duels.dates', { period, from: dayAndMonth(duel.startsOn, language), to: dayAndMonth(duel.endsOn, language) });
   };
 }
 
