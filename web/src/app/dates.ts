@@ -27,3 +27,17 @@ export function dayAndMonth(date: string, language: Language): string {
 
   return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(year, month - 1, day)));
 }
+
+/**
+ * The day and the month of a moment (`2026-12-04T12:00:00Z`) in the account's time zone (`me.timeZone`), not the
+ * device's. A zone this browser does not know falls back to UTC.
+ */
+export function dayAndMonthAt(instant: string, timeZone: string, language: Language): string {
+  const locale = language === 'en' ? 'en-GB' : language;
+  const moment = new Date(instant);
+  try {
+    return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone }).format(moment);
+  } catch {
+    return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(moment);
+  }
+}

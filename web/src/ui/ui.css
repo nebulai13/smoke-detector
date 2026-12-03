@@ -721,6 +721,55 @@ select.field__input {
 
 /* A question that has to be answered before anything else (src/ui/Question.tsx) */
 
+/* The duels screen (src/screens/DuelsScreen.tsx): the lists reuse .panel, .people, .person and .fact. */
+
+.duel__standing {
+  margin: 0;
+  font-weight: 700;
+}
+
+/* The user's own reduction: the brand's green as a mark, never as text. */
+.fact--duel {
+  border-left-color: var(--air);
+}
+
+.duel-days {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.duel-days__table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border-radius: var(--radius-small);
+  font-size: 0.9375rem;
+}
+
+.duel-days__caption {
+  padding-bottom: 6px;
+  font-weight: 700;
+  text-align: left;
+}
+
+.duel-days__table th,
+.duel-days__table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.duel-days__table th {
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+
+.duel-days__table tr:last-child td {
+  border-bottom: none;
+}
+
 .dialog-backdrop {
   position: fixed;
   inset: 0;
