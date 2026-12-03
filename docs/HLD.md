@@ -1680,11 +1680,39 @@ for the end of the quiet hours, and is dropped when that is at or past the end o
 `league_overtaken` (FR-NOTIF-02, setting `leagues`), the decision "Overtaken in a league stays in v1" above. A
 pull request of its own, as the owner decided (question 6 of part 3b).
 
-**The rule.** When `days:finalize` makes a day of a user final, `FinalizeDays` calls `NoticeOvertakes` in the
-same transaction, after the progress with the new next day to finalize is stored (so the day counts as final)
-and after the league result of a last day (`LeagueScores`). The league is the **week** that holds that day;
-the monthly, quarterly and half-year leagues tell nobody. The user and each friend of today
-(`LeagueFriends`) are compared:
+**When the look happens (reworked after the audit of 2026-12-02).** `FinalizeDays` calls `NoticeOvertakes`
+**after** the days a run made final for a user are committed, never inside their transaction: once per user and
+run, with the **last** day the run made final for that user (also when a later step of the user failed or the run
+ran out of time; a user whose run made no day final is not looked at). The audit found that the look inside the
+day's transaction cost too much: any failure there (a friend's damaged row, a foreign-key error when a friend
+deletes the account, a deadlock) rolled back the user's own day, every minute, for ever; writing rows that refer to
+the friend took a shared lock on the friend's `users` row while the user's own was held exclusively, so two
+overlapping runs that finalize two friends could deadlock and friends' requests waited behind the cron job; the
+views were read without a lock, so two transactions could both see "not told"; and after an outage every day of the
+backlog was compared, so a lead that existed for one intermediate day only was told as news. Hence:
+
+- **One small transaction per pair of friends.** It locks both accounts first, in the fixed order of `LockedPair`
+  (the smaller id as text first, §4.7 "Locks"), and only then reads the friend's calendar, the two scores and the two
+  stored views, and writes. An account that is gone (deleted since, the link not yet erased) passes the pair over
+  without a word. Any other look at the same pair waits for the locks, and a transaction's snapshot begins with its
+  first plain read, after the locks: the views it reads are the ones the look before wrote, nobody is told twice,
+  and no order of the two row writes is needed.
+- **A failure costs a notification, never a day.** A pair that fails is rolled back as a whole (neither view is
+  written), logged as an error with the class of the failure only (no ids, no message), and the other pairs go on.
+  Nothing is thrown back to `FinalizeDays`: the days stay final and the report of the run does not change.
+- **Only where things stand at the end.** After an outage the backlog of a user is made final in one run, and only
+  its last day is compared: a lead that held for one day of the backlog was never the state of things anybody could
+  have seen.
+- **Seven days of news** (`NoticeOvertakes::NEWS_FOR_DAYS`). A day whose week ended more than seven days before the
+  user's today (the week's last day plus seven days lies before the user's local today) is not compared at all: a
+  push about a week long over is no news.
+- **A final league tells nothing.** A view is touched only while its user's own league of that week is not final:
+  a user whose stored result of the week has its award (§4.9 "Rank and reward"; the league screen shows them no
+  "ahead" or "behind" any more) is neither told nor is their view rewritten. The other user's view of the pair
+  still follows.
+
+**The rule.** The league is the **week** that holds that day; the monthly, quarterly and half-year leagues tell
+nobody. The user and each friend of today (`LeagueFriends`) are compared:
 
 - **"Ahead" is the league screen's own comparison** (§4.9 "What a user sees"): each side's score is its stored
   result for the week where there is one, otherwise its final days of the week from the first day of the week
@@ -1705,10 +1733,9 @@ the monthly, quarterly and half-year leagues tell nobody. The user and each frie
 - A new week begins without a memory: its first look tells nobody.
 
 **The table `league_overtakes`** (user_id, friend_id, period, friend_ahead, told; primary key the first three,
-an index on friend_id for its foreign key; both ids `ON DELETE CASCADE`). The two views of a pair are always
-written in the same order, the one of the smaller user id first, so that two days of the two friends that
-become final at the same moment take the row locks in the same order and the second transaction waits instead
-of deadlocking. Rows of past weeks are kept; they are small, and go with either account.
+an index on friend_id for its foreign key; both ids `ON DELETE CASCADE`). Its rows are written only under the locks
+of both accounts (above), so the two views of a pair need no order of their own. Rows of past weeks are kept; they
+are small, and go with either account.
 
 **Export and deletion.** Registered like the other tables that name two users: the export lists the user's own
 views as `leagueStandings` (`period`, `friendId`, `friendAhead`, `told`; by week, then by friend id). A friend's
@@ -1717,14 +1744,15 @@ view of the user is the friend's data and is not in the user's export. The erase
 
 **Known limits.**
 
-- **The cost:** per day that becomes final, the user's own final days of the week and each friend's are read
-  (one stored-result lookup and one range of day records per friend). Fine for the expected circles of
-  friends; a large one would want the friends' scores kept.
+- **The cost:** per user that a run of `days:finalize` makes a day final for, one small transaction per friend
+  (two account locks, one stored-result lookup and one range of day records per side, at most two view rows
+  written). Fine for the expected circles of friends; a large one would want the friends' scores kept.
 - **The notification comes about two days after the day it is about,** because a day is final 48 hours after
   it ended (§4.6), and a friend's days count only once final.
-- **Two days that become final in the same instant for two friends** are serialised by the row locks of the
-  two views (in the order above). The second transaction may then find the row changed since its snapshot
-  (MariaDB's snapshot isolation): it is rolled back and its day is finalized by the next run of the cron job.
+- **A failed look is not tried again.** The pair is looked at again only when the next day of either becomes
+  final; a change in between that the failed look would have told is then told (if it still holds) or lost.
+- **A run that ends between a day and its look** (the process dies after the commit) loses that look the same way:
+  the day is final, the notification is not sent.
 
 ---
 

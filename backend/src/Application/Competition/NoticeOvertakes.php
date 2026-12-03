@@ -5,26 +5,39 @@ declare(strict_types=1);
 namespace SmokeDetector\Application\Competition;
 
 use DateTimeImmutable;
+use Psr\Log\LoggerInterface;
+use SmokeDetector\Application\Account\AccountNotFound;
 use SmokeDetector\Application\Account\UserId;
+use SmokeDetector\Application\Account\UserRepository;
 use SmokeDetector\Application\Day\Calendar;
 use SmokeDetector\Application\Day\Calendars;
 use SmokeDetector\Application\Day\DayRecords;
 use SmokeDetector\Application\Day\ProgressRecords;
 use SmokeDetector\Application\Friends\FriendLinks;
+use SmokeDetector\Application\Friends\LockedPair;
 use SmokeDetector\Application\Notification\QueueNotifications;
 use SmokeDetector\Application\Time\LocalDate;
+use SmokeDetector\Application\TransactionRunner;
 use SmokeDetector\Domain\Competition\CompetitionScore;
 use SmokeDetector\Domain\Xp\LeaguePeriod;
+use Throwable;
 
 /**
- * "Overtaken in a league" (HLD §4.15 "Part 3c"; SRS FR-NOTIF-02). Called by FinalizeDays in the transaction
- * that makes a day final, once the day counts as final: the user and each friend are compared over the
- * weekly league that holds the day, exactly as the league screen compares them (LeagueComparison), and
- * somebody a friend moved ahead of is told, once per friend and week.
+ * "Overtaken in a league" (HLD §4.15 "Part 3c"; SRS FR-NOTIF-02). Called by FinalizeDays once the days of a
+ * user that a run made final are stored for good, outside any transaction, with the last of them: the user and
+ * each friend are compared over the weekly league that holds the day, exactly as the league screen compares
+ * them (LeagueComparison), and somebody a friend moved ahead of is told, once per friend and week.
  *
+ * - One transaction per pair of friends, which locks both accounts first (LockedPair) and only then reads the
+ *   friend's calendar, the two scores and the two stored views. A pair of which an account is gone is passed
+ *   over. A pair that fails is rolled back as a whole and logged with the class of the failure only, and the
+ *   other pairs go on: a failure costs a notification, never a day. Nothing is thrown.
+ * - A week that ended more than NEWS_FOR_DAYS days before the user's today is not compared: it is no news.
  * - Each pair is written down from both sides: the user's view of the friend and the friend's view of the
  *   user. A friend without a plan, or a pair of which one has no score (no final day in the week), is not
  *   compared and nothing is written.
+ * - A view is touched only while its user's own league of the week is not final (the user's stored result
+ *   has no award): the league screen of a final league shows nobody ahead or behind.
  * - The first look at a pair in a week tells nobody: nobody moved.
  * - A view whose friend was not ahead and now is, and whose user was not told this week, queues
  *   `league_overtaken` for that user, naming the friend; the view is then told for the rest of the week.
@@ -33,7 +46,12 @@ use SmokeDetector\Domain\Xp\LeaguePeriod;
  */
 final readonly class NoticeOvertakes
 {
+    /** A week that ended more than this many days before the user's today is not compared any more. */
+    public const int NEWS_FOR_DAYS = 7;
+
     public function __construct(
+        private TransactionRunner $transactions,
+        private UserRepository $users,
         private FriendLinks $links,
         private Calendars $calendars,
         private DayRecords $records,
@@ -41,62 +59,97 @@ final readonly class NoticeOvertakes
         private LeagueResults $results,
         private LeagueStandings $standings,
         private QueueNotifications $notifications,
+        private LoggerInterface $logger,
     ) {
     }
 
     /**
-     * @param Calendar  $calendar The calendar of the user whose day has just become final.
-     * @param LocalDate $date     That day. It counts as final already (the progress is stored).
+     * Only outside a transaction: it runs its own, one per friend.
+     *
+     * @param Calendar  $calendar The calendar of the user whose day has become final.
+     * @param LocalDate $date     That day, stored as final already (the last one a run made final for the user).
      */
     public function dayFinalized(Calendar $calendar, LocalDate $date, DateTimeImmutable $now): void
     {
         $league = CalendarPeriod::containing(LeaguePeriod::Week, $date);
-        $userId = $calendar->plan->userId;
-        $own = $this->scoreOf($userId, $calendar, $league);
-        if ($own === null) {
+        if ($league->last()->plusDays(self::NEWS_FOR_DAYS)->isBefore($calendar->today($now))) {
             return;
         }
+        $userId = $calendar->plan->userId;
 
-        foreach (LeagueFriends::of($this->links, $userId) as $friendId) {
-            $theirs = $this->scoreOf($friendId, $this->calendars->of($friendId), $league);
-            if ($theirs !== null) {
-                $this->compare($userId, $friendId, LeagueComparison::standing($theirs, $own), $league->key, $now);
-            }
+        $friends = $this->safely(fn (): array => LeagueFriends::of($this->links, $userId)) ?? [];
+        foreach ($friends as $friendId) {
+            $this->safely(function () use ($calendar, $userId, $friendId, $league, $now): null {
+                $this->pair($calendar, $userId, $friendId, $league, $now);
+
+                return null;
+            });
         }
     }
 
     /**
-     * Looks at both views of a pair that was compared.
+     * Runs the work in a transaction of its own. A failure is rolled back and logged, never thrown.
      *
-     * @param DuelStanding $standing Where the friend stands against the user.
+     * @template T
+     *
+     * @param callable(): T $work
+     *
+     * @return T|null Null when the work failed.
      */
-    private function compare(UserId $userId, UserId $friendId, DuelStanding $standing, string $period, DateTimeImmutable $now): void
+    private function safely(callable $work): mixed
     {
-        // The two views of a pair are always written in the same order, the view of the smaller user id (as
-        // text) first, whichever of the two had the day: two days of the two that become final at the same
-        // moment then lock the two rows in the same order, and the second transaction waits for the first
-        // instead of deadlocking with it.
-        $views = [
-            $userId->value => [$userId, $friendId, $standing === DuelStanding::Ahead],
-            $friendId->value => [$friendId, $userId, $standing === DuelStanding::Behind],
-        ];
-        ksort($views, SORT_STRING);
-        foreach ($views as [$viewer, $other, $otherAhead]) {
-            $this->look($viewer, $other, $period, $otherAhead, $now);
+        try {
+            return $this->transactions->run($work);
+        } catch (Throwable $failure) {
+            // The class only: the message of a failure may hold a value of a row.
+            $this->logger->error('Who moved ahead in a league could not be looked at.', ['exception' => $failure::class]);
+
+            return null;
         }
     }
 
-    private function scoreOf(UserId $userId, ?Calendar $calendar, CalendarPeriod $league): ?CompetitionScore
+    /**
+     * One pair, inside its transaction: both accounts locked, then everything read and written.
+     */
+    private function pair(Calendar $calendar, UserId $userId, UserId $friendId, CalendarPeriod $league, DateTimeImmutable $now): void
     {
-        return LeagueComparison::score($this->results->find($userId, $league), $calendar, $league, $this->records, $this->progress);
+        try {
+            $friend = LockedPair::lock($this->users, $userId, $friendId);
+        } catch (AccountNotFound) {
+            // The user's own account is gone since the day was stored: its rows go with it.
+            $friend = null;
+        }
+        if ($friend === null) {
+            // An account is gone (the link goes with it a moment later): nothing to tell anybody.
+            return;
+        }
+        $ownResult = $this->results->find($userId, $league);
+        $own = LeagueComparison::score($ownResult, $calendar, $league, $this->records, $this->progress);
+        $theirResult = $this->results->find($friendId, $league);
+        $theirs = LeagueComparison::score($theirResult, $this->calendars->of($friendId), $league, $this->records, $this->progress);
+        if ($own === null || $theirs === null) {
+            return;
+        }
+
+        // The two views in any order: both accounts are locked, so any other transaction that writes a view of
+        // the two (the other one's day, or an overlapping run) waits for this one to end before it reads them, and
+        // the snapshot of this one begins with its first plain read, after the locks: no view is read stale.
+        $standing = LeagueComparison::standing($theirs, $own);
+        $this->look($ownResult, $userId, $friendId, $league->key, $standing === DuelStanding::Ahead, $now);
+        $this->look($theirResult, $friendId, $userId, $league->key, $standing === DuelStanding::Behind, $now);
     }
 
     /**
      * Compares one view with what was written down before, tells its user when the friend moved ahead, and
-     * writes down what changed.
+     * writes down what changed. A view whose user's league is final is left as it is.
+     *
+     * @param LeagueResult|null $stored The stored result of the view's user for the week, if any.
      */
-    private function look(UserId $userId, UserId $friendId, string $period, bool $friendAhead, DateTimeImmutable $now): void
+    private function look(?LeagueResult $stored, UserId $userId, UserId $friendId, string $period, bool $friendAhead, DateTimeImmutable $now): void
     {
+        if ($stored?->award !== null) {
+            return;
+        }
         $before = $this->standings->find($userId, $friendId, $period);
         if ($before === null) {
             $this->standings->save(new LeagueStanding($userId, $friendId, $period, $friendAhead, false));

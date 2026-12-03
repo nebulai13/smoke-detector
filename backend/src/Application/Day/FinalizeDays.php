@@ -20,6 +20,7 @@ use SmokeDetector\Application\Logging\SmokeLogs;
 use SmokeDetector\Application\Plan\BaselineEntry;
 use SmokeDetector\Application\Plan\BaselineHistory;
 use SmokeDetector\Application\Recovery\AwardMilestones;
+use SmokeDetector\Application\Time\LocalDate;
 use SmokeDetector\Application\TransactionRunner;
 use SmokeDetector\Domain\Day\DayEventType;
 use SmokeDetector\Domain\Day\DayFinalizer;
@@ -41,6 +42,9 @@ use Throwable;
  *   the next run.
  * - A step that fails is rolled back and logged without naming the user, and the run goes on with
  *   the next user. The report counts the user, so the command fails.
+ * - Once the user's steps of the run are over, the last day the run made final for the user is
+ *   compared with the friends' (NoticeOvertakes, HLD §4.15 "Part 3c"), outside the transactions of
+ *   the days: it cannot undo a day nor change the report.
  */
 final readonly class FinalizeDays
 {
@@ -92,9 +96,15 @@ final readonly class FinalizeDays
 
             foreach ($fresh as $userId) {
                 $served[$userId->value] = $userId;
+                // The calendar and the date of the last day this run made final for the user, once committed.
+                $last = null;
                 try {
                     do {
-                        $step = $this->transactions->run(fn (): FinalizeStep => $this->step($userId, $deadline));
+                        $finalized = null;
+                        $step = $this->transactions->run(function () use ($userId, $deadline, &$finalized): FinalizeStep {
+                            return $this->step($userId, $deadline, $finalized);
+                        });
+                        $last = $finalized ?? $last;
                         $days += $step === FinalizeStep::DayFinalized ? 1 : 0;
                         $baselines += $step === FinalizeStep::BaselineCalculated ? 1 : 0;
                     } while ($step === FinalizeStep::DayFinalized || $step === FinalizeStep::BaselineCalculated);
@@ -103,6 +113,12 @@ final readonly class FinalizeDays
                     $this->logger->error('The days of a user could not be finalized.', ['exception' => $failure::class]);
                     $failedUsers++;
                     $step = FinalizeStep::Failed;
+                }
+                if ($last !== null) {
+                    // Who moved ahead of whom in the weekly league (HLD §4.15 "Part 3c"): once per user and run,
+                    // with the last day made final, after its transaction. It throws nothing: what goes wrong
+                    // there costs a notification, never a day, and does not count in the report.
+                    $this->overtakes->dayFinalized($last[0], $last[1], $this->clock->now());
                 }
 
                 if ($step === FinalizeStep::OutOfTime) {
@@ -114,8 +130,10 @@ final readonly class FinalizeDays
 
     /**
      * The next thing that is due for the user, inside a transaction.
+     *
+     * @param array{Calendar, LocalDate}|null $finalized Set to the calendar and the date of the day made final, if one was.
      */
-    private function step(UserId $userId, DateTimeImmutable $deadline): FinalizeStep
+    private function step(UserId $userId, DateTimeImmutable $deadline, ?array &$finalized): FinalizeStep
     {
         // The lock comes first (HLD §4.5 "Transactions and locks"). An account deleted in the
         // meantime took its progress with it.
@@ -153,6 +171,7 @@ final readonly class FinalizeDays
         }
 
         $this->finalizeDay($calendar, $stored, $now);
+        $finalized = [$calendar, $stored->nextDay];
 
         return FinalizeStep::DayFinalized;
     }
@@ -194,9 +213,6 @@ final readonly class FinalizeDays
             Schedule::finalizeDueAt($calendar->days, $next),
             $stored->baselineDueAt,
         ));
-        // Who moved ahead of whom in the weekly league (HLD §4.15 "Part 3c"): after the progress is stored,
-        // so that the day counts as final in the comparison, and after the league result of a last day.
-        $this->overtakes->dayFinalized($calendar, $date, $now);
         if ($finalization->levelAfter > $finalization->levelBefore) {
             // One entry with the level reached, also when the day passed two (HLD §4.12).
             $this->feed->levelReached($userId, $finalization->levelAfter, $now);

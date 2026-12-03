@@ -40,8 +40,11 @@ is built; the build plan is HLD §10.
   with the six answers to the questions of part 3). Some tests under `backend/tests` still expect the state
   before the new table (the fixtures of the privacy tests, one command test): see the report of this branch.
 - **Step 7, part 3c (overtaken in a league): built on the branch `build/step-7-league-overtaken`** (on
-  `build/step-7-reminders`). When a day becomes final, `FinalizeDays` calls `NoticeOvertakes`: the user and
-  each friend are compared over the final days of the week of that day, as the league screen compares them
+  `build/step-7-reminders`). Once the days a run of `days:finalize` made final for a user are committed,
+  `FinalizeDays` calls `NoticeOvertakes` with the last of them (outside their transactions, since the audit of
+  2026-12-02: one transaction per pair of friends with both accounts locked, a failure costs a notification and
+  never a day, weeks over for more than seven days and final leagues are left alone): the user and each friend
+  are compared over the final days of the week of that day, as the league screen compares them
   (`LeagueComparison`, shared with `ShowLeague`), and a user whom a friend moved ahead of gets
   `league_overtaken`, once per friend and week. New table `league_overtakes` (migration
   `create_league_overtakes`, export member `leagueStandings`), HLD §4.15 "Part 3c". Some tests under
