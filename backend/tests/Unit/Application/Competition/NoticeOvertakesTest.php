@@ -51,6 +51,8 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
 
         self::assertSame([], $this->leagueStandings->all());
         self::assertSame([], $this->queued());
+        // Nothing to compare is no failure.
+        self::assertSame([], $this->logger->records);
     }
 
     public function test_FR_NOTIF_02_the_first_look_at_two_friends_writes_down_who_is_ahead_and_tells_nobody(): void
@@ -229,6 +231,8 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
             ],
             $this->standings(),
         );
+        // A friend without a plan is passed over, not stumbled over.
+        self::assertSame([], $this->logger->records);
     }
 
     public function test_FR_NOTIF_02_a_day_that_becomes_final_in_the_cron_job_is_compared_in_the_same_step(): void
@@ -249,9 +253,11 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
     {
         // An audit of 2026-12-02: the look ran in the transaction that makes the day final, and a failure there
         // (a friend's damaged row, a deadlock) would have kept the user's own day from ever becoming final.
-        $this->givenFinal($this->anna, '2026-11-16', [6]);
+        // Anna's Monday and Tuesday are final already (6 and 6: 50 %); Bob's Monday is (9: 25 %).
+        $this->givenFinal($this->anna, '2026-11-16', [6, 6]);
         $this->givenFinal($this->bob, '2026-11-16', [9]);
         $this->dayFinalized($this->bob, '2026-11-16');
+        // Bob's Tuesday without a session becomes final: 9 of 24 would put him ahead, and Anna would be told.
         $this->givenDay($this->bob, '2026-11-17', 0, '2026-11-17 20:00:00');
         $this->clock->travelTo(TestData::time('2026-11-19 23:00:00'));
         $this->leagueStandings->failNextSaves = 1;
@@ -419,10 +425,13 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
     }
 
     /**
-     * @return list<array{string, string, array<string, string>}> Type, receiver and ids of what was queued, in order.
+     * @return list<array{string, string, array<string, string>}> Type, receiver and ids of every "overtaken in a league" that was queued, in order. (A day that becomes final can queue other things, a badge for one.)
      */
     private function told(): array
     {
-        return array_map(static fn (array $row): array => [$row[0], $row[1], $row[2]], $this->queued());
+        return array_values(array_map(
+            static fn (array $row): array => [$row[0], $row[1], $row[2]],
+            array_filter($this->queued(), static fn (array $row): bool => $row[0] === 'league_overtaken'),
+        ));
     }
 }
