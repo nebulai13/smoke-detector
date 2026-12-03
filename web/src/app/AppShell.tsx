@@ -10,6 +10,7 @@ import { FriendsScreen } from '@/screens/FriendsScreen';
 import { ForgotPasswordScreen } from '@/screens/ForgotPasswordScreen';
 import { LeaguesScreen } from '@/screens/LeaguesScreen';
 import { LoginScreen } from '@/screens/LoginScreen';
+import { MoreScreen } from '@/screens/MoreScreen';
 import { NotFoundScreen } from '@/screens/NotFoundScreen';
 import { OnboardingScreen } from '@/screens/OnboardingScreen';
 import { ProgressScreen } from '@/screens/ProgressScreen';
@@ -239,6 +240,7 @@ function AppRoutes() {
           <Route path="/friends" element={<FriendsScreen />} />
           <Route path="/duels" element={<DuelsScreen />} />
           <Route path="/leagues" element={<LeaguesScreen />} />
+          <Route path="/more" element={<MoreScreen />} />
           <Route path="/feed" element={<FeedScreen />} />
           <Route path="/progress" element={<ProgressScreen />} />
           <Route path="/settings" element={<SettingsScreen />} />

@@ -173,6 +173,13 @@ export const de: Messages = {
     feed: 'Feed',
     progress: 'Fortschritt',
     settings: 'Einstellungen',
+    more: 'Mehr',
+  },
+  more: {
+    title: 'Mehr',
+    feed: 'Was du und deine Freunde erreicht habt.',
+    progress: 'Deine Abzeichen und Gesundheits-Meilensteine.',
+    settings: 'Dein Profil, was Freunde sehen, Benachrichtigungen und deine Daten.',
   },
   duels: {
     title: 'Duelle',

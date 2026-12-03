@@ -175,6 +175,14 @@ export const en = {
     feed: 'Feed',
     progress: 'Progress',
     settings: 'Settings',
+    more: 'More',
+  },
+  // The page "More" (a proposal, HLD §6.2): what the main menu has no room for, each with a line on what is there.
+  more: {
+    title: 'More',
+    feed: 'What you and your friends reached.',
+    progress: 'Your badges and health milestones.',
+    settings: 'Your profile, what friends see, notifications and your data.',
   },
   // A percentage has a non-breaking space before the sign ("40 %"): the number and its sign stay on one line.
   duels: {

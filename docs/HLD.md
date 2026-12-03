@@ -1695,6 +1695,7 @@ says `lang="en"`: its only words then are the title "Smoke Detector", which is E
 | `/friends` | Friends: the list, requests to the user and of the user, adding by code, the user's invite code, blocks | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
 | `/duels` | Duels: challenges to the user and of the user, the running duels, a new duel, the finished duels | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
 | `/leagues` | Leagues: the week (first), the month, the quarter, the half-year and the XP of the week; the period before and back | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
+| `/more` | "More" (a proposal, "The main menu" below): links to the feed, the progress and the settings, each with a line on what is there | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
 | `/invite#<code>` | Not a screen: the shell holds the code and goes on to `/friends` (history replace), which sends the request | Everybody: signed out, the login comes first (and says why), then `/friends` |
 | `/onboarding` | The plan: today's number, the goal, the target, the pace, the product; "Log out" | Signed in without a plan; with a plan to `/`; signed out to `/login` |
 | `/login` | Login, with "Send the confirmation link again" after a refusal, and "Set a new password" after a wait of more than 15 minutes | Signed out; otherwise to `/` |
@@ -1761,12 +1762,35 @@ rather than yesterday's.
 **The progress** (FR-GAME-06): check-in streak, under-limit streak, freezes, level and XP as the server has them
 (numbers formatted for the language), a progress bar "XP to the next level", and a note while `provisional`.
 
-**The main navigation.** The dashboard, the friends, duels, leagues, feed, progress and settings screens share a layout route with
-`<nav aria-label="Main">` ("Hauptmenü"): "Today" (`/`), "Friends" (`/friends`), "Duels" (`/duels`, "Duelle"),
-"Leagues" (`/leagues`, "Ligen"), "Feed" (`/feed`), "Progress" (`/progress`, "Fortschritt") and "Settings"
-(`/settings`, "Einstellungen"), the current one with `aria-current="page"` (react-router's
-`NavLink`), filled so it does not depend on colour alone. Where the words do not fit a phone width, the row wraps.
-The onboarding has none.
+**The main menu: a proposal waiting for the owner** (branch `proposal/web-main-menu`, not decided). The dashboard and
+the friends, duels, leagues, "More", feed, progress and settings screens share a layout route with
+`<nav aria-label="Main">` ("Hauptmenü") and five entries: "Today" (`/`, "Heute"), "Friends" (`/friends`, "Freunde"),
+"Duels" (`/duels`, "Duelle"), "Leagues" (`/leagues`, "Ligen") and "More" (`/more`, "Mehr"). The onboarding has none.
+
+- *Why.* The seven entries before (the five above without "More", plus "Feed", "Progress" and "Settings") took three
+  rows on a phone, above every screen. Five fit one row. The four kept are what a user opens daily; the three moved
+  are opened now and then.
+- *What it costs.* The feed, the progress and the settings are one step further away: "More", then the screen. The
+  feed is the one a user may miss most, since it is where the friends' news is; nothing on the menu says that
+  something new is there.
+- *The page "More"* (`screens/MoreScreen.tsx`, `/more`, heading "More"/"Mehr"). A page, not a pop-up: it has an
+  address, the back button leads back to it, and nothing has to be opened to be read. Three links in this order, each
+  a large plain row in the style of the panels, its name and a line on what is there: "Feed" ("What you and your
+  friends reached."), "Progress" ("Your badges and health milestones.") and "Settings" ("Your profile, what friends
+  see, notifications and your data.").
+- *The current entry* has `aria-current="page"` (react-router's `NavLink` for the first four). "More" is the current
+  entry on `/more`, `/feed`, `/progress` and `/settings`, and nothing else is then, so the menu still says where the
+  user is.
+- *On a phone* (narrower than 40rem, 640px) the menu is a bar fixed at the bottom of the screen, where a thumb reaches
+  it: the five links side by side in one row, equal shares, each 48px high (`--touch`), the words not broken (12px on
+  a 320px screen, growing to 14px at about 390px, so that "Freunde" and "Leagues" fit five across even in a wide font).
+  There are no icons (no artwork). The current entry is a filled block with heavier letters, so it does not depend on
+  colour alone. The bar keeps out of the safe area (`env(safe-area-inset-bottom)` below, the insets at the sides;
+  `index.html` sets `viewport-fit=cover` so that a phone reports them). The page gets room at its end for the bar
+  (its last button can be scrolled above it), and `scroll-padding-bottom` keeps a field or button that gets the focus
+  above the bar. A dialog lies above the bar. On a wider screen the menu stays a row of pills above the page.
+- *Order.* In the document the menu stays before the page (`<main>`), one menu and not two, so the keyboard and a
+  screen reader meet it first, as before; only its place on a phone's screen moves.
 
 **The friends screen** (FR-FRND-01 to FR-FRND-04; §4.7). It loads `GET /friends`, `GET /me/invite` and
 `GET /friends/blocked` together (once, also under strict mode) and shows "Loading" until they answer; only the
@@ -1975,7 +1999,7 @@ app's word for a session (as English says "session"), not "Rauchen": the friend 
 **Not built yet** (slice 4a): the avatar, and a feed that loads more than the server's 50 newest.
 
 **The progress screen** (FR-GAME-06, FR-GAME-08, FR-GAME-09, LEG-04; slice 4b). `/progress`, "Progress"
-("Fortschritt") in the main navigation after "Feed". Two regions, "Badges" and "Health milestones", each loaded by
+("Fortschritt") on the page "More" after "Feed" (§6.2 "The main menu"). Two regions, "Badges" and "Health milestones", each loaded by
 itself (`useBadges` and `useHealthMilestones` in `app/useProgress.ts`), each with "Loading" until it answers, only its
 newest load shown, and its own lane: if one fails, it says "The badges could not be loaded." (or "The health
 milestones could not be loaded.") with the words of `explain()` and a "Try again" that loads only that one; the other
@@ -2033,7 +2057,7 @@ account's time zone (`me.timeZone`) and language, never the device's.
 notification; sound and haptics (FR-GAME-06 names them; the web client stays silent); badge images; a memory of the shown badges shared between devices (each device celebrates a badge once).
 
 **The settings screen** (FR-ACC-07, FR-ACC-09, FR-GAME-09, FR-SOC-01, FR-NOTIF-03; slice 5a). `/settings`,
-"Settings" ("Einstellungen") last in the main navigation. Four regions, each saved by itself with its own button and
+"Settings" ("Einstellungen") last on the page "More" (§6.2 "The main menu"). Four regions, each saved by itself with its own button and
 its own lane (one request at a time), each saying what the server answered: nothing is shown as saved that the
 server did not take. A button that is disabled while its request is on its way gets the focus back after a success;
 after a problem the alert or the field takes it (NFR-09).
@@ -2206,7 +2230,7 @@ do: a logout still owed to the server would end the new session.
 
 | Folder | What |
 |---|---|
-| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), of the duels screen (`useDuels.ts`) and of the feed screen (`useFeed.ts`) and of the progress screen (`useProgress.ts`) and of the settings screen (`useSettings.ts`), a region's own load (`useLoaded.ts`), the badges and milestones this version knows (`achievements.ts`), the badges shown on this device (`shownBadges.ts`), what is forgotten of an account at logout (`deviceMemory.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
+| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main menu (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), of the duels screen (`useDuels.ts`) and of the feed screen (`useFeed.ts`) and of the progress screen (`useProgress.ts`) and of the settings screen (`useSettings.ts`), a region's own load (`useLoaded.ts`), the badges and milestones this version knows (`achievements.ts`), the badges shown on this device (`shownBadges.ts`), what is forgotten of an account at logout (`deviceMemory.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
 | `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/`, of the feed screen in `screens/feed/`, of the progress screen in `screens/progress/`, of the settings screen in `screens/settings/` |
 | `ui/` | Small shared pieces: page frame, text field, checkbox, radios and select, button, alert and status notices, the modal question, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
 | `i18n/` | The words in German and English (`de.ts`, `en.ts`), with the same keys (the compiler checks), i18next |
