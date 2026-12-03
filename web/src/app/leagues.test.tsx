@@ -132,7 +132,7 @@ describe('leagues', () => {
     await open();
 
     await screen.findByRole('list', { name: 'Standings' });
-    expect(screen.getByText('16 November to 22 November')).toBeInTheDocument();
+    expect(screen.getByText('16 November to 22 November 2026')).toBeInTheDocument();
     expect(rows().map((row) => row.textContent)).toEqual([
       expect.stringMatching(/^Bob.*ahead of you$/) as string,
       expect.stringMatching(/^2\.\s*You.*50 % less/) as string,
@@ -171,7 +171,7 @@ describe('leagues', () => {
 
     await app.user.click(screen.getByRole('button', { name: 'The one before' }));
 
-    await screen.findByText('9 November to 15 November');
+    await screen.findByText('9 November to 15 November 2026');
     expect(asked).toEqual(['?type=week&period=current', '?type=week&period=2026-W46']);
     expect(rows().map((row) => row.textContent)).toEqual([
       expect.stringMatching(/^1\.\s*Bob.*62 % less/) as string,
@@ -180,12 +180,13 @@ describe('leagues', () => {
       expect.stringMatching(/^Dave.*No day counted$/) as string,
     ]);
     expect(rows()[2]).not.toHaveTextContent('%');
+    expect(rows()[2]).toHaveTextContent('too few days for a percentage');
     expect(screen.getByText('You finished 2nd of 3 and earned 100 XP.')).toBeInTheDocument();
     expect(screen.queryByText(/still running/)).not.toBeInTheDocument();
 
     // And back to the running one.
     await app.user.click(screen.getByRole('button', { name: 'The current one' }));
-    await screen.findByText('16 November to 22 November');
+    await screen.findByText('16 November to 22 November 2026');
   });
 
   it.each([
@@ -271,7 +272,7 @@ describe('leagues', () => {
     expect(await screen.findByText('There is no league for you in this period.')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await app.user.click(screen.getByRole('button', { name: 'The current one' }));
-    await screen.findByText('16 November to 22 November');
+    await screen.findByText('16 November to 22 November 2026');
   });
 
   it('FR-COMP-07: the XP of the week are a ranking of their own', async () => {
@@ -344,12 +345,12 @@ describe('leagues', () => {
 
     await app.user.click(screen.getByRole('button', { name: 'Month' }));
     await app.user.click(screen.getByRole('button', { name: 'Quarter' }));
-    await screen.findByText('1 October to 31 December');
+    await screen.findByText('1 October to 31 December 2026');
     releaseMonth();
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(screen.getByText('1 October to 31 December')).toBeInTheDocument();
-    expect(screen.queryByText('1 November to 30 November')).not.toBeInTheDocument();
+    expect(screen.getByText('1 October to 31 December 2026')).toBeInTheDocument();
+    expect(screen.queryByText('1 November to 30 November 2026')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Quarter' })).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -364,7 +365,7 @@ describe('leagues', () => {
     expect(items[0]).toHaveTextContent(/^Bob.*vor dir$/);
     expect(items[1]).toHaveTextContent(/^2\.\s*Du.*50 % weniger/);
     expect(items[2]).toHaveTextContent(/^Carol.*hinter dir$/);
-    expect(screen.getByText('16. November bis 22. November')).toBeInTheDocument();
+    expect(screen.getByText('16. November bis 22. November 2026')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Woche' })).toHaveAttribute('aria-pressed', 'true');
   });
 });
