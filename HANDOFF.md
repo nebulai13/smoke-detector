@@ -39,7 +39,18 @@ is built; the build plan is HLD §10.
   reminder is no longer held back by the quiet hours (decided by the owner on 2026-12-02, HLD §4.15 "Part 3b",
   with the six answers to the questions of part 3). Some tests under `backend/tests` still expect the state
   before the new table (the fixtures of the privacy tests, one command test): see the report of this branch.
-  "Overtaken in a league" is the one piece of step 7 not built.
+- **Step 7, part 3c (overtaken in a league): built on the branch `build/step-7-league-overtaken`** (on
+  `build/step-7-reminders`). Once the days a run of `days:finalize` made final for a user are committed,
+  `FinalizeDays` calls `NoticeOvertakes` with the last of them (outside their transactions, since the audit of
+  2026-12-02: one transaction per pair of friends with both accounts locked, a failure costs a notification and
+  never a day, weeks over for more than seven days and final leagues are left alone): the user and each friend
+  are compared over the final days of the week of that day, as the league screen compares them
+  (`LeagueComparison`, shared with `ShowLeague`), and a user whom a friend moved ahead of gets
+  `league_overtaken`, once per friend and week. New table `league_overtakes` (migration
+  `create_league_overtakes`, export member `leagueStandings`), HLD §4.15 "Part 3c". Some tests under
+  `backend/tests` still expect the state before the new table (the lists of tables and the export fixture of
+  the privacy tests), and one unit test has numbers that do not give what it says: see the report of this
+  branch. With it, the backend of step 7 is complete.
 - **No real delivery was ever tried:** that needs the credentials and the server of the first deployment.
 - **Other work of 2 December, all merged into `main`:** #17 (an unknown stored `milestone_sharing` value is
   read as `private`), #18 (two dependency advisories), #19 (two follow-ups in the plan use case), #20, #23,
@@ -65,8 +76,9 @@ In the order they were planned:
    Web Push (tested against fakes), with quiet hours.
 5. **Step 7, part 3:** the events that write notifications. (Done, part 3a, `build/step-7-events`: duel
    invitation, start and result, reaction or nudge received, badge earned. Done, part 3b,
-   `build/step-7-reminders`: check-in reminder and streak at risk.) Still open: overtaken in a league
-   (a table `league_overtakes`, a pull request of its own; approved by the owner on 2026-12-02).
+   `build/step-7-reminders`: check-in reminder and streak at risk. Done, part 3c,
+   `build/step-7-league-overtaken`: overtaken in a league, with the table `league_overtakes`, a pull request
+   of its own; approved by the owner on 2026-12-02.)
 6. **Step 8:** the web screens, on the draft in `docs/BRAND.md` (decided by the owner).
 7. **Small follow-ups from audits**, none urgent:
    - (Done, `chore/plan-follow-ups`.) `Plan::changedTo()` takes the named day away when a caller leaves the
@@ -102,8 +114,8 @@ For whoever continues:
    request, run the Copilot audit, merge when CI is green.
 3. Part 3 (open task 5): the events that write notifications. Each writes its row in the transaction of
    what causes it (`NotificationOutbox::add`), with the ids its type names (`NotificationType::params()`)
-   and `expires_at` as the table of lifetimes in HLD §4.15 says. The reminders are built (part 3b); what is
-   left is "overtaken in a league".
+   and `expires_at` as the table of lifetimes in HLD §4.15 says. All of it is built (parts 3a, 3b, 3c); what
+   is left is to merge the three branches.
 4. Work contract-first and test-first as every earlier slice did (the roles are in
    `instructions/meta.instructions`).
 5. Before a push: `make check`, `make web-check`, `ggshield secret scan repo .`.

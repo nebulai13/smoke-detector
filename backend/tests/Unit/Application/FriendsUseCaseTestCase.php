@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace SmokeDetector\Tests\Unit\Application;
 
 use DateTimeImmutable;
+use SmokeDetector\Application\Competition\NoticeOvertakes;
+use SmokeDetector\Application\Friends\FriendLinks;
 use SmokeDetector\Application\Account\DisplayName;
 use SmokeDetector\Application\Account\User;
 use SmokeDetector\Application\Competition\EndDuels;
@@ -72,6 +74,11 @@ abstract class FriendsUseCaseTestCase extends LoggingUseCaseTestCase
     protected function endDuels(): EndDuels
     {
         return new EndDuels($this->duels);
+    }
+
+    protected function noticeOvertakes(?FriendLinks $links = null): NoticeOvertakes
+    {
+        return parent::noticeOvertakes($links ?? $this->friendLinks);
     }
 
     /**
