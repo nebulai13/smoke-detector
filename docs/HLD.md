@@ -1551,7 +1551,7 @@ in slices, each with its tests first:
 | 3a | Friends: the list, requests both ways, the invite code and its link, adding by code, removing and blocking; the main navigation | Built |
 | 3b | Duels: challenging a friend, answering a challenge, taking one back, the running duels with who is ahead, the days as levels, the finished duels | Built |
 | 3c | Leagues: week, month, quarter and half-year, running and final, the period before, the XP of the week | Built |
-| 4 | Badges, health milestones, the feed, reactions and nudges | |
+| 4 | Badges, health milestones, the feed, reactions and nudges | Built |
 | 5 | Settings, data export and account deletion, PWA and Web Push | |
 
 **The shell.** `AppShell` takes the services (session and API, `createServices`) and the language. It lives
@@ -1640,9 +1640,9 @@ rather than yesterday's.
 **The progress** (FR-GAME-06): check-in streak, under-limit streak, freezes, level and XP as the server has them
 (numbers formatted for the language), a progress bar "XP to the next level", and a note while `provisional`.
 
-**The main navigation.** The dashboard, the friends, duels, leagues and feed screens share a layout route with
+**The main navigation.** The dashboard, the friends, duels, leagues, feed and progress screens share a layout route with
 `<nav aria-label="Main">` ("Hauptmenü"): "Today" (`/`), "Friends" (`/friends`), "Duels" (`/duels`, "Duelle"),
-"Leagues" (`/leagues`, "Ligen") and "Feed" (`/feed`), the current one with `aria-current="page"` (react-router's
+"Leagues" (`/leagues`, "Ligen"), "Feed" (`/feed`) and "Progress" (`/progress`, "Fortschritt"), the current one with `aria-current="page"` (react-router's
 `NavLink`), filled so it does not depend on colour alone. Where the words do not fit a phone width, the row wraps.
 The onboarding has none.
 
@@ -1829,7 +1829,43 @@ version knows), for the badges screen to reuse.
 *Where ids travel.* The entry id goes in the body of `POST /feed/reactions`, the friend's user id in the body of
 `POST /friends/nudge`; the address bar stays `/feed`.
 
-**Not built yet** (slice 4a): the avatar, the badges screen, and a feed that loads more than the server's 50 newest.
+**Not built yet** (slice 4a): the avatar, and a feed that loads more than the server's 50 newest.
+
+**The progress screen** (FR-GAME-06, FR-GAME-08, FR-GAME-09, LEG-04; slice 4b). `/progress`, "Progress"
+("Fortschritt") in the main navigation after "Feed". Two regions, "Badges" and "Health milestones", each loaded by
+itself (`useBadges` and `useHealthMilestones` in `app/useProgress.ts`), each with "Loading" until it answers, only its
+newest load shown, and its own lane: if one fails, it says "The badges could not be loaded." (or "The health
+milestones could not be loaded.") with the words of `explain()` and a "Try again" that loads only that one; the other
+region stays as it is. Dates are said in the account's time zone (`me.timeZone`) and language, never the device's.
+
+- *Badges.* All 17 of `BadgeKey`, in its order (`BADGE_KEYS` in `app/achievements.ts`), each a card with its name
+  (`badges.name.<key>`), what it is for (`badges.about.<key>`, written from SRS Appendix B) and "Earned on 22 November
+  2026" or "Not yet". Above them "N of 17 earned", which counts only the badges this version knows; a badge the
+  server sends that this version does not know is left out. Earned and not yet differ in words; a gold edge only adds
+  to that. Nothing is red.
+- *A new badge* (FR-GAME-06). An earned badge that this account was not shown on this device yet is celebrated once:
+  a status "New badge" says "New badge: <name>" (one line per badge), and its card carries the word "New". It is
+  remembered as shown as soon as the answer is there, in `localStorage` under `smoke-detector.shown-badges.<user id>`
+  (`app/shownBadges.ts`, kept like the last product): per account, so that another account in the same browser has
+  its own. A few keys need no database of their own. Where the browser keeps nothing, every visit celebrates again,
+  which is accepted. The celebration is words and a quiet gold edge: no sound and no animation.
+- *Health milestones.* "Counted from your last logged session: 1 December 2026, 08:00." (a 24-hour clock in both
+  languages), then the 8 of `HealthMilestoneKey` in its order, each with a heading "After 20 minutes" … "After 15
+  years" (`milestones.after.<key>`), the summary of SRS Appendix C as a sentence (`milestones.summary.<key>`; where the
+  appendix gives a span of time, the sentence says it), and "Reached" or "On 15 December 2026, without another
+  session". Both come from the server (`reached`, `reachedAt`): the app works out no milestone and reads no clock of
+  the device. A milestone this version does not know is left out. With `vapingOnly`: "These milestones were worked
+  out for smoking. For vaping the evidence is thinner and differs." With `since: null`: "Nothing to count from yet.
+  The milestones start with your first logged session." and no list. The disclaimer ("This is general information,
+  not medical advice. …", LEG-04) and the sources (the World Health Organization and the US Centers for Disease
+  Control and Prevention, named without links) are always there, also while loading and after a failure. No
+  milestone is celebrated or sent anywhere from this screen, and the region has no button except "Try again".
+
+*Where ids travel.* Nowhere: both requests are for the signed-in user; the address bar stays `/progress`.
+
+**Not built yet** (slice 4b): a celebration of a new badge on other screens (the dashboard, the feed) or as a
+notification; sound and haptics (FR-GAME-06 names them; the web client stays silent); the setting of what friends see
+of the milestones (slice 5); badge images; a memory of the shown badges shared between devices (each device celebrates a badge once).
 
 **Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
 something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
@@ -1927,8 +1963,8 @@ do: a logout still owed to the server would end the new session.
 
 | Folder | What |
 |---|---|
-| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), of the duels screen (`useDuels.ts`) and of the feed screen (`useFeed.ts`), the badges and milestones this version knows (`achievements.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
-| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/`, of the feed screen in `screens/feed/` |
+| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), of the duels screen (`useDuels.ts`) and of the feed screen (`useFeed.ts`) and of the progress screen (`useProgress.ts`), the badges and milestones this version knows (`achievements.ts`), the badges shown on this device (`shownBadges.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
+| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/`, of the feed screen in `screens/feed/`, of the progress screen in `screens/progress/` |
 | `ui/` | Small shared pieces: page frame, text field, checkbox, radios and select, button, alert and status notices, the modal question, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
 | `i18n/` | The words in German and English (`de.ts`, `en.ts`), with the same keys (the compiler checks), i18next |
 

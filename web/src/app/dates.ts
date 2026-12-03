@@ -52,16 +52,31 @@ export function periodEnds(startsOn: string, endsOn: string, language: Language)
   };
 }
 
+/** Formats a moment in the account's time zone; a zone this browser does not know falls back to UTC. */
+function formatAt(instant: string, timeZone: string, language: Language, options: Intl.DateTimeFormatOptions): string {
+  const locale = language === 'en' ? 'en-GB' : language;
+  const moment = new Date(instant);
+  try {
+    return new Intl.DateTimeFormat(locale, { ...options, timeZone }).format(moment);
+  } catch {
+    return new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' }).format(moment);
+  }
+}
+
 /**
  * The day and the month of a moment (`2026-12-04T12:00:00Z`) in the account's time zone (`me.timeZone`), not the
  * device's. A zone this browser does not know falls back to UTC.
  */
 export function dayAndMonthAt(instant: string, timeZone: string, language: Language): string {
-  const locale = language === 'en' ? 'en-GB' : language;
-  const moment = new Date(instant);
-  try {
-    return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone }).format(moment);
-  } catch {
-    return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(moment);
-  }
+  return formatAt(instant, timeZone, language, { day: 'numeric', month: 'long' });
+}
+
+/** "22 November 2026" or "22. November 2026" for a moment, in the account's time zone (as `dayAndMonthAt`). */
+export function dayMonthAndYearAt(instant: string, timeZone: string, language: Language): string {
+  return formatAt(instant, timeZone, language, { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+/** "08:00" for a moment, in the account's time zone (as `dayAndMonthAt`): a 24-hour clock in both languages. */
+export function timeAt(instant: string, timeZone: string, language: Language): string {
+  return formatAt(instant, timeZone, language, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 }

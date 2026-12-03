@@ -45,3 +45,9 @@ export const isKnownBadge = (key: string): key is BadgeKey => Object.hasOwn(BADG
 
 /** Whether this version knows the health milestone (a newer server may send one it does not). */
 export const isKnownMilestone = (key: string): key is HealthMilestoneKey => Object.hasOwn(MILESTONES, key);
+
+/** Every badge of the contract, in the order of `BadgeKey` (the order of the record above). */
+export const BADGE_KEYS: readonly BadgeKey[] = Object.keys(BADGES).filter(isKnownBadge);
+
+/** Every health milestone of the contract, in the order of `HealthMilestoneKey`. */
+export const MILESTONE_KEYS: readonly HealthMilestoneKey[] = Object.keys(MILESTONES).filter(isKnownMilestone);
