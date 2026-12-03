@@ -152,6 +152,8 @@ abstract class LoggingUseCaseTestCase extends AccountUseCaseTestCase
     protected function noticeOvertakes(?FriendLinks $links = null): NoticeOvertakes
     {
         return new NoticeOvertakes(
+            $this->transactions,
+            $this->users,
             $links ?? new InMemoryFriendLinks($this->transactions),
             $this->calendars(),
             $this->dayRecords,
@@ -159,6 +161,7 @@ abstract class LoggingUseCaseTestCase extends AccountUseCaseTestCase
             $this->leagueResults,
             $this->leagueStandings,
             $this->queueNotifications(),
+            $this->logger,
         );
     }
 

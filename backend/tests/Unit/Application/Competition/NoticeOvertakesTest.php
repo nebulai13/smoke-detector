@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace SmokeDetector\Tests\Unit\Application\Competition;
 
+use RuntimeException;
 use SmokeDetector\Application\Account\User;
+use SmokeDetector\Application\Competition\LeagueAward;
 use SmokeDetector\Application\Competition\LeagueStanding;
+use SmokeDetector\Application\Competition\NoticeOvertakes;
 use SmokeDetector\Application\Time\LocalDate;
 use SmokeDetector\Tests\Support\TestData;
 use SmokeDetector\Tests\Unit\Application\LeaguesUseCaseTestCase;
@@ -14,6 +17,9 @@ use SmokeDetector\Tests\Unit\Application\LeaguesUseCaseTestCase;
  * "Overtaken in a league" (HLD §4.15 "Part 3c"; FR-NOTIF-02): when a day becomes final, the user and each
  * friend are compared over the final days of both in the week of that day, the way the league screen decides
  * who is ahead (§4.9). Somebody a friend moved ahead of is told, once per friend and week.
+ *
+ * The look happens after the day is stored for good, never in its transaction: one small transaction per pair of
+ * friends, with both accounts locked. What goes wrong there costs a notification, never a day.
  *
  * It is noon UTC on Tuesday, 17 November 2026, in the week 2026-W47 (Monday the 16th to Sunday the 22nd).
  * Anna and Bob are friends with a baseline of 12: a day with 6 is a reduction of 50 %.
@@ -239,6 +245,150 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
         self::assertContains(['league_overtaken', $this->anna->id->value, ['friendId' => $this->bob->id->value]], $this->told());
     }
 
+    public function test_FR_NOTIF_02_what_goes_wrong_while_comparing_costs_a_notification_and_never_the_day(): void
+    {
+        // An audit of 2026-12-02: the look ran in the transaction that makes the day final, and a failure there
+        // (a friend's damaged row, a deadlock) would have kept the user's own day from ever becoming final.
+        $this->givenFinal($this->anna, '2026-11-16', [6]);
+        $this->givenFinal($this->bob, '2026-11-16', [9]);
+        $this->dayFinalized($this->bob, '2026-11-16');
+        $this->givenDay($this->bob, '2026-11-17', 0, '2026-11-17 20:00:00');
+        $this->clock->travelTo(TestData::time('2026-11-19 23:00:00'));
+        $this->leagueStandings->failNextSaves = 1;
+
+        $report = $this->finalizeDays()->execute();
+
+        // Bob's Tuesday is final all the same, and the run does not count as failed for it.
+        self::assertNotNull($this->dayRecords->find($this->bob->id, self::date('2026-11-17'))?->result);
+        self::assertSame(0, $report->failedUsers);
+        self::assertSame([], $this->told());
+        // Logged with the class of the failure only: no id, no message.
+        $errors = array_values(array_filter($this->logger->records, static fn (array $record): bool => $record['level'] === 'error'));
+        self::assertCount(1, $errors);
+        self::assertSame(['exception' => RuntimeException::class], $errors[0]['context']);
+        self::assertStringNotContainsString('could not be saved', $this->logger->text());
+        self::assertStringNotContainsString($this->bob->id->value, $this->logger->text());
+    }
+
+    public function test_FR_NOTIF_02_one_pair_that_fails_does_not_keep_the_other_friends_from_being_compared(): void
+    {
+        $carol = $this->givenPlayer('Carol');
+        $this->givenFriends($this->bob, $carol);
+        foreach ([$this->anna, $this->bob, $carol] as $player) {
+            $this->givenFinal($player, '2026-11-16', [6]);
+        }
+        $this->leagueStandings->failNextSaves = 1;
+
+        $this->dayFinalized($this->bob, '2026-11-16');
+
+        // The first pair was rolled back as a whole (neither of its two views is there); the second is written.
+        self::assertCount(2, $this->leagueStandings->all());
+        $users = array_map(static fn (LeagueStanding $standing): string => $standing->userId->value, $this->leagueStandings->all());
+        self::assertContains($this->bob->id->value, $users);
+    }
+
+    public function test_FR_ACC_08_a_friend_whose_account_is_gone_meanwhile_is_passed_over(): void
+    {
+        $this->givenFinal($this->anna, '2026-11-16', [6]);
+        $this->givenFinal($this->bob, '2026-11-16', [9]);
+        // Anna's account is gone, the link is still there for a moment (the eraser is not through).
+        $this->transactions->run(fn () => $this->users->delete($this->anna->id));
+
+        $this->dayFinalized($this->bob, '2026-11-16');
+
+        self::assertSame([], $this->leagueStandings->all());
+        self::assertSame([], $this->queued());
+        self::assertSame([], $this->logger->records);
+    }
+
+    public function test_FR_NOTIF_02_after_an_outage_only_where_things_stand_at_the_end_is_compared(): void
+    {
+        // Anna was ahead when it was last looked at. Then the cron job did not run for days.
+        $this->givenFinal($this->anna, '2026-11-16', [6]);
+        $this->givenFinal($this->bob, '2026-11-16', [9]);
+        $this->dayFinalized($this->bob, '2026-11-16');
+        // Anna: Tuesday and Wednesday as Monday. Bob: nothing on Tuesday (which alone would put him ahead),
+        // and a lot on Wednesday: 9 + 0 + 14 of 36 is about 36 %, behind Anna's 50 %.
+        foreach ([['2026-11-17', 6, 0], ['2026-11-18', 6, 14]] as [$date, $anna, $bob]) {
+            $this->givenDay($this->anna, $date, $anna, "{$date} 20:00:00");
+            $this->givenDay($this->bob, $date, $bob, "{$date} 20:00:00");
+        }
+        $this->clock->travelTo(TestData::time('2026-11-20 23:00:00'));
+
+        $this->finalizeDays()->execute();
+
+        self::assertNotNull($this->dayRecords->find($this->bob->id, self::date('2026-11-18'))?->result);
+        // The lead that Bob had for one day of the backlog was never the state of things: nobody is told.
+        self::assertSame([], $this->told());
+        self::assertEquals(
+            [
+                new LeagueStanding($this->anna->id, $this->bob->id, self::WEEK, false, false),
+                new LeagueStanding($this->bob->id, $this->anna->id, self::WEEK, true, false),
+            ],
+            $this->standings(),
+        );
+    }
+
+    public function test_FR_NOTIF_02_a_week_that_ended_more_than_seven_days_ago_is_not_news(): void
+    {
+        self::assertSame(7, NoticeOvertakes::NEWS_FOR_DAYS);
+        // 2026-W45 ended on Sunday the 8th: until the end of the 15th it would have been compared.
+        $this->givenProgress($this->anna, '2026-11-09');
+        $this->givenProgress($this->bob, '2026-11-09');
+        $this->givenDays($this->anna, '2026-11-02', [6]);
+        $this->givenDays($this->bob, '2026-11-02', [9]);
+
+        $this->clock->travelTo(TestData::time('2026-11-15 22:59:59'));
+        $this->dayFinalized($this->bob, '2026-11-02');
+        self::assertCount(2, $this->leagueStandings->all());
+
+        $this->transactions->run(fn () => $this->leagueStandings->restore([]));
+        $this->clock->travelTo(TestData::time('2026-11-16 12:00:00'));
+        $this->dayFinalized($this->bob, '2026-11-02');
+        self::assertSame([], $this->leagueStandings->all());
+    }
+
+    public function test_FR_COMP_08_somebody_whose_own_week_is_ranked_is_not_told_what_the_league_screen_no_longer_shows(): void
+    {
+        // Last week, 2026-W46. Anna's result is stored and ranked (her league is final: the screen shows her no
+        // "ahead" or "behind" any more). Bob's last days of that week are only now becoming final.
+        $this->givenResult($this->anna, 42, award: new LeagueAward(1, 1, 0, TestData::time('2026-11-17 11:30:00')));
+        $this->givenProgress($this->bob, '2026-11-12');
+        $this->givenDays($this->bob, '2026-11-09', [0, 0, 0]);
+        $this->transactions->run(function (): void {
+            $this->leagueStandings->save(new LeagueStanding($this->anna->id, $this->bob->id, '2026-W46', false, false));
+            $this->leagueStandings->save(new LeagueStanding($this->bob->id, $this->anna->id, '2026-W46', true, false));
+        });
+
+        $this->dayFinalized($this->bob, '2026-11-11');
+
+        // Bob is ahead of Anna's stored result now. Anna is not told, and her view stays as it was.
+        self::assertSame([], $this->told());
+        self::assertEquals(new LeagueStanding($this->anna->id, $this->bob->id, '2026-W46', false, false), $this->leagueStandings->find($this->anna->id, $this->bob->id, '2026-W46'));
+        // Bob's own league is still running: his view follows.
+        self::assertEquals(new LeagueStanding($this->bob->id, $this->anna->id, '2026-W46', false, false), $this->leagueStandings->find($this->bob->id, $this->anna->id, '2026-W46'));
+    }
+
+    public function test_FR_NOTIF_02_a_stored_result_of_the_week_is_what_is_compared(): void
+    {
+        // Last week: both have a stored result, neither is ranked yet. Anna 42 of 84 (50 %), Bob 63 of 84 (25 %).
+        $this->givenResult($this->anna, 42);
+        $this->givenResult($this->bob, 63);
+
+        $this->dayFinalized($this->bob, '2026-11-15');
+
+        self::assertEquals(
+            [
+                new LeagueStanding($this->anna->id, $this->bob->id, '2026-W46', false, false),
+                new LeagueStanding($this->bob->id, $this->anna->id, '2026-W46', true, false),
+            ],
+            $this->leagueStandings->all() === [] ? [] : [
+                $this->leagueStandings->find($this->anna->id, $this->bob->id, '2026-W46'),
+                $this->leagueStandings->find($this->bob->id, $this->anna->id, '2026-W46'),
+            ],
+        );
+    }
+
     /**
      * The days of the user from $firstDate on, all of them final: the next day to finalize is the one after.
      *
@@ -253,7 +403,8 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
     private function dayFinalized(User $user, string $date): void
     {
         $calendar = $this->calendars()->of($user->id) ?? self::fail('No plan.');
-        $this->transactions->run(fn () => $this->noticeOvertakes()->dayFinalized($calendar, LocalDate::fromString($date), $this->now()));
+        // Not inside a transaction: it opens its own, one per pair.
+        $this->noticeOvertakes()->dayFinalized($calendar, LocalDate::fromString($date), $this->now());
     }
 
     /**
