@@ -1,11 +1,17 @@
 import { forwardRef, useEffect, useId, useRef, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { isKnownBadge, isKnownMilestone } from '@/app/achievements';
 import type { Friend } from '@/app/useFriends';
 import { Button } from '@/ui/Button';
 
-// The friends and what friends see of each other (FR-FRND-03; HLD §4.7): name, level, XP, the two streaks and how
-// many badges, as the server stored them. Never a count, a limit or the baseline: the contract has none of them.
+// The friends and what friends see of each other (FR-FRND-03, FR-GAME-09; HLD §4.7): name, level, XP, the two
+// streaks, the badges by name and the health milestones the friend lets friends see, as the server sent them. Never a
+// count, a limit or the baseline: the contract has none of them. Never when a badge was earned, and of a milestone
+// only its time: what it means for the body is the friend's own business (LEG-04).
+//
+// An empty list of milestones means "none reached" or "kept private", and the screen cannot tell which: so it says
+// nothing at all, rather than suggest either about a friend.
 //
 // Every friend can be nudged (FR-SOC-03). Once a nudge was taken, or the friend was nudged today already, a sentence
 // stands where the button was, until the screen is loaded anew. It never says whether the nudge arrived: the server
@@ -44,6 +50,10 @@ export const FriendList = forwardRef<HTMLHeadingElement, FriendListProps>(functi
           {friends.map((friend) => {
             const { userId, displayName: name } = friend.user;
             const nudge = nudged.get(userId);
+            // A newer server may send keys this version has no words for: they are left out, and the number counts
+            // only what is named, so the number and the list never disagree.
+            const badges = friend.badges.filter(isKnownBadge);
+            const milestones = friend.healthMilestones.filter(isKnownMilestone);
 
             return (
               <li key={userId} className="person">
@@ -53,8 +63,38 @@ export const FriendList = forwardRef<HTMLHeadingElement, FriendListProps>(functi
                   <span className="fact fact--xp">{t('friends.xp', { xp: friend.xp })}</span>{' '}
                   <span className="fact fact--streak">{t('friends.checkInStreak', { count: friend.checkInStreak.current })}</span>{' '}
                   <span className="fact fact--streak">{t('friends.underLimitStreak', { count: friend.underLimitStreak.current })}</span>{' '}
-                  <span className="fact fact--xp">{t('friends.badges', { count: friend.badges.length })}</span>
+                  <span className="fact fact--xp">{t('friends.badges', { count: badges.length })}</span>
                 </p>
+                {/* The short lead is for the eye only: a screen reader hears the full name of the list instead, so
+                    the two lines are told apart by words, not by the colour of their marks. */}
+                {badges.length > 0 && (
+                  <div className="seen">
+                    <span className="seen__lead" aria-hidden="true">
+                      {t('friends.badgesLead')}
+                    </span>
+                    <ul className="chips" aria-label={t('friends.badgesOf', { name })}>
+                      {badges.map((badge) => (
+                        <li key={badge} className="chip chip--badge">
+                          {t(`badges.name.${badge}`)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {milestones.length > 0 && (
+                  <div className="seen">
+                    <span className="seen__lead" aria-hidden="true">
+                      {t('friends.milestonesLead')}
+                    </span>
+                    <ul className="chips" aria-label={t('friends.milestonesOf', { name })}>
+                      {milestones.map((milestone) => (
+                        <li key={milestone} className="chip chip--milestone">
+                          {t(`milestones.time.${milestone}`)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <div className="person__actions">
                   {nudge === undefined ? (
                     <Button

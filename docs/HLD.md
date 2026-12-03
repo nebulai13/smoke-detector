@@ -1773,7 +1773,8 @@ The onboarding has none.
 newest load is shown. If they fail: the alert in the words of `explain()` with "Try again", the heading and no lists.
 Then, in this order: "Requests to you" (only when there are any: "<name> wants to be your friend." with Accept,
 Decline, Block), "Your friends" (name, level, XP formatted for the language, both current streaks, the number of
-badges; Remove, Block; without friends a sentence on how to get one), "Your requests" (only when there are any:
+badges; under these the friend's badges and health milestones, see "What a card shows of a friend"; Nudge, Remove,
+Block; without friends a sentence on how to get one), "Your requests" (only when there are any:
 "Waiting for <name>." with "Take back"), "Add a friend", "Your invite", "Blocked" (only when there are any, with
 Unblock and the sentence that lifting a block does not make friends). The buttons of a line carry the name in their
 accessible name ("Accept Carol"), and show the verb alone. Every request names the other user in its body, never in
@@ -1803,6 +1804,16 @@ the URL.
   focus (the button that had it is gone). It is held in the screen's state only: loaded anew, the screen offers the
   nudge again. A 429 is the daily limit of reactions and nudges ("That was the last reaction or nudge for today…",
   not a wait in minutes) and the button stays; `friend_not_found` says so and loads the lists again.
+- *What a card shows of a friend* (FR-FRND-03, FR-GAME-09). Below the facts and above the buttons, two quiet lines
+  of chips, each led by a word ("Badges", "Health milestones") so they are told apart without colour: the list
+  "<name>’s badges" with the names of the badges (`badges.name.*`), and the list "Health milestones <name> reached"
+  with only the time of each milestone (`milestones.time.*`: "20 minutes" … "15 years"), both in the server's
+  order. Keys this version does not know (`achievements.ts`) are left out, and the number of badges counts what is
+  named, so number and list agree. Never when a badge was earned, never what a milestone means for the body (that
+  is the friend's own health, LEG-04), nothing worked out by the client. A line without an entry is not shown. For
+  milestones nothing at all is said then: an empty list from the server means either "none reached" or "kept
+  private" (the friend's setting, FR-GAME-09), the screen cannot tell which, and either sentence could be wrong
+  about the friend or give away a setting.
 - *The invite code.* The code, what it allows, "Copy the link" (`navigator.clipboard.writeText` with the server's
   `url`; "Copied." in a status region of the panel; when the browser refuses or has no clipboard, a read-only field
   "Your invite link", focused and selected, to copy by hand), and "Get a new code" behind its question.
@@ -1823,7 +1834,7 @@ was answered: the link has to be opened again. Somebody without an account is as
 the link again, since the sign-up goes through a mail link in another tab.
 
 **Not built yet** (slice 3a): the avatar (no artwork; §6.2 "Open points"), the longest streaks, "friends since",
-the badges by name and the health milestones of a friend (with slice 4), a share button of the system
+a share button of the system
 (`navigator.share`), and a QR code of the link.
 
 **The duels screen** (FR-COMP-01 to FR-COMP-05, FR-COMP-09; §4.8). It loads `GET /duels` and `GET /friends` (whom

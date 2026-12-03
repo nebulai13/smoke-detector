@@ -320,6 +320,12 @@ export const en = {
     underLimitStreak_other: 'Under-limit streak: {{count, number}} days',
     badges_one: '{{count, number}} badge',
     badges_other: '{{count, number}} badges',
+    // The names of the two small lists on a friend's card (FR-FRND-03, FR-GAME-09), for screen readers.
+    // The short word before each list, for the eye: the lists carry the full names above.
+    badgesLead: 'Badges',
+    milestonesLead: 'Health milestones',
+    badgesOf: '{{name}}’s badges',
+    milestonesOf: 'Health milestones {{name}} reached',
     remove: 'Remove',
     removeName: 'Remove {{name}}',
     block: 'Block',
@@ -484,6 +490,17 @@ export const en = {
       stroke: '5 years since the last session',
       lung_cancer_halved: '10 years since the last session',
       heart_disease_gone: '15 years since the last session',
+    },
+    // The time alone, on a friend's card: nothing about health is said of somebody else.
+    time: {
+      heart_rate: '20 minutes',
+      carbon_monoxide: '12 hours',
+      circulation: '2 weeks',
+      breathing: '30 days',
+      heart_disease_halved: '1 year',
+      stroke: '5 years',
+      lung_cancer_halved: '10 years',
+      heart_disease_gone: '15 years',
     },
     // The heading of each milestone on the progress screen.
     after: {

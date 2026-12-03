@@ -702,6 +702,47 @@ select.field__input {
   border-left-color: var(--gold);
 }
 
+/* What a friend holds, under the facts (FR-FRND-03, FR-GAME-09): small and quiet, so the card stays short on a
+   phone. Each line starts with a word that says what it is; the colour of the mark only repeats it. */
+.seen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.seen__lead {
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.875rem;
+}
+
+/* Gold for badges (docs/BRAND.md), air for the milestones: progress, not a prize. */
+.chip--badge {
+  border-color: var(--gold);
+}
+
+.chip--milestone {
+  border-color: var(--air);
+}
+
 .person__actions {
   display: flex;
   flex-wrap: wrap;
