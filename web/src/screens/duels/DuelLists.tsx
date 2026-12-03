@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { dayAndMonth, dayAndMonthAt } from '@/app/dates';
+import { dayAndMonthAt, periodEnds } from '@/app/dates';
 import type { Duel, DuelDetail } from '@/app/useDuels';
 import type { Language } from '@/i18n';
 import { Button } from '@/ui/Button';
@@ -141,8 +141,10 @@ export function OutgoingChallenges({ duels, working, locked, onWithdraw }: Outgo
   );
 }
 
-/** "1 week, 30 November to 6 December", or the period alone before the duel has dates. Both dates, because an
- *  accepted duel starts on the next day: "until …" alone hid that it had not begun yet. */
+/** "1 week, 30 November to 6 December 2026", or the period alone before the duel has dates. Both dates, because an
+ *  accepted duel starts on the next day: "until …" alone hid that it had not begun yet. With the year as on the
+ *  leagues screen (`periodEnds`): a duel may last half a year and run over New Year, and a finished one stays in the
+ *  list long after, so a day without its year could be of any year. */
 function usePeriodLine() {
   const { t, i18n } = useTranslation();
 
@@ -153,7 +155,7 @@ function usePeriodLine() {
     }
     const language = i18n.language as Language;
 
-    return t('duels.dates', { period, from: dayAndMonth(duel.startsOn, language), to: dayAndMonth(duel.endsOn, language) });
+    return t('duels.dates', { period, ...periodEnds(duel.startsOn, duel.endsOn, language) });
   };
 }
 

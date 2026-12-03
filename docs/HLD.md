@@ -1807,9 +1807,11 @@ the URL.
 - *What a card shows of a friend* (FR-FRND-03, FR-GAME-09). Below the facts and above the buttons, two quiet lines
   of chips, each led by a word ("Badges", "Health milestones") so they are told apart without colour: the list
   "<name>’s badges" with the names of the badges (`badges.name.*`), and the list "Health milestones <name> reached"
-  with only the time of each milestone (`milestones.time.*`: "20 minutes" … "15 years"), both in the server's
-  order. Keys this version does not know (`achievements.ts`) are left out, and the number of badges counts what is
-  named, so number and list agree. Never when a badge was earned, never what a milestone means for the body (that
+  with only the time of each milestone (`milestones.time.*`: "20 minutes" … "15 years"), both in the app's own
+  order (`BADGE_KEYS`, `MILESTONE_KEYS` in `achievements.ts`) whatever order the server sends, and each once: friends
+  may see which badges somebody holds but never when they were earned, and an order of arrival could say which came
+  first. Keys this version does not know are left out, and the number of badges counts what is shown, so number and
+  list agree. Never when a badge was earned, never what a milestone means for the body (that
   is the friend's own health, LEG-04), nothing worked out by the client. A line without an entry is not shown. For
   milestones nothing at all is said then: an empty list from the server means either "none reached" or "kept
   private" (the friend's setting, FR-GAME-09), the screen cannot tell which, and either sentence could be wrong
@@ -1848,8 +1850,10 @@ only when it has a duel in it, in the server's order (newest first):
   with Accept and Decline ("Accept the duel with <name>"). Accept answers with the duel: the status says "The duel
   with <name> is on. It starts on <startsOn>." and the duels are loaded again.
 - "Your challenges" (`proposed`, the challenger): "Waiting for <name>." with the period and "Take back".
-- "Running" (`active`): "Against <name>", "<period>, <startsOn> to <endsOn>" ("1 week, 30 November to 6 December":
-  both dates, because an accepted duel starts on the next day; the period alone while a duel has no dates), the user's own reduction ("You: 40 % less", or
+- "Running" (`active`): "Against <name>", "<period>, <startsOn> to <endsOn>" ("1 week, 30 November to 6 December 2026":
+  both dates, because an accepted duel starts on the next day; the period alone while a duel has no dates; the year
+  by the rule of the leagues screen, `periodEnds`: the end always with its year, the start only when its year differs,
+  "1 December 2026 to 29 May 2027", as a duel may last half a year and a finished one stays in the list), the user's own reduction ("You: 40 % less", or
   "12 % more" above the baseline: never a minus sign), who is ahead ("You are ahead.", "<name> is ahead.", "You two
   are level."; without a standing "No day counts yet." when no day of either side counts, otherwise "Who is ahead
   shows once you both have a final day."), of the friend only "<name>: N days counted", and one note for the list:
@@ -1864,7 +1868,7 @@ only when it has a duel in it, in the server's order (newest first):
 - "Finished" (every other status, except a challenge the user declined themself, which is nothing to list): a
   completed duel says who won ("You won against <name>.", "<name> won this one.", "A draw with <name>."), both
   reductions in whole percent and "+N XP" only when the XP are above zero (FR-COMP-03: a reward of 0 is not
-  celebrated), with "Show the days" as above. `declined`, `expired`, `cancelled` and `forfeited` say what happened.
+  celebrated), with "Show the days" as above, and the dates line as for a running duel. `declined`, `expired`, `cancelled` and `forfeited` say what happened.
   An opponent that is `null` (not friends any more, or the account is gone) is not named: general words instead.
 
 *What is shown of the other side, and why.* Exactly what the server sends and nothing worked out from it: while a duel

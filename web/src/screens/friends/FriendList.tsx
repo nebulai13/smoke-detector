@@ -1,12 +1,12 @@
 import { forwardRef, useEffect, useId, useRef, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { isKnownBadge, isKnownMilestone } from '@/app/achievements';
+import { BADGE_KEYS, MILESTONE_KEYS } from '@/app/achievements';
 import type { Friend } from '@/app/useFriends';
 import { Button } from '@/ui/Button';
 
 // The friends and what friends see of each other (FR-FRND-03, FR-GAME-09; HLD §4.7): name, level, XP, the two
-// streaks, the badges by name and the health milestones the friend lets friends see, as the server sent them. Never a
+// streaks, the badges by name and the health milestones the friend lets friends see, in the app's own order. Never a
 // count, a limit or the baseline: the contract has none of them. Never when a badge was earned, and of a milestone
 // only its time: what it means for the body is the friend's own business (LEG-04).
 //
@@ -50,10 +50,12 @@ export const FriendList = forwardRef<HTMLHeadingElement, FriendListProps>(functi
           {friends.map((friend) => {
             const { userId, displayName: name } = friend.user;
             const nudge = nudged.get(userId);
-            // A newer server may send keys this version has no words for: they are left out, and the number counts
-            // only what is named, so the number and the list never disagree.
-            const badges = friend.badges.filter(isKnownBadge);
-            const milestones = friend.healthMilestones.filter(isKnownMilestone);
+            // In the app's own order, never in the order they arrive: friends may see which badges somebody holds
+            // but never when they were earned (FR-FRND-03), and an order of arrival could say which came first.
+            // Each key once, whatever the server sends. A newer server may send keys this version has no words for:
+            // they are left out, and the number counts only what is shown, so the number and the list never disagree.
+            const badges = BADGE_KEYS.filter((key) => friend.badges.includes(key));
+            const milestones = MILESTONE_KEYS.filter((key) => friend.healthMilestones.includes(key));
 
             return (
               <li key={userId} className="person">
