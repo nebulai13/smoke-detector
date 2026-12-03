@@ -1979,9 +1979,12 @@ account's time zone (`me.timeZone`) and language, never the device's.
   arrives after the user left the screen, or that was thrown away for a newer one, was not shown, and the next visit
   celebrates it. It is kept in `localStorage` under `smoke-detector.shown-badges.<user id>` (`app/shownBadges.ts`,
   kept like the last product): per account, so that another account in the same browser has its own. A few keys need
-  no database of their own. Logging out on the dashboard removes the entry of that account. Where the browser keeps
-  nothing, every visit celebrates the badges of the last 14 days again, which is accepted. The celebration is words
-  and a quiet gold edge: no sound and no animation.
+  no database of their own. Logging out on the dashboard or the onboarding removes the entry of that account. Where
+  the browser keeps nothing, every visit celebrates the badges of the last 14 days again, which is accepted. The
+  celebration is words and a quiet gold edge: no sound and no animation. Two costs of this memory are accepted:
+  after a logout and a new login, the badges of the last 14 days are celebrated again on that device (the logout
+  forgot which were shown); and a badge this device first sees more than 14 days after it was awarded (the app not
+  opened for that long, or opened only on another device) is shown as earned but not celebrated.
 - *Health milestones* (LEG-04). They are told as what studies found for people who stopped smoking, never as facts
   about the user's body and never as a promise for a day. First the disclaimer ("This is general information, not
   medical advice. It says nothing about your own health."), then "Counted from 1 December 2026, 08:00." (a 24-hour
@@ -2032,8 +2035,10 @@ after a problem the alert or the field takes it (NFR-09).
   what the server answered. This changes what other people see, so it is exact: a sharing value this version does
   not know is shown as no choice with a note (never replaced by a guess that the next "Save" would store), and
   saving without a choice asks for one ("Please choose what friends see of your health milestones.") and sends
-  nothing. After a failure the choice stays on the screen, and an alert says "Not saved: what was set before still
-  counts." with the words of `explain()`.
+  nothing. Choosing one removes that alert and the note at once, not only at the next "Save". After a failure the
+  choice stays on the screen, and an alert says "Not saved: what was set before still counts." with the words of
+  `explain()`; choosing again does not remove that one, since it stays true until something is saved. The sentence
+  of what "off" means is the checkbox's accessible description (`aria-describedby`, the `hint` of `Checkbox`).
 - *Notifications* (`NotificationSection.tsx`; FR-NOTIF-03). Loaded with `GET /me/notification-settings`. First "Notifications
   in this browser are not built yet. Your choices are kept for when they are." Then a checkbox for each kind, in the
   order of the contract ("Daily check-in reminder", "Streak at risk", "Duels: invitation, start and result",
@@ -2047,7 +2052,8 @@ after a problem the alert or the field takes it (NFR-09).
 - *Your data* (`DataSection.tsx`; FR-ACC-07). "Everything we store about you, as one JSON file. It holds your logs:
   keep it somewhere safe." and "Download my data": `GET /me/export` with the signed-in API client (a plain link
   could not carry the access token), handed to the browser as `smoke-detector-data.json` through a link to an object
-  URL, which is revoked in the next task. The export lives only in that function: it is not kept in the state of
+  URL, which is revoked 30 seconds after the click (some browsers start the download only after `click()` has
+  returned), or at once when the screen is left before that. The export lives only in that function: it is not kept in the state of
   the screen, not written to storage and not logged. "Your data was downloaded as a file." after it; at the limit of
   5 exports an hour the alert says when the next one is possible ("… in 30 minutes.").
 
@@ -2065,8 +2071,10 @@ shows no button for either. Avatar artwork.
 
 **Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
 something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
-empties the logbook of the account on this device (`logbook.clear()`) and forgets which badges it was shown
-(`forgetShownBadges`) before `session.logOut()`.
+empties the logbook of the account on this device (`logbook.clear()`) and forgets what the app keeps for the
+account in `localStorage`, the product logged last and the badges shown (`forgetAccountOnDevice` in
+`app/deviceMemory.ts`), before `session.logOut()`. "Log out" on the onboarding forgets the same keys (its account
+has no logbook to empty that the dashboard would not have emptied).
 
 **Changed after the audits of 2026-12-02.**
 
@@ -2148,6 +2156,10 @@ empties the logbook of the account on this device (`logbook.clear()`) and forget
 - An open table of the days of a duel is not loaded again when the duels are.
 - A stale answer to "Show the days" (`duel_not_found`) loads the duels again only when no change of the screen is on
   its way.
+- Only a logout started in this tab (on the dashboard or the onboarding) forgets the account's keys in
+  `localStorage` (the product logged last, the badges shown) and empties its logbook. A session that ends by itself
+  (a refused renewal) or a logout in another tab leaves them on the device until the next logout of that account
+  in this browser. Cleaning up there would need a change to the session module (`core/session`), which is not made.
 
 **Not built yet** (slice 2): back-dating a log, a list of today's logs to delete older ones (only the last log of
 the visit can be undone), `lastSessionBefore` in the onboarding, and changing the plan.
@@ -2160,7 +2172,7 @@ do: a logout still owed to the server would end the new session.
 
 | Folder | What |
 |---|---|
-| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), of the duels screen (`useDuels.ts`) and of the feed screen (`useFeed.ts`) and of the progress screen (`useProgress.ts`) and of the settings screen (`useSettings.ts`), a region's own load (`useLoaded.ts`), the badges and milestones this version knows (`achievements.ts`), the badges shown on this device (`shownBadges.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
+| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), of the duels screen (`useDuels.ts`) and of the feed screen (`useFeed.ts`) and of the progress screen (`useProgress.ts`) and of the settings screen (`useSettings.ts`), a region's own load (`useLoaded.ts`), the badges and milestones this version knows (`achievements.ts`), the badges shown on this device (`shownBadges.ts`), what is forgotten of an account at logout (`deviceMemory.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
 | `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/`, of the feed screen in `screens/feed/`, of the progress screen in `screens/progress/`, of the settings screen in `screens/settings/` |
 | `ui/` | Small shared pieces: page frame, text field, checkbox, radios and select, button, alert and status notices, the modal question, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
 | `i18n/` | The words in German and English (`de.ts`, `en.ts`), with the same keys (the compiler checks), i18next |

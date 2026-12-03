@@ -3,7 +3,9 @@ import { isKnownBadge, type BadgeKey } from './achievements';
 // Which badges this account was shown on this device (FR-GAME-06: a badge is celebrated once). Kept like the last
 // product (`products.ts`): one `localStorage` entry per account, so that on a shared computer one account's badges
 // are never taken for the next one's. A few keys of one account need no database of their own (the logbook's).
-// Logging out removes the entry (`forgetShownBadges`): what this account earned is not left on the device.
+// Logging out on the dashboard or the onboarding removes the entry (`forgetShownBadges`, through
+// `forgetAccountOnDevice` in `deviceMemory.ts`): what this account earned is not left on the device. A session that
+// ends by itself, or a logout in another tab, does not remove it (HLD §6.2, "Known limits").
 //
 // Without storage (a private window, blocked site data) nothing is remembered and every visit celebrates the badges
 // of the last 14 days again, which is better than never celebrating. A key that is gone from the contract is
@@ -37,7 +39,7 @@ export function rememberShownBadges(userId: string, badges: readonly BadgeKey[])
   }
 }
 
-/** Forgets which badges this account was shown on this device (at logout). */
+/** Forgets which badges this account was shown on this device (at logout, through `forgetAccountOnDevice`). */
 export function forgetShownBadges(userId: string): void {
   try {
     localStorage.removeItem(keyFor(userId));

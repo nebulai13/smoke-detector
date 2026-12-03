@@ -2,11 +2,11 @@ import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useAccount, useServices } from '@/app/context';
+import { forgetAccountOnDevice } from '@/app/deviceMemory';
 import { useBusy } from '@/app/hooks';
 import { explain, isProblem } from '@/app/problems';
 import { lastProduct, rememberProduct } from '@/app/products';
 import { LogbookUnavailable } from '@/app/services';
-import { forgetShownBadges } from '@/app/shownBadges';
 import { useToday, type DayEvent } from '@/app/useToday';
 import type { ProductType } from '@/core/logging/logbook';
 import { Button } from '@/ui/Button';
@@ -96,8 +96,9 @@ export function DashboardScreen() {
       // A logbook that cannot be opened (a browser that keeps no data) holds nothing to clear: it must not stop the
       // logout.
     }
-    // Which badges were celebrated says what this account earned: it does not stay on the device either.
-    forgetShownBadges(me.id);
+    // The product logged last and the badges celebrated say how this account smokes and what it earned: they do not
+    // stay on the device either.
+    forgetAccountOnDevice(me.id);
     await session.logOut();
   }
 

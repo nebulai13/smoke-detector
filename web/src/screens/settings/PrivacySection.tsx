@@ -41,7 +41,7 @@ function PrivacyForm({ settings }: { settings: Settings }) {
   const { apiFor } = useServices();
   const { me } = useAccount();
   const [choice, setChoice] = useState<Choice>(() => choiceOf(settings));
-  // Whether the value the server has is one this version does not know (said once, until something is saved).
+  // Whether the value the server has is one this version does not know (said until a choice is made or saved).
   const [unknown, setUnknown] = useState(() => knownSharing(settings.milestoneSharing) === null);
   const [message, setMessage] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
@@ -106,19 +106,26 @@ function PrivacyForm({ settings }: { settings: Settings }) {
           error={missing && choice.sharing === null ? t('settings.privacy.choose') : undefined}
           onChange={(sharing) => {
             change({ sharing });
+            // A choice is made: what asked for one and the note about a value this version does not know are no
+            // longer true, so they go now, not at the next save. An alert that says "not saved" is not about the
+            // choice and stays (see change()).
+            if (missing) {
+              setMessage(null);
+            }
             setMissing(false);
+            setUnknown(false);
           }}
         />
         <div className="field">
           <Checkbox
             name="showInFriendsFeed"
             label={t('settings.privacy.feed')}
+            hint={t('settings.privacy.feedHint')}
             checked={choice.showInFriendsFeed}
             onChange={(event) => {
               change({ showInFriendsFeed: event.target.checked });
             }}
           />
-          <p className="field__hint">{t('settings.privacy.feedHint')}</p>
         </div>
         <LiveStatus>{saved ? <p>{t('settings.privacy.saved')}</p> : null}</LiveStatus>
         <Button ref={saveButton} type="submit" busy={saving.busy}>

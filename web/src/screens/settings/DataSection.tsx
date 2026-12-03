@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useAccount, useServices } from '@/app/context';
@@ -10,14 +10,30 @@ import { Alert, LiveStatus } from '@/ui/Notice';
 // The export of the user's data (FR-ACC-07, GDPR Art. 15 and 20): `GET /me/export` with the signed-in API client (a
 // plain link could not carry the access token), handed to the browser as a file. The export holds the user's logs
 // and more, so it is kept no longer than needed: it lives in this function only, as the answer and as a blob behind
-// an object URL that is revoked right after the download started. Nothing of it goes into the state of the screen,
-// into storage or into a log.
+// an object URL that is revoked 30 seconds after the click, or when the screen is left before that. Nothing of it goes
+// into the state of the screen, into storage or into a log.
 
 /** The name of the file the browser saves. */
 const FILE_NAME = 'smoke-detector-data.json';
 
-/** Hands `text` to the browser as a download, through an object URL that is revoked afterwards. */
-function handOver(text: string): void {
+/**
+ * How long the object URL of an export stays valid after the click. Some browsers start the download only after
+ * `click()` returned, and read the blob later still; revoked at once (or in the next task) the file can come out
+ * empty or not at all. 30 seconds is far more than any browser takes to start it, and short for a file nobody keeps.
+ */
+const KEEP_URL_MS = 30_000;
+
+/** Frees the blob behind `url`. A browser without `revokeObjectURL` holds nothing that could be freed. */
+function revoke(url: string): void {
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    // Nothing to free.
+  }
+}
+
+/** Hands `text` to the browser as a download, through an object URL; answers that URL, which the caller revokes. */
+function handOver(text: string): string {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
@@ -27,13 +43,14 @@ function handOver(text: string): void {
   document.body.append(link);
   try {
     link.click();
+  } catch (error) {
+    revoke(url);
+    throw error;
   } finally {
     link.remove();
-    // In the next task, not at once: a browser that reads the blob only after the click returned still finds it.
-    setTimeout(() => {
-      URL.revokeObjectURL(url);
-    }, 0);
   }
+
+  return url;
 }
 
 export function DataSection() {
@@ -46,13 +63,39 @@ export function DataSection() {
   const button = useRef<HTMLButtonElement>(null);
   const exporting = useBusy();
   const focusWhenFree = useFocusWhenFree(exporting.busy);
+  // The object URLs not revoked yet, each with its timer.
+  const [handedOver] = useState(() => new Map<string, ReturnType<typeof setTimeout>>());
+
+  useEffect(
+    () => () => {
+      // Leaving the screen revokes at once what is still waiting: the download started when it was clicked, and the
+      // user does not leave in the moment after the click, so nothing that is still needed is freed. The timers go
+      // with it, so none fires after the screen is gone.
+      for (const [url, timer] of handedOver) {
+        clearTimeout(timer);
+        revoke(url);
+      }
+      handedOver.clear();
+    },
+    [handedOver],
+  );
+
+  function keepForAWhile(url: string): void {
+    handedOver.set(
+      url,
+      setTimeout(() => {
+        handedOver.delete(url);
+        revoke(url);
+      }, KEEP_URL_MS),
+    );
+  }
 
   async function download() {
     await exporting.run(async () => {
       setDone(false);
       setMessage(null);
       try {
-        handOver(JSON.stringify(await apiFor(me.id).GET('/me/export'), null, 2));
+        keepForAWhile(handOver(JSON.stringify(await apiFor(me.id).GET('/me/export'), null, 2)));
         setDone(true);
         focusWhenFree(button.current);
       } catch (error) {

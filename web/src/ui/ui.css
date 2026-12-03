@@ -223,6 +223,7 @@ a {
   font-size: 0.9375rem;
 }
 
+.check__hint,
 .check__error {
   grid-column: 2;
   padding-bottom: 4px;
