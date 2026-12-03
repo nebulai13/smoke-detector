@@ -149,6 +149,12 @@ describe('badges and health milestones', () => {
       expect(items(badges)[1]).toHaveTextContent('Not yet');
     });
 
+    it('FR-GAME-08: it says when a badge is awarded, so that nobody waits for one right after a check-in (found with the real server)', async () => {
+      await open();
+
+      expect(within(await region('Badges')).getByText('A badge is awarded when what earns it is final: a day 48 hours after it ended, a duel when it is decided, a league when its ranks are stored.')).toBeInTheDocument();
+    });
+
     it('FR-GAME-08: every badge says what it is for', async () => {
       await open();
 

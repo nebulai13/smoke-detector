@@ -86,6 +86,23 @@ describe('leagues: what the audit found', () => {
     expect(await screen.findByText('28 December 2026 to 3 January 2027')).toBeInTheDocument();
   });
 
+  it('FR-COMP-08: a period that is over and has no final result is not called running (found with the real server)', async () => {
+    // The server calls a league final only when a result is stored for the user: a week before the user's first
+    // day, or one whose result is still being worked out, stays "not final" although it is over.
+    const app = await open({
+      current: league(),
+      '2026-W46': league({ period: '2026-W46', startsOn: '2026-11-09', endsOn: '2026-11-15', final: false }),
+    });
+    await screen.findByText('16 November to 22 November 2026');
+    expect(screen.getByText(/^This league is still running\./)).toBeInTheDocument();
+
+    await app.user.click(screen.getByRole('button', { name: 'The one before' }));
+
+    await screen.findByText('9 November to 15 November 2026');
+    expect(screen.queryByText(/still running/)).not.toBeInTheDocument();
+    expect(screen.getByText('This period is over. There is no final result for you: it is still being worked out, or you were not in it.')).toBeInTheDocument();
+  });
+
   it('FR-I18N-01: the years in German', async () => {
     await open({ current: league({ period: '2026-W53', startsOn: '2026-12-28', endsOn: '2027-01-03' }) }, 'de');
 

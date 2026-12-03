@@ -430,6 +430,8 @@ describe('the app as something that can be installed', () => {
     const html = read('index.html');
 
     expect(html).toMatch(/<link rel="manifest" href="[^"]*manifest\.webmanifest"/);
+    // Without it a browser asks for /favicon.ico, which the app does not have (found with the real server).
+    expect(html).toMatch(/<link rel="icon" type="image\/png" href="[^"]*icons\/icon-192\.png"/);
     // One for each colour scheme: the frame of the browser follows the app's.
     expect(html).toMatch(/<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#[0-9a-fA-F]{6}"/);
     expect(html).toMatch(/<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#[0-9a-fA-F]{6}"/);
