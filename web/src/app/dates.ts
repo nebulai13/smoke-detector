@@ -28,6 +28,30 @@ export function dayAndMonth(date: string, language: Language): string {
   return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
+/** "22 November 2026" or "22. November 2026": the day, the month and the year, in the language of the app. */
+export function dayMonthAndYear(date: string, language: Language): string {
+  const [year, month, day] = parts(date);
+  const locale = language === 'en' ? 'en-GB' : language;
+
+  return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(
+    new Date(Date.UTC(year, month - 1, day)),
+  );
+}
+
+/**
+ * The two ends of a period, for "16 November to 22 November 2026". A period the user looks back on may be of an
+ * earlier year, so the year is always said, once at the end; and at both ends when the period crosses New Year
+ * ("28 December 2026 to 3 January 2027"), as one year at the end would be wrong for the start.
+ */
+export function periodEnds(startsOn: string, endsOn: string, language: Language): { from: string; to: string } {
+  const sameYear = parts(startsOn)[0] === parts(endsOn)[0];
+
+  return {
+    from: sameYear ? dayAndMonth(startsOn, language) : dayMonthAndYear(startsOn, language),
+    to: dayMonthAndYear(endsOn, language),
+  };
+}
+
 /**
  * The day and the month of a moment (`2026-12-04T12:00:00Z`) in the account's time zone (`me.timeZone`), not the
  * device's. A zone this browser does not know falls back to UTC.

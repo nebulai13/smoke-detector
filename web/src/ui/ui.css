@@ -842,6 +842,12 @@ select.field__input {
   font-weight: 700;
 }
 
+/* Alone in a league: the hint and the link to the friends, quiet, as the other lines under the list. */
+.league__alone {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
 .league__periods {
   display: flex;
   flex-wrap: wrap;

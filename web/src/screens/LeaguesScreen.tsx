@@ -1,7 +1,9 @@
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 
 import { useAccount, useServices } from '@/app/context';
-import { dayAndMonth } from '@/app/dates';
+import { periodEnds } from '@/app/dates';
 import { periodBefore, type PeriodType } from '@/app/periods';
 import { explainLeagues } from '@/app/problems';
 import { useLeague, type LeagueView } from '@/app/useLeague';
@@ -44,8 +46,23 @@ export function LeaguesScreen() {
   };
 
   const dates = (startsOn: string, endsOn: string) => (
-    <p className="lead league__dates">{t('leagues.dates', { from: dayAndMonth(startsOn, language), to: dayAndMonth(endsOn, language) })}</p>
+    <p className="lead league__dates">{t('leagues.dates', periodEnds(startsOn, endsOn, language))}</p>
   );
+
+  /** Which period is shown, or that there is no league in it: what the live region says (`null` while loading). */
+  function announcement(): ReactNode {
+    if (loadError !== null || answer === null) {
+      return null;
+    }
+    switch (answer.kind) {
+      case 'xp':
+        return dates(answer.xp.startsOn, answer.xp.endsOn);
+      case 'league':
+        return dates(answer.league.startsOn, answer.league.endsOn);
+      case 'notFound':
+        return <p className="lead">{t('leagues.notFound')}</p>;
+    }
+  }
 
   /** "The one before" (of a league that is shown) and "The current one" (of any other than the current one). */
   function periodButtons(periodView: Extract<LeagueView, { period: string }>, startsOn: string | null) {
@@ -101,7 +118,6 @@ export function LeaguesScreen() {
     if (answer.kind === 'xp') {
       return (
         <section className="panel league">
-          {dates(answer.xp.startsOn, answer.xp.endsOn)}
           <XpStandings xp={answer.xp} />
           <p className="muted">{t('leagues.xpNote')}</p>
         </section>
@@ -113,19 +129,24 @@ export function LeaguesScreen() {
     if (answer.kind === 'notFound') {
       return (
         <section className="panel league">
-          <p className="lead">{t('leagues.notFound')}</p>
           {periodButtons(view, null)}
         </section>
       );
     }
     const { league } = answer;
+    // Only the user's own entry: there is nobody to compare with, so the way to the friends is offered.
+    const alone = league.entries.every((entry) => entry.you);
 
     return (
       <section className="panel league">
-        {dates(league.startsOn, league.endsOn)}
         {league.final ? null : <p className="muted">{t('leagues.running')}</p>}
         {league.final && league.award !== null ? <p className="league__award">{awardWords(t, league.award, language)}</p> : null}
         <LeagueStandings league={league} />
+        {alone ? (
+          <p className="league__alone">
+            {t('leagues.alone')} <Link to="/friends">{t('leagues.addFriends')}</Link>
+          </p>
+        ) : null}
         {periodButtons(view, league.startsOn)}
       </section>
     );
@@ -151,6 +172,12 @@ export function LeaguesScreen() {
             {kindWords[kind]}
           </button>
         ))}
+      </div>
+      {/* Which period is shown is read out when it changes (NFR-09), so this region is in the page from the start and
+          only its content changes. Not LiveStatus: that turns into a boxed notice with role="status" when filled, but
+          this is the lead line of the league, and the "Loading" status next to it is the screen's only status. */}
+      <div className="live" aria-live="polite" aria-atomic="true">
+        {announcement()}
       </div>
       {content()}
     </Page>

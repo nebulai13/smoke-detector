@@ -1746,8 +1746,13 @@ week". The first four load `GET /leagues?type=<week|month|quarter|half_year>&per
 `GET /leagues/xp` (`app/useLeague.ts`). The pressed button follows the newest click at once; only the answer to the
 newest question is shown, an older one that arrives late is thrown away. While it is on its way the screen says
 "Loading" and shows no league (not the one of the button before). A league shows its dates ("16 November to
-22 November", from `startsOn`/`endsOn` as plain dates in UTC, never the device's zone) and an ordered list
-"Standings" in the server's order:
+22 November 2026", from `startsOn`/`endsOn` as plain dates in UTC, never the device's zone) and an ordered list
+"Standings" in the server's order. The year is always said, as a period looked back on may be of an earlier year, and
+at both ends when the period crosses one ("28 December 2026 to 3 January 2027"; `periodEnds` in `app/dates.ts`). The
+dates, or "There is no league for you in this period.", are in one live region (`aria-live="polite"`, no role, not a
+boxed notice) that is in the page under the toggles from the start and stays the same element, so a new period is
+read out (NFR-09). When the user's own entry is the only one, "Nobody to compare with yet." follows the list with a
+link "Add friends" to `/friends`. The rows of the list:
 
 - *Running* (`final` false): one sentence that the league still runs and that of the friends the user sees who is
   ahead, over the days final for both. A friend is "<name> … ahead of you", "level with you" or "behind you", without
@@ -1756,7 +1761,7 @@ newest question is shown, an older one that arrives late is thrown away. While i
   (`aria-current="true"`) is "<rank>. You … N % less" ("N % more" above the baseline, never a minus sign), without a
   rank while the server sends none, and "No day counts yet" without a percentage.
 - *Final*: "<rank>. <name> … N % less" for everybody with a rank, without a percentage where the server sends none
-  (a result over fewer than 7 days), and "<name> … No day counted" for somebody without a stored result. Above the
+  (a result over fewer than 7 days: "too few days for a percentage" then), and "<name> … No day counted" for somebody without a stored result. Above the
   list, the user's award: "You finished 2nd of 3 and earned 100 XP.", without XP "You finished 4th of 5." (English
   ordinals by `Intl.PluralRules` with `type: 'ordinal'`; German "Du bist 2. von 3 geworden …").
 - Of everybody with a day that counts, the figures the server sends of everybody (§4.9 "Always"): smoke-free days,

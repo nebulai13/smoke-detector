@@ -74,7 +74,12 @@ export function LeagueStandings({ league }: { league: League }) {
     const percent = entry.reductionPercent === null ? null : unbroken(reduction(t, entry.reductionPercent));
     if (league.final) {
       // A final league is made of stored results: without one there is no rank (HLD §4.9).
-      return entry.rank === null ? t('leagues.noDayCounted') : percent;
+      // A rank without a percentage is a result over fewer days than a percentage needs: the row says so, so that it
+      // does not look like something is missing.
+      if (entry.rank === null) {
+        return t('leagues.noDayCounted');
+      }
+      return percent ?? t('leagues.tooFewDays');
     }
     if (entry.you) {
       return percent ?? t('leagues.noDayYet');
