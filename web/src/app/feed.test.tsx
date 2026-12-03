@@ -337,7 +337,7 @@ describe('feed', () => {
 
     it('FR-SOC-04: at the daily limit it says so, and nothing is marked', async () => {
       const { app } = await open([entry(1)]);
-      server.use(http.post(`${BASE}/feed/reactions`, () => problem(429, 'too_many_requests', {}, { 'Retry-After': '3600' })));
+      server.use(http.post(`${BASE}/feed/reactions`, () => problem(429, 'rate_limited', {}, { 'Retry-After': '3600' })));
 
       await app.user.click(within(entries()[0]!).getByRole('button', { name: 'Cheer' }));
 

@@ -90,7 +90,7 @@ describe('nudging a friend', () => {
 
   it('FR-SOC-04: at the daily limit it says so, and the nudge can be tried another day', async () => {
     const app = await openFriends();
-    server.use(http.post(`${BASE}/friends/nudge`, () => problem(429, 'too_many_requests', {}, { 'Retry-After': '3600' })));
+    server.use(http.post(`${BASE}/friends/nudge`, () => problem(429, 'rate_limited', {}, { 'Retry-After': '3600' })));
 
     await app.user.click(screen.getByRole('button', { name: 'Nudge Bob' }));
 
