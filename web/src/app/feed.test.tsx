@@ -219,7 +219,7 @@ describe('feed', () => {
   });
 
   describe('reactions', () => {
-    const reactionsOf = (item: HTMLElement) => within(item).getByRole('group', { name: 'Your reaction' });
+    const reactionsOf = (item: HTMLElement) => within(item).getByRole('group', { name: /^Your reaction/ });
 
     it('FR-SOC-02: an entry of a friend offers the three reactions, none chosen', async () => {
       await open([entry(1)]);
@@ -304,7 +304,7 @@ describe('feed', () => {
       ]);
 
       const own = entries()[0]!;
-      expect(within(own).queryByRole('group', { name: 'Your reaction' })).not.toBeInTheDocument();
+      expect(within(own).queryByRole('group', { name: /^Your reaction/ })).not.toBeInTheDocument();
       expect(within(own).queryByRole('button')).not.toBeInTheDocument();
       const who = within(within(own).getByRole('list', { name: 'Reactions' })).getAllByRole('listitem');
       expect(who.map((item) => item.textContent)).toEqual(['👏 Bob cheers', '🔥 Carol says keep going']);
@@ -384,6 +384,10 @@ describe('feed', () => {
       await waitFor(() => {
         expect(sent.bodies).toHaveLength(1);
       });
+      // Every reaction of the screen waits, and says so to whoever cannot see a greyed button.
+      for (const button of screen.getAllByRole('button', { name: /^(Cheer|Strong|Keep going)$/ })) {
+        expect(button).toBeDisabled();
+      }
       await app.user.click(within(entryOf('Bob reached level 6.')).getByRole('button', { name: 'Strong' }));
       release();
 
