@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace SmokeDetector\Tests\Unit\Application\Competition;
 
+use Psr\Log\AbstractLogger;
 use RuntimeException;
 use SmokeDetector\Application\Account\User;
+use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Competition\LeagueAward;
 use SmokeDetector\Application\Competition\LeagueStanding;
 use SmokeDetector\Application\Competition\NoticeOvertakes;
+use SmokeDetector\Application\Friends\FriendLinks;
+use SmokeDetector\Application\Friends\Friendship;
 use SmokeDetector\Application\Time\LocalDate;
+use Stringable;
 use SmokeDetector\Tests\Support\TestData;
 use SmokeDetector\Tests\Unit\Application\LeaguesUseCaseTestCase;
 
@@ -291,6 +296,94 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
         self::assertCount(2, $this->leagueStandings->all());
         $users = array_map(static fn (LeagueStanding $standing): string => $standing->userId->value, $this->leagueStandings->all());
         self::assertContains($this->bob->id->value, $users);
+    }
+
+    public function test_FR_NOTIF_02_a_pair_that_fails_half_way_leaves_neither_of_its_two_views(): void
+    {
+        $this->givenFinal($this->anna, '2026-11-16', [6]);
+        $this->givenFinal($this->bob, '2026-11-16', [9]);
+        // The first view is written, the second fails.
+        $this->leagueStandings->failOnSave = 2;
+
+        $this->dayFinalized($this->bob, '2026-11-16');
+
+        self::assertSame([], $this->leagueStandings->all());
+        self::assertCount(1, $this->logger->records);
+    }
+
+    public function test_FR_NOTIF_02_nothing_that_goes_wrong_gets_out_not_even_a_log_that_cannot_be_written(): void
+    {
+        // A second audit of 2026-12-02: the cron step calls this outside its own guards, so anything thrown
+        // here would end the run for every user after this one.
+        $this->givenFinal($this->anna, '2026-11-16', [6]);
+        $this->givenFinal($this->bob, '2026-11-16', [9]);
+        $this->leagueStandings->failNextSaves = 1;
+        $logger = new class () extends AbstractLogger {
+            public int $asked = 0;
+
+            public function log(mixed $level, string|Stringable $message, array $context = []): void
+            {
+                $this->asked++;
+
+                throw new RuntimeException('The log cannot be written.');
+            }
+        };
+        $overtakes = new NoticeOvertakes(
+            $this->transactions, $this->users, $this->friendLinks, $this->calendars(), $this->dayRecords, $this->progressRecords,
+            $this->leagueResults, $this->leagueStandings, $this->queueNotifications(), $logger,
+        );
+        $calendar = $this->calendars()->of($this->bob->id) ?? self::fail('No plan.');
+
+        $overtakes->dayFinalized($calendar, LocalDate::fromString('2026-11-16'), $this->now());
+
+        self::assertSame(1, $logger->asked);
+        self::assertSame([], $this->leagueStandings->all());
+    }
+
+    public function test_FR_FRND_02_a_friendship_that_ended_since_the_friends_were_listed_is_not_compared(): void
+    {
+        // The friends are read first, then each pair in a transaction of its own: in between, one of the two
+        // can remove or block the other. Whether they are friends is asked again once both accounts are locked.
+        $this->givenFinal($this->anna, '2026-11-16', [6]);
+        $this->givenFinal($this->bob, '2026-11-16', [9]);
+        $links = new class ($this->friendLinks) implements FriendLinks {
+            public function __construct(private readonly FriendLinks $inner)
+            {
+            }
+
+            public function ofUser(UserId $userId): array
+            {
+                $links = $this->inner->ofUser($userId);
+                // Listed, and gone a moment later.
+                foreach ($links as $link) {
+                    $this->inner->delete($userId, $link->other($userId));
+                }
+
+                return $links;
+            }
+
+            public function between(UserId $a, UserId $b): ?Friendship
+            {
+                return $this->inner->between($a, $b);
+            }
+
+            public function save(Friendship $friendship): void
+            {
+                $this->inner->save($friendship);
+            }
+
+            public function delete(UserId $a, UserId $b): void
+            {
+                $this->inner->delete($a, $b);
+            }
+        };
+        $calendar = $this->calendars()->of($this->bob->id) ?? self::fail('No plan.');
+
+        $this->noticeOvertakes($links)->dayFinalized($calendar, LocalDate::fromString('2026-11-16'), $this->now());
+
+        self::assertSame([], $this->leagueStandings->all());
+        self::assertSame([], $this->queued());
+        self::assertSame([], $this->logger->records);
     }
 
     public function test_FR_ACC_08_a_friend_whose_account_is_gone_meanwhile_is_passed_over(): void

@@ -21,6 +21,11 @@ final class InMemoryLeagueStandings implements LeagueStandings, InMemoryState
     /** How many times save() fails before it works: the database is gone for a moment. */
     public int $failNextSaves = 0;
 
+    /** The save with this number (1 is the next one) fails, the ones before it work: a failure in the middle of a pair. */
+    public ?int $failOnSave = null;
+
+    private int $saves = 0;
+
     public function __construct(private readonly ?InMemoryTransactionRunner $transactions = null)
     {
         $transactions?->enlist($this);
@@ -37,6 +42,9 @@ final class InMemoryLeagueStandings implements LeagueStandings, InMemoryState
         if ($this->failNextSaves > 0) {
             $this->failNextSaves--;
 
+            throw new RuntimeException('The standing could not be saved.');
+        }
+        if (++$this->saves === $this->failOnSave) {
             throw new RuntimeException('The standing could not be saved.');
         }
         $this->standings["{$standing->userId->value}|{$standing->friendId->value}|{$standing->period}"] = $standing;
