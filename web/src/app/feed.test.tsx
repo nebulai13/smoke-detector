@@ -66,7 +66,7 @@ async function open(entries: FeedEntry[] = [], language: 'de' | 'en' = 'en') {
   const app = renderApp('/feed');
   await screen.findByRole('heading', { level: 1, name: 'Feed' });
   await waitFor(() => {
-    expect(screen.queryByText(language === 'en' ? 'Loading…' : 'Lädt …')).not.toBeInTheDocument();
+    expect(screen.queryByText(language === 'en' ? 'Loading…' : 'Lädt…')).not.toBeInTheDocument();
   });
 
   return { app, feed };

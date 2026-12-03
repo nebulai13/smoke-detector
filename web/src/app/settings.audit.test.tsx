@@ -37,7 +37,15 @@ async function open(settings: Settings = { milestoneSharing: 'from_two_weeks', s
   return { app, me };
 }
 
-const part = (name: string) => screen.findByRole('region', { name });
+/** A part of the screen, once it has loaded what it shows (or has said that it could not). */
+async function part(name: string): Promise<HTMLElement> {
+  const region = await screen.findByRole('region', { name });
+  await waitFor(() => {
+    expect(within(region).queryByText(/^(Loading…|Lädt…)$/)).not.toBeInTheDocument();
+  });
+
+  return region;
+}
 
 describe('settings: what the audit found', () => {
   beforeEach(() => {

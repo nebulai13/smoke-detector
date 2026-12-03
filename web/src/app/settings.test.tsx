@@ -62,7 +62,15 @@ async function open(given: Given = {}) {
   return { app, account, server: server_ };
 }
 
-const part = (name: string) => screen.findByRole('region', { name });
+/** A part of the screen, once it has loaded what it shows (or has said that it could not). */
+async function part(name: string): Promise<HTMLElement> {
+  const region = await screen.findByRole('region', { name });
+  await waitFor(() => {
+    expect(within(region).queryByText(/^(Loading…|Lädt…)$/)).not.toBeInTheDocument();
+  });
+
+  return region;
+}
 
 describe('settings', () => {
   beforeEach(() => {
