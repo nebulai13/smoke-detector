@@ -89,6 +89,13 @@ async function open(given: Given = {}) {
 
 const list = (name: string) => screen.getByRole('region', { name });
 
+/** The cards of the friends: the entries of the list itself, not those of the small lists inside a card (badges, milestones). */
+const cardsIn = (region: HTMLElement): HTMLElement[] =>
+  within(region)
+    .getAllByRole('listitem')
+    .filter((item) => item.parentElement?.closest('li') === null || item.parentElement?.closest('li') === undefined);
+const friendCards = (): HTMLElement[] => cardsIn(list('Your friends'));
+
 describe('friends', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -128,7 +135,7 @@ describe('friends', () => {
   it('FR-FRND-03: lists the friends with level, XP, streaks and how many badges', async () => {
     await open({ overview: { friends: [friend(BOB), friend(CAROL, { level: 0, xp: 0, checkInStreak: { current: 1, longest: 1 }, badges: ['first_check_in'] })], incoming: [], outgoing: [] } });
 
-    const friends = within(list('Your friends')).getAllByRole('listitem');
+    const friends = friendCards();
     expect(friends).toHaveLength(2);
     expect(friends[0]).toHaveTextContent('Bob');
     expect(friends[0]).toHaveTextContent('Level 4');
@@ -171,7 +178,7 @@ describe('friends', () => {
       expect(screen.queryByRole('region', { name: 'Requests to you' })).not.toBeInTheDocument();
     });
     expect(accepted.bodies).toEqual([{ userId: CAROL.userId }]);
-    const friends = within(list('Your friends')).getAllByRole('listitem');
+    const friends = friendCards();
     expect(friends).toHaveLength(1);
     expect(friends[0]).toHaveTextContent('Carol');
     expect(friends[0]).toHaveTextContent('Level 2');
@@ -325,7 +332,8 @@ describe('friends', () => {
 
     expect(await screen.findByRole('status')).toHaveTextContent('You and Erin are friends now.');
     await waitFor(() => {
-      expect(within(list('Your friends')).getByRole('listitem')).toHaveTextContent('Erin');
+      expect(friendCards()).toHaveLength(1);
+      expect(friendCards()[0]).toHaveTextContent('Erin');
     });
     expect(screen.queryByRole('region', { name: 'Requests to you' })).not.toBeInTheDocument();
   });
@@ -376,13 +384,13 @@ describe('friends', () => {
     expect(question).toHaveTextContent('You will not see each other any more. Running duels between you two end. Bob gets no message about it.');
     await app.user.click(within(question).getByRole('button', { name: 'Keep Bob' }));
     expect(removed.bodies).toEqual([]);
-    expect(within(list('Your friends')).getAllByRole('listitem')).toHaveLength(2);
+    expect(friendCards()).toHaveLength(2);
 
     await app.user.click(screen.getByRole('button', { name: 'Remove Bob' }));
     await app.user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
 
     await waitFor(() => {
-      expect(within(list('Your friends')).getAllByRole('listitem')).toHaveLength(1);
+      expect(friendCards()).toHaveLength(1);
     });
     expect(removed.bodies).toEqual([{ userId: BOB.userId }]);
     expect(list('Your friends')).not.toHaveTextContent('Bob');
@@ -560,7 +568,7 @@ describe('friends', () => {
     renderApp('/friends');
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Freunde' })).toBeInTheDocument();
-    const friends = within(await screen.findByRole('region', { name: 'Deine Freunde' })).getByRole('listitem');
+    const [friends] = cardsIn(await screen.findByRole('region', { name: 'Deine Freunde' }));
     expect(friends).toHaveTextContent('Level 4');
     expect(friends).toHaveTextContent('1.250 XP');
     expect(friends).toHaveTextContent('Check-in-Serie: 6 Tage');
