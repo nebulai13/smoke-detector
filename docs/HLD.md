@@ -146,6 +146,7 @@ erDiagram
   users ||--o{ feed_events : produces
   feed_events ||--o{ reactions : receives
   users ||--o{ notifications_outbox : receives
+  users ||--o{ reminders_sent : "is reminded"
   users ||--o{ mail_outbox : "is mailed"
 ```
 
@@ -174,6 +175,7 @@ erDiagram
 | `feed_reactions` | event_id (the feed entry), user_id (who reacted), primary key together: a user has one reaction to an entry. reaction (cheer / strong / keep_going), created_at (the first time; a changed reaction keeps it). Goes with its entry and with its user (§4.13) |
 | `devices` | device_id (made by the app, primary key), user_id, platform (ios/android/web), token (the APNs or FCM token, or the Web Push subscription as JSON; never sent back, never logged, not exported), token_hash (unique: a token moves to the account that registers it last), registered_at, updated_at (§4.15) |
 | `notification_settings` | user_id (one row per user, made by the first `PUT`), one column per type of notification, reminder_time, quiet_from, quiet_until. No row means the defaults (§4.15) |
+| `reminders_sent` | user_id (`ON DELETE CASCADE`), type (`check_in_reminder` / `streak_at_risk`), local_date (the user's own day, the plan calendar's today), primary key all three, index `reminders_sent_date` (local_date) for the cleanup and the read of three days of every run. A row says the reminder of that day is dealt with (queued, or not needed because the user had checked in or had no streak), so it goes out once a day; written by `notifications:remind`, which deletes rows more than two days before the UTC date (§4.15 "Part 3b") |
 | `notifications_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), type (the `NotificationType`), params (JSON text, `{}` when empty, VARCHAR(255): ids only, `friendId` and `duelId` from the allow-list `QueuedNotification::PARAMS`, as many as the type names; never a name, the key of a badge, a count, a limit, a time of a log or a health milestone), created_at, expires_at (when it stops being worth sending), not_before (the next try, the end of the quiet hours, or the end of a run's 10-minute hold), attempts (failed tries, SMALLINT). A row is deleted once sent or dropped, and by every run once it is too old. Goes with its account, and with the account its `friendId` names (§4.15). Deliberately no index on not_before, as for `mail_outbox` (§4.15) |
 | `mail_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), template (confirm_email / already_registered / reset_password), locale, recipient, sealed_values (the links of the mail, encrypted with `sodium_crypto_secretbox`: random nonce per row, key derived from `jwt.secret` by HKDF-SHA256 with its own label), created_at, not_before (the next try, or the end of a run's 10-minute hold), attempts (failed tries). A row is deleted as soon as the mail server has the mail. Deliberately no index on not_before (two runs could deadlock on it) |
 | `refresh_tokens` | id (the session: one row per login/device), user_id, key_hash and token_hash (SHA-256 of the session key and of the current token), device_label, created_at, generation (0 at login, +1 per refresh; a token's secret is derived from the session key and this number), rotated_at, expires_at, revoked_at. At most 20 live (not revoked) sessions per user; revoked rows are deleted by the cleanup |
@@ -1268,7 +1270,8 @@ as it lists sessions without their hashes).
 
 Stored in `notification_settings`, one row per user, made by the first `PUT`: no row means the defaults.
 `PUT` replaces all of them. A notification due in the quiet hours waits until they end (with the senders).
-The reminder time may lie in the quiet hours: then the reminder comes when they end. The quiet hours run from
+The reminder time may lie in the quiet hours: the check-in reminder comes at that time all the same (decided by
+the owner on 2026-12-02, "Part 3b" below; this part first said it would wait for their end). The quiet hours run from
 their first minute until before their last and may cross midnight; the same time twice means none (the way to
 turn them off).
 
@@ -1345,7 +1348,7 @@ run. For each row taken:
 | Too old | at or past `expires_at` (it became so while the run was busy): deleted, not sent |
 | Account gone | deleted (the row goes with the account anyway) |
 | Switched off | the user's setting for the type is off now: deleted. The settings count when a notification is sent, not when it was written |
-| Quiet hours | the user's local time (the account's time zone) is in the quiet hours: `not_before` is set to their end, no try is counted. If that is at or past `expires_at`, the row is deleted. The end is the next time the user's clock shows it, found on the user's wall clock, so a change of the clock in the night moves it with the clock. On the night the clock goes forward, an end inside the skipped hour is read as an hour later (02:30 becomes 03:30); on the night it goes back, an end inside the repeated hour is the next time the clock shows it |
+| Quiet hours | the user's local time (the account's time zone) is in the quiet hours: `not_before` is set to their end, no try is counted. Not for `check_in_reminder`, which comes at the time the user chose (decided by the owner on 2026-12-02, "Part 3b"). If that is at or past `expires_at`, the row is deleted. The end is the next time the user's clock shows it, found on the user's wall clock, so a change of the clock in the night moves it with the clock. On the night the clock goes forward, an end inside the skipped hour is read as an hour later (02:30 becomes 03:30); on the night it goes back, an end inside the repeated hour is the next time the clock shows it |
 | Friend | for a type about a friend: the friend's account must exist and the two must be friends now (an accepted friendship, not an open request), otherwise the row is deleted without a word in the log. Nobody is told about somebody who removed or blocked them, and no name of a deleted account goes out. The text gets the name the friend has now. Checked after the quiet hours, so that a row that waits for the morning is checked in the morning |
 | Duel proposal | for `duel_invitation` only: the duel it names must exist and be an open proposal now (`Duel::isOpenAt`: still `proposed` and before its `expires_at`), otherwise the row is deleted without a word in the log and counts as dropped. While the row waits (for the cron job, for the end of the quiet hours) the proposal can be taken back, declined, accepted, expire, or be deleted with a friendship that ended (and the two may be friends again): nobody is asked to answer what is gone (found by the audit of 2026-12-02). Checked after the friend, so also after the quiet hours; the duel is read for this type alone. `duel_started` and `duel_result` are sent whatever became of the duel |
 | No device | deleted, also when the user's devices are all of platforms without a sender. What the notification was about is still in the app (nudges, duels, feed) |
@@ -1569,10 +1572,109 @@ so two of them do not both find none waiting.
   friend without a plan is answered a few queries faster (`Calendars::of` returns early), as before this part,
   which tells whether a plan exists and nothing about the check-in (§4.14 "Known limits").
 
-**Not built yet (part 3b):** the two reminders, `check_in_reminder` and `streak_at_risk`, which no user action
-causes: a cron step that finds whom to remind at their local time, and a table `reminders_sent` so that a
-reminder goes out once per user and day. And "overtaken in a league" (decided above: it needs the last
-standing per user, friend and period stored).
+#### Part 3b: the reminders (built)
+
+The two notifications no user action causes, `check_in_reminder` and `streak_at_risk` (FR-NOTIF-02), are
+queued by a cron step of their own, `notifications:remind` (`QueueReminders`), directly before
+`notifications:send` in `cron:run`, so a reminder goes out in the run that queues it (§5.2).
+
+**The rule.**
+
+| Type | Due when the user's clock shows | And only when |
+|---|---|---|
+| `check_in_reminder` | the reminder time of the settings (20:00 for somebody who never chose), or later | the user has not checked in today |
+| `streak_at_risk` | 21:00 (`QueueReminders::STREAK_AT_RISK_AT`), or later | the user has not checked in today and has a check-in streak of at least one day (`user_progress.check_in_current`; no progress stored means no streak) |
+
+Each once per user and local day. "At or past", not "at": a user whose reminder time has passed when the
+first device of the day is registered is reminded by the next run, not a day later. Both are worth sending
+until the end of that local day (the instant the next local day of the plan's calendar begins), name nobody
+and say nothing of how long a streak is.
+
+**Whom the step looks at** (`ReminderCandidates`, `PdoReminderCandidates`): one query for every user who has
+a plan and at least one device, each once, in the order of their ids, with the account's time zone and the
+reminder time of the settings (the default of `NotificationSettings::defaults()` without a settings row).
+Without a plan there is no day to check in on; without a device the reminder could not go out. A row that
+cannot be read (a stored time zone the server does not know, or no longer knows; a reminder time that is none)
+is passed over and the others are returned: the value objects `TimeZone` and `TimeOfDay` refuse it
+(`InvalidValue`, the only exception caught), and one damaged row must not make the step fail for everybody,
+every minute (an audit of 2026-12-02). Such a user gets no reminder until the row is repaired.
+
+**The table `reminders_sent`** (user_id, type, local_date; primary key all three, its first column serving
+the foreign key; `ON DELETE CASCADE`; index `reminders_sent_date` on `local_date`). Every run deletes the old
+rows and reads the rows of three days, both by `local_date` alone: without the index each run, every minute,
+would read the whole table and, for the delete, lock every row it visits (an audit of 2026-12-02). A row says: this reminder of this local day is *dealt
+with*. It is written whether a notification was queued or not: a user who has checked in, or has no streak to
+lose, is dealt with for the day all the same, so no later run reads their day again. The insert itself
+decides whether the row was there (`ON DUPLICATE KEY UPDATE` that changes nothing, as for `nudges`): of two
+runs at the same moment only one gets "new".
+
+**A run:**
+
+1. In a short transaction: delete the rows of a day more than two days (`KEEP_DAYS`) before the UTC date of
+   now. No zone of the world is still on such a day. (The proposal had `housekeeping:purge` do this; the step
+   does it itself, so the table needs nobody else.)
+2. Read the candidates once, and what is dealt with once, for the UTC date of now minus one day to plus one
+   day: every zone's today lies in that range.
+3. Decide per candidate and type, without another read: due (above, on the clock of the account's time zone)
+   and not dealt with for the user's local date.
+4. Each remaining (user, type) in a transaction of its own: lock the account (gone meanwhile: passed over,
+   no trace), read the plan's calendar (none: passed over, no trace), insert the row for the calendar's today
+   (already there: another run has it, passed over), then queue the notification if the user has not checked
+   in (`DayRecords::isCheckedInOn`) and, for "streak at risk", has a streak.
+
+A reminder that cannot be worked out (the database, a bug) is rolled back, row included, so the next run
+tries it again; it is logged as an error with the type and the class of the exception only (no user id, no
+message), counted as failed, and the others go on. `notifications:remind` prints `Queued <n> reminders.` and,
+with failures, `<n> reminders could not be worked out. The next run tries again.` and exits with 1, so
+`cron:run` says FAILED.
+
+The step reads no setting but the reminder time: whether the user wants the type is looked at when it is
+sent, like every other type (decision (2) of part 2). A reminder switched off is queued, and the sender drops it.
+
+**The check-in reminder is not held back by the quiet hours** (decided by the owner on 2026-12-02, question 1
+below). The user chose its time; with the lifetime "until the end of the local day" a reminder at 23:00 with
+quiet hours from 22:00 would otherwise never come. Every other type, "streak at risk" included, still waits
+for the end of the quiet hours, and is dropped when that is at or past the end of its day.
+
+**Known limits.**
+
+- **The time is judged in the account's time zone, the row is written for the plan calendar's today.** The two
+  differ only around a change of time zone (the calendar follows the zone history, which changes from the next
+  local day on). On such a day a reminder can be judged due an hour early or late, and the dealt-with row of
+  one day may be looked up under the other: then the next run locks the account again and the insert finds
+  the row. Nobody is reminded twice of one day.
+- **Every candidate every minute.** The step reads the whole list of candidates and the dealt-with rows of
+  three days each minute and decides in memory; a transaction per user is spent only on a reminder that is
+  due and not dealt with. Fine for the expected number of users; a larger one would want the list narrowed
+  to the zones whose time has come.
+- **The settings switch is read when the push is sent.** A user who switched the check-in reminder off still
+  gets a dealt-with row each day and a row in the outbox that the sender deletes; neither is shown to anybody
+  but in the user's own export.
+- **A queued reminder can arrive after the check-in.** Whether the user has checked in is looked at when the
+  reminder is queued, not when it is sent. A reminder whose push fails is tried again by the sender until the
+  end of the local day, so it can still arrive after the user has checked in meanwhile.
+- **A user for whom the step fails every time** (damaged data that the candidate query still reads) is tried
+  again every minute and logged each time, and keeps the exit code of `notifications:remind` at 1, which keeps
+  the cron heartbeat from being written, as for the other cron steps, until the data is repaired.
+
+**Export and deletion.** `reminders_sent` is registered: the export lists the rows as `remindersSent` (`type`,
+`date`, the oldest day first; at most the last few days), the eraser is `RowsOfUser`.
+
+**Decided by the owner on 2026-12-02**, the six questions of the proposal of part 3, each answered "yes":
+
+1. A check-in reminder whose time lies in the quiet hours is sent at that time: it is the one type the quiet
+   hours do not hold back, because the user chose its time.
+2. A push for a nudge only when the nudge is delivered (built in part 3a as one row either way, with a lifetime
+   that ends at once for a nudge not delivered).
+3. Duels: the challenger is told when the opponent accepts; nobody is told about a decline.
+4. Several badges at once: one notification.
+5. The two new tables `reminders_sent` and `league_overtakes`, with their migrations, on local and CI databases
+   only, each registered for export and erasure. (`reminders_sent` is built; `league_overtakes` comes with the
+   next piece.)
+6. "Overtaken in a league" as a pull request of its own, last.
+
+**Not built yet:** "overtaken in a league" (`league_overtaken`). It needs the last standing per user, friend and
+period stored (`league_overtakes`), compared by the step that ranks the leagues; a pull request of its own.
 
 ---
 
@@ -1601,8 +1703,9 @@ sequenceDiagram
 `cron:run` runs its steps in this order, each isolated from the others: `mail:send` (step 3),
 `days:finalize` with the weekly baseline (step 4, §4.6), `competitions:finalize`, which lets duel proposals
 expire, decides the duels whose days are all final and ranks league results (step 5, §4.8 and §4.9),
-`notifications:send`, which sends the notifications outbox (step 7, §4.15; after the steps that cause
-notifications, so they go out in the same run), and last `housekeeping:purge`.
+`notifications:remind`, which queues the check-in reminders and "streak at risk" that are due (step 7,
+§4.15 "Part 3b"), `notifications:send`, which sends the notifications outbox (step 7, §4.15; after the steps
+that cause notifications, so they go out in the same run), and last `housekeeping:purge`.
 
 Every step is safe to run twice at once and stops taking new work after its share of the minute
 (`mail:send` 40 s, `days:finalize` 20 s, `notifications:send` 10 s). Leftover work is picked up by the next run.

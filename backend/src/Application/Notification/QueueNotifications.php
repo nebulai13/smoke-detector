@@ -11,8 +11,9 @@ use SmokeDetector\Application\IdGenerator;
 use SmokeDetector\Application\Nudge\Nudge;
 
 /**
- * Writes the notifications of the events into the outbox (HLD §4.15 "Part 3a"; SRS FR-NOTIF-02,
- * FR-NOTIF-05): a nudge, a new reaction, a duel proposed, accepted or decided, a badge earned.
+ * Writes the notifications of the events into the outbox (HLD §4.15 "Part 3a", "Part 3b"; SRS FR-NOTIF-02,
+ * FR-NOTIF-05): a nudge, a new reaction, a duel proposed, accepted or decided, a badge earned, and the two
+ * reminders of the cron step (QueueReminders).
  *
  * It runs inside the transaction of the use case whose event it is, so an event that is rolled back
  * leaves no notification behind. It never reads the receiver's settings, devices or quiet hours: the
@@ -94,6 +95,27 @@ final readonly class QueueNotifications
         if (!$this->outbox->isWaiting($userId, NotificationType::BadgeEarned)) {
             $this->write($userId, NotificationType::BadgeEarned, [], $now, self::dayAfter($now));
         }
+    }
+
+    /**
+     * The user has not checked in by the reminder time (QueueReminders). It names nobody.
+     *
+     * @param DateTimeImmutable $endOfDay The instant the user's next local day begins: the reminder is about this one.
+     */
+    public function checkInReminder(UserId $userId, DateTimeImmutable $now, DateTimeImmutable $endOfDay): void
+    {
+        $this->write($userId, NotificationType::CheckInReminder, [], $now, $endOfDay);
+    }
+
+    /**
+     * The user has a check-in streak and has not checked in by 21:00 (QueueReminders). It names nobody and
+     * says nothing of how long the streak is (FR-NOTIF-04).
+     *
+     * @param DateTimeImmutable $endOfDay The instant the user's next local day begins: the streak is lost then.
+     */
+    public function streakAtRisk(UserId $userId, DateTimeImmutable $now, DateTimeImmutable $endOfDay): void
+    {
+        $this->write($userId, NotificationType::StreakAtRisk, [], $now, $endOfDay);
     }
 
     /**

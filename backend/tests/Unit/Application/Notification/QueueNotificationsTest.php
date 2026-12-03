@@ -135,6 +135,20 @@ final class QueueNotificationsTest extends TestCase
         );
     }
 
+    public function test_FR_NOTIF_02_the_two_reminders_name_nobody_and_are_worth_sending_until_the_end_of_the_day(): void
+    {
+        $this->queue->checkInReminder(TestData::userId(1), TestData::time(self::NOW), TestData::time('2026-11-17 23:00:00'));
+        $this->queue->streakAtRisk(TestData::userId(1), TestData::time(self::NOW), TestData::time('2026-11-17 23:00:00'));
+
+        self::assertEquals(
+            [
+                self::row(1, 1, NotificationType::CheckInReminder, [], '2026-11-17 23:00:00'),
+                self::row(2, 1, NotificationType::StreakAtRisk, [], '2026-11-17 23:00:00'),
+            ],
+            $this->outbox->all(),
+        );
+    }
+
     /**
      * The row with the $number-th id for the user, written now: due at once, without a failed try.
      *
