@@ -1549,8 +1549,8 @@ in slices, each with its tests first:
 | 1 | The shell and the account screens: login, registration, the page behind the confirmation link, asking for a password reset, the page behind the reset link | Built |
 | 2 | Onboarding (plan and baseline) and the dashboard, with logging and the check-in | Built |
 | 3a | Friends: the list, requests both ways, the invite code and its link, adding by code, removing and blocking; the main navigation | Built |
-| 3b | Duels | Next |
-| 3c | Leagues | |
+| 3b | Duels: challenging a friend, answering a challenge, taking one back, the running duels with who is ahead, the days as levels, the finished duels | Built |
+| 3c | Leagues | Next |
 | 4 | Badges, health milestones, the feed, reactions and nudges | |
 | 5 | Settings, data export and account deletion, PWA and Web Push | |
 
@@ -1572,6 +1572,7 @@ says `lang="en"`: its only words then are the title "Smoke Detector", which is E
 |---|---|---|
 | `/` | The dashboard: today's count, "+1", the check-in, earlier days still open, the progress, "Log out" | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
 | `/friends` | Friends: the list, requests to the user and of the user, adding by code, the user's invite code, blocks | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
+| `/duels` | Duels: challenges to the user and of the user, the running duels, a new duel, the finished duels | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
 | `/invite#<code>` | Not a screen: the shell holds the code and goes on to `/friends` (history replace), which sends the request | Everybody: signed out, the login comes first (and says why), then `/friends` |
 | `/onboarding` | The plan: today's number, the goal, the target, the pace, the product; "Log out" | Signed in without a plan; with a plan to `/`; signed out to `/login` |
 | `/login` | Login, with "Send the confirmation link again" after a refusal, and "Set a new password" after a wait of more than 15 minutes | Signed out; otherwise to `/` |
@@ -1630,10 +1631,10 @@ order, "30 November"). A failure of that request is silent.
 **The progress** (FR-GAME-06): check-in streak, under-limit streak, freezes, level and XP as the server has them
 (numbers formatted for the language), a progress bar "XP to the next level", and a note while `provisional`.
 
-**The main navigation.** The dashboard and the friends screen share a layout route with `<nav aria-label="Main">`
-("Hauptmenü"): "Today" (`/`) and "Friends" (`/friends`), the current one with `aria-current="page"` (react-router's
-`NavLink`), filled so it does not depend on colour alone. The onboarding has none. Duels and leagues join it with
-their slices.
+**The main navigation.** The dashboard, the friends screen and the duels screen share a layout route with
+`<nav aria-label="Main">` ("Hauptmenü"): "Today" (`/`), "Friends" (`/friends`) and "Duels" (`/duels`, "Duelle"), the
+current one with `aria-current="page"` (react-router's `NavLink`), filled so it does not depend on colour alone. The
+onboarding has none. The leagues join it with their slice.
 
 **The friends screen** (FR-FRND-01 to FR-FRND-04; §4.7). It loads `GET /friends`, `GET /me/invite` and
 `GET /friends/blocked` together (once, also under strict mode) and shows "Loading" until they answer; only the
@@ -1683,6 +1684,55 @@ the link again, since the sign-up goes through a mail link in another tab.
 **Not built yet** (slice 3a): the avatar (no artwork; §6.2 "Open points"), the longest streaks, "friends since",
 the badges by name and the health milestones of a friend (with slice 4), a share button of the system
 (`navigator.share`), and a QR code of the link.
+
+**The duels screen** (FR-COMP-01 to FR-COMP-05, FR-COMP-09; §4.8). It loads `GET /duels` and `GET /friends` (whom
+to challenge) together, once, and shows "Loading" until they answer; only the newest load is shown
+(`app/useDuels.ts`). If they fail: the alert in the words of `explain()` with "Try again", the heading and no lists.
+Without any duel to list: "No duel yet. Challenge a friend: who reduces more wins." Then, in this order, each list
+only when it has a duel in it, in the server's order (newest first):
+
+- "Challenges to you" (`proposed`, not the challenger): "<name> challenges you to a duel over <period>." and "You can
+  answer until <day month>" (the date of `expiresAt` in the account's time zone, `me.timeZone`, not the device's),
+  with Accept and Decline ("Accept the duel with <name>"). Accept answers with the duel: the status says "The duel
+  with <name> is on. It starts on <startsOn>." and the duels are loaded again.
+- "Your challenges" (`proposed`, the challenger): "Waiting for <name>." with the period and "Take back".
+- "Running" (`active`): "Against <name>", "<period>, until <endsOn>", the user's own reduction ("You: 40 % less", or
+  "12 % more" above the baseline: never a minus sign), who is ahead ("You are ahead.", "<name> is ahead.", "You two
+  are level."; without a standing "No day counts yet." when no day of either side counts, otherwise "Who is ahead
+  shows once you both have a final day."), of the friend only "<name>: N days counted", and one note for the list:
+  "Open days can still change. Of your friend only final days count." "Show the days" (`aria-expanded`) loads
+  `POST /duels/show` and shows a table "The days of the duel with <name>" (Day, You, <name>) with the levels in
+  words (Smoke-free, Well under, Under, Not under; an own day that does not count yet is "Still open", a day of the
+  friend that is not final "Not final yet"); a second click hides it, and the next one loads it again.
+- "New duel": "Whom do you challenge?" (the friends by name, the first one chosen), the period as four radios (1 week
+  by default, 1 month, 3 months, 6 months), "Challenge" (`POST /duels`): the status says "<name> is challenged and has
+  72 hours to answer." and the duels are loaded again. Without friends: "You need a friend to duel with." and a link
+  "To your friends".
+- "Finished" (every other status, except a challenge the user declined themself, which is nothing to list): a
+  completed duel says who won ("You won against <name>.", "<name> won this one.", "A draw with <name>."), both
+  reductions in whole percent and "+N XP" only when the XP are above zero (FR-COMP-03: a reward of 0 is not
+  celebrated), with "Show the days" as above. `declined`, `expired`, `cancelled` and `forfeited` say what happened.
+  An opponent that is `null` (not friends any more, or the account is gone) is not named: general words instead.
+
+*What is shown of the other side, and why.* Exactly what the server sends and nothing worked out from it: while a duel
+runs, who is ahead and how many of the friend's days are final (the server also sends the friend's smoke-free days
+and check-ins; the screen leaves them out to keep the running duel to the standing), never a percentage of the friend
+(the server sends none: a figure that moves daily could be calculated back, §4.8); the friend's reduction only once
+the duel is decided. The note says that the user's own open days can still change and that the friend's side lags
+(final days only). The levels are words, never numbers.
+
+*Where ids travel.* The duel id goes in the body of `/duels/show`, `/duels/accept`, `/duels/decline` and
+`/duels/cancel`, the friend's user id in the body of `POST /duels` (as the value of the select's options); none is
+ever in a URL or in the address bar.
+
+*Changes.* One at a time; the button of the change is busy meanwhile. Decline and take back answer 204: the duel
+leaves the lists at once and the status says what happened. After accept, decline and take back the focus goes to the
+heading "New duel" (the button that had it is gone). `duel_exists`, `duel_limit_reached`, `friend_not_found` (when
+challenging), `duel_not_open` and `duel_not_found` (when answering, taking back or showing the days) have words of their
+own in an alert, and the duels are loaded again; every other error is said by `explain()`.
+
+**Not built yet** (slice 3b): the avatar, the time of day until which a challenge can be answered (only the date is
+said), the friend's smoke-free days and check-ins, and a link from a friend in the friends screen to challenge them.
 
 **Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
 something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
@@ -1739,8 +1789,8 @@ do: a logout still owed to the server would end the new session.
 
 | Folder | What |
 |---|---|
-| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
-| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/` |
+| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`) and of the duels screen (`useDuels.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
+| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/` |
 | `ui/` | Small shared pieces: page frame, text field, checkbox, radios and select, button, alert and status notices, the modal question, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
 | `i18n/` | The words in German and English (`de.ts`, `en.ts`), with the same keys (the compiler checks), i18next |
 
