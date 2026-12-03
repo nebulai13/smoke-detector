@@ -112,7 +112,15 @@ final class NotificationSchemaTest extends IntegrationTestCase
         );
         // One row per user, type and day: the key is what keeps two runs from reminding twice. Its first
         // column serves the foreign key.
-        self::assertSame(['PRIMARY' => ['user_id', 'type', 'local_date']], $this->indexes('reminders_sent'));
+        self::assertSame(
+            [
+                'PRIMARY' => ['user_id', 'type', 'local_date'],
+                // Every run reads the rows of three days and deletes the old ones: without it, each run would
+                // read, and for the delete lock, the whole table (an audit of 2026-12-02).
+                'reminders_sent_date' => ['local_date'],
+            ],
+            $this->indexes('reminders_sent'),
+        );
     }
 
     public function test_FR_NOTIF_02_the_league_standings_have_the_columns_and_the_key_of_the_design(): void

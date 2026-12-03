@@ -9,6 +9,7 @@ use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Notification\NotificationSettings;
 use SmokeDetector\Application\Notification\ReminderCandidate;
 use SmokeDetector\Application\Notification\ReminderCandidates;
+use SmokeDetector\Application\Validation\InvalidValue;
 use SmokeDetector\Domain\Notification\TimeOfDay;
 use SmokeDetector\Infrastructure\Database\Row;
 use SmokeDetector\Infrastructure\Database\Sql;
@@ -16,6 +17,10 @@ use SmokeDetector\Infrastructure\Database\Sql;
 /**
  * Whom the reminders may be for, from `users`, `plans`, `devices` and `notification_settings` in one query
  * (HLD §4.15 "Part 3b: the reminders").
+ *
+ * A row it cannot read (a time zone the server does not know, or no longer knows, or a reminder time that is
+ * none) is passed over: the value objects refuse it, and one damaged row must not keep everybody else from
+ * their reminder, every minute. Only what those value objects throw (InvalidValue) is caught.
  */
 final readonly class PdoReminderCandidates implements ReminderCandidates
 {
@@ -35,16 +40,20 @@ final readonly class PdoReminderCandidates implements ReminderCandidates
         );
         $default = NotificationSettings::defaults()->reminderTime;
 
-        return array_map(static function (array $columns) use ($default): ReminderCandidate {
+        $candidates = [];
+        foreach ($rows as $columns) {
             $row = new Row($columns);
             $time = $row->nullableString('reminder_time');
-
-            return new ReminderCandidate(
-                UserId::fromString($row->string('id')),
-                TimeZone::fromInput($row->string('timezone')),
+            try {
+                $timeZone = TimeZone::fromInput($row->string('timezone'));
                 // No row of settings: who never chose has the defaults.
-                $time === null ? $default : TimeOfDay::fromInput($time),
-            );
-        }, $rows);
+                $reminderTime = $time === null ? $default : TimeOfDay::fromInput($time);
+            } catch (InvalidValue) {
+                continue;
+            }
+            $candidates[] = new ReminderCandidate(UserId::fromString($row->string('id')), $timeZone, $reminderTime);
+        }
+
+        return $candidates;
     }
 }

@@ -104,6 +104,32 @@ final class PdoRemindersTest extends IntegrationTestCase
         self::assertInstanceOf(TimeZone::class, $candidates[0]->timeZone);
     }
 
+    public function test_FR_NOTIF_02_one_row_that_cannot_be_read_does_not_keep_the_others_from_their_reminder(): void
+    {
+        // An audit of 2026-12-02: a time zone the server does not know (any more), or a time that is none,
+        // in one row made the whole step fail, every minute, for everybody.
+        $this->givenUsers(...array_map(TestData::userId(...), [1, 2, 3]));
+        $this->transaction(function (): void {
+            $plans = new PdoPlanRepository(new Sql($this->database));
+            $devices = new PdoDevices(new Sql($this->database));
+            $at = TestData::time('2026-11-02 08:00:00');
+            foreach ([1, 2, 3] as $number) {
+                $plans->save(TestData::plan($number));
+                $devices->save(new Device(TestData::uuid(100 + $number), TestData::userId($number), PushToken::fcm("token-{$number}"), $at, $at));
+            }
+        });
+        $this->sql()->execute("UPDATE users SET timezone = 'Atlantis/Lost_City' WHERE id = ?", [TestData::uuid(1)]);
+        $this->sql()->execute(
+            "INSERT INTO notification_settings (user_id, check_in_reminder, reminder_time, streak_at_risk, duels, leagues, reactions, nudges, badges, quiet_from, quiet_until) "
+            . "VALUES (?, 1, '25:99', 1, 1, 1, 1, 1, 1, '22:00', '08:00')",
+            [TestData::uuid(2)],
+        );
+
+        $candidates = (new PdoReminderCandidates(new Sql($this->database)))->all();
+
+        self::assertEquals([new ReminderCandidate(TestData::userId(3), TestData::user(3)->timeZone, TimeOfDay::fromInput('20:00'))], $candidates);
+    }
+
     public function test_FR_NOTIF_02_the_default_reminder_time_is_the_one_of_the_settings(): void
     {
         self::assertSame('20:00', NotificationSettings::defaults()->reminderTime->toString());
