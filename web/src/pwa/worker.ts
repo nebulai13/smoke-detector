@@ -1,7 +1,7 @@
 // What the service worker does (HLD §6.3), with the browser's caches and network passed in, so that it runs
 // under Vitest. sw/sw.ts is the thin glue that calls these with the real ones.
 
-import { CACHE_PREFIX, SHELL_FILE, cacheNameOf, pathInScope, routeOf, type AskedFor } from './strategy';
+import { BUILD_ASSETS, CACHE_PREFIX, SHELL_FILE, cacheNameOf, pathInScope, routeOf, type AskedFor } from './strategy';
 
 /** The part of the browser's `CacheStorage` the worker uses, by cache name and address. */
 export interface WorkerCaches {
@@ -9,6 +9,26 @@ export interface WorkerCaches {
   delete(name: string): Promise<boolean>;
   match(name: string, url: string): Promise<Response | undefined>;
   put(name: string, url: string, response: Response): Promise<void>;
+}
+
+/**
+ * What the worker remembers between requests while it runs. The glue makes one when the worker script starts
+ * and passes the same one to every event; the browser stops an idle worker and starts it anew later, which
+ * forgets it.
+ */
+export interface WorkerMemory {
+  /** The fill of a thrown-away cache that is running now: every page that finds the cache empty shares it. */
+  filling: Promise<void> | null;
+  /**
+   * A fill failed (a file the server no longer has, a full storage): not tried again at every page until the
+   * worker starts anew. Each try fetches the whole app, which on a bad deploy or a full device would happen at
+   * every navigation and fail every time.
+   */
+  fillFailed: boolean;
+}
+
+export function newMemory(): WorkerMemory {
+  return { filling: null, fillFailed: false };
 }
 
 export interface WorkerWorld {
@@ -20,15 +40,13 @@ export interface WorkerWorld {
   readonly files: readonly string[];
   fetch(url: string): Promise<Response>;
   readonly caches: WorkerCaches;
+  readonly memory: WorkerMemory;
   /**
    * Work that is a favour to the next start (keeping the page, filling the cache again) and must not hold
    * back the answer: the worker's glue hands it to `event.waitUntil`. Without it, the work is awaited.
    */
   readonly later?: (work: Promise<void>) => void;
 }
-
-/** Vite puts the files it makes (with a hash in the name) into this folder. */
-const BUILD_ASSETS = 'assets/';
 
 /**
  * Fetches every file of this version and keeps them, or fails: the browser then throws this version away and
@@ -38,11 +56,23 @@ export async function install(world: WorkerWorld): Promise<void> {
   await fill(world, null);
 }
 
-/** Removes the caches of older versions of this app. Caches of anybody else are left alone. */
+/**
+ * Removes the caches of older versions of this app, except the one made last before this version's: this
+ * version takes over at once, and a page that still runs or is still loading the version before may ask for one
+ * of its built files after the server has moved on (answered by `answerEarlier`). One generation is kept; the
+ * one before it goes at the next activation. Caches of anybody else are left alone.
+ *
+ * The browser lists caches in the order they were made. A cache of this app listed after this version's is
+ * left alone too: it belongs to a newer version that is installing right now, and removing it would leave that
+ * install with a half cache. Should it be a leftover, it is listed before the next version's cache and is dealt
+ * with at the next activation.
+ */
 export async function activate(world: WorkerWorld): Promise<void> {
   const current = cacheNameOf(world.version);
   const names = await world.caches.keys();
-  await Promise.all(names.filter((name) => name.startsWith(CACHE_PREFIX) && name !== current).map((name) => world.caches.delete(name)));
+  const at = names.indexOf(current);
+  const before = (at === -1 ? names : names.slice(0, at)).filter((name) => name.startsWith(CACHE_PREFIX) && name !== current);
+  await Promise.all(before.slice(0, -1).map((name) => world.caches.delete(name)));
 }
 
 /** The answer to a request, or null when the browser should handle it as if there were no worker. */
@@ -52,6 +82,8 @@ export async function answer(request: AskedFor, world: WorkerWorld): Promise<Res
       return answerPage(world);
     case 'file':
       return answerFile(request.url, world);
+    case 'earlier':
+      return answerEarlier(request.url, world);
     case 'network':
       return null;
   }
@@ -147,12 +179,36 @@ async function answerPage(world: WorkerWorld): Promise<Response> {
   return unredirected(fresh);
 }
 
-/** Keeps this build's page over the kept one, or, when none is kept, fills the whole cache again. */
+/**
+ * Keeps this build's page over the kept one, or, when none is kept, fills the whole cache again: one fill at a
+ * time, shared by every page that finds the cache empty meanwhile, and none after a fill failed while this
+ * worker runs (`WorkerMemory`). The page itself has been answered from the network already.
+ */
 async function renew(world: WorkerWorld, url: string, page: Response): Promise<void> {
-  if ((await keptPage(world, url)) === undefined) {
-    await fill(world, page);
-  } else {
+  if ((await keptPage(world, url)) !== undefined) {
     await world.caches.put(cacheNameOf(world.version), url, page);
+
+    return;
+  }
+  const { memory } = world;
+  if (memory.filling !== null) {
+    await memory.filling;
+
+    return;
+  }
+  if (memory.fillFailed) {
+    return;
+  }
+  // Decided and recorded without waiting in between, so a second page cannot start a fill of its own.
+  const filling = fill(world, page).catch((error: unknown) => {
+    memory.fillFailed = true;
+    throw error;
+  });
+  memory.filling = filling;
+  try {
+    await filling;
+  } finally {
+    memory.filling = null;
   }
 }
 
@@ -163,6 +219,30 @@ async function answerFile(url: string, world: WorkerWorld): Promise<Response> {
   return kept ?? world.fetch(url);
 }
 
+/**
+ * A built file this version does not have, for a page that still runs or is still loading an earlier version:
+ * from the kept caches of this app other than this version's, or null (the browser asks the network). Files
+ * below `assets/` carry a hash of their content in their name, so a file kept under that name is that file,
+ * whichever version kept it. A cache that cannot be read counts as empty.
+ */
+async function answerEarlier(url: string, world: WorkerWorld): Promise<Response | null> {
+  const current = cacheNameOf(world.version);
+  try {
+    const names = (await world.caches.keys()).filter((name) => name.startsWith(CACHE_PREFIX) && name !== current);
+    // The latest first: the version a running page was most likely loaded from.
+    for (const name of names.reverse()) {
+      const kept = await world.caches.match(name, url);
+      if (kept !== undefined) {
+        return kept;
+      }
+    }
+  } catch {
+    // Not readable: as if nothing were kept.
+  }
+
+  return null;
+}
+
 function keptPage(world: WorkerWorld, url: string): Promise<Response | undefined> {
   return world.caches.match(cacheNameOf(world.version), url).catch(() => undefined);
 }
@@ -170,7 +250,8 @@ function keptPage(world: WorkerWorld, url: string): Promise<Response | undefined
 /** Runs work whose failure must not reach the answer: handed to `later` when there is one, else awaited. */
 async function favour(world: WorkerWorld, work: Promise<void>): Promise<void> {
   const quiet = work.catch(() => {
-    // Not kept this time; the next page with a connection tries again.
+    // Not kept this time; the next page with a connection tries again (a whole fill only once while the
+    // worker runs, see `renew`).
   });
   if (world.later === undefined) {
     await quiet;

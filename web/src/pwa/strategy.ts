@@ -7,6 +7,9 @@ export const CACHE_PREFIX = 'smoke-detector-app-';
 /** The page of the app. A navigation to a page of the app is answered with it: the app finds its screen from the address. */
 export const SHELL_FILE = 'index.html';
 
+/** Vite puts the files it makes into this folder, each with a hash of its content in its name. */
+export const BUILD_ASSETS = 'assets/';
+
 /** The requests below this folder of the scope belong to the server's API and are never touched. */
 const API_FOLDER = 'api';
 
@@ -20,9 +23,11 @@ export interface AskedFor {
 /**
  * - `shell`: a page of the app, answered with `index.html` (from the network when there is a connection).
  * - `file`: a file of this version of the app, answered from the cache.
+ * - `earlier`: a built file (below `assets/`) this version does not have: one of the version before, asked for by
+ *   a page that still runs or is still loading it. Answered from what was kept of earlier versions, if anything.
  * - `network`: left to the browser, as if there were no worker.
  */
-export type Route = 'shell' | 'file' | 'network';
+export type Route = 'shell' | 'file' | 'earlier' | 'network';
 
 export function cacheNameOf(version: string): string {
   return `${CACHE_PREFIX}${version}`;
@@ -66,7 +71,12 @@ export function routeOf(request: AskedFor, scope: string, files: readonly string
   if (url.search === '' && files.includes(path)) {
     return 'file';
   }
+  // A built file of another version: the version before took over a page that still runs it, and the server
+  // may no longer have it. Never a page: a navigation is answered by this version or the network.
+  if (url.search === '' && request.mode !== 'navigate' && path.startsWith(BUILD_ASSETS) && !files.includes(path)) {
+    return 'earlier';
+  }
 
-  // A file this version does not have (an old one, the worker itself): the browser asks the server.
+  // Anything else this version does not have (the worker itself, an old icon): the browser asks the server.
   return 'network';
 }
