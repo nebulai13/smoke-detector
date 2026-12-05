@@ -130,6 +130,10 @@ final readonly class UserDataFixture
         $this->fillMilestonesAndSettings($user);
         $this->fillFeed($user, $number);
         $this->fillDevicesAndNotificationSettings($user, $number);
+        // Which reminders of which day are dealt with (HLD §4.15 "Part 3b"), inserted out of order.
+        $this->insert('reminders_sent', [$user, 'check_in_reminder', '2026-11-17']);
+        $this->insert('reminders_sent', [$user, 'streak_at_risk', '2026-11-16']);
+        $this->insert('reminders_sent', [$user, 'check_in_reminder', '2026-11-16']);
     }
 
     /**

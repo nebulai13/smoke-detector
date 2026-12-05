@@ -128,7 +128,7 @@ final class ConsoleScriptTest extends IntegrationTestCase
         self::assertSame(
             'mail:send: Sent 0 mails, kept 0 mails for another try, gave up 0 mails. | '
             . 'days:finalize: Finalized 0 days, calculated 0 baselines. | '
-            . 'competitions:finalize: Expired 0 duel proposals, decided 0 duels, ranked 0 league results. | notifications:send: Sent 0 notifications, kept 0 for another try, dropped 0, held back 0 for the quiet hours. | '
+            . 'competitions:finalize: Expired 0 duel proposals, decided 0 duels, ranked 0 league results. | notifications:remind: Queued 0 reminders. | notifications:send: Sent 0 notifications, kept 0 for another try, dropped 0, held back 0 for the quiet hours. | '
             . "housekeeping:purge: Deleted 0 unconfirmed registrations, 0 mail link tokens, 0 sessions, 0 rate limit counters and 0 queued mails.\n",
             $stdout,
         );
@@ -164,7 +164,7 @@ final class ConsoleScriptTest extends IntegrationTestCase
         self::assertSame(
             'cron:run: mail:send: Sent 0 mails, kept 0 mails for another try, gave up 0 mails. | '
             . 'days:finalize: Finalized 0 days, calculated 0 baselines. | '
-            . 'competitions:finalize: Expired 0 duel proposals, decided 0 duels, ranked 0 league results. | notifications:send: Sent 0 notifications, kept 0 for another try, dropped 0, held back 0 for the quiet hours. | '
+            . 'competitions:finalize: Expired 0 duel proposals, decided 0 duels, ranked 0 league results. | notifications:remind: Queued 0 reminders. | notifications:send: Sent 0 notifications, kept 0 for another try, dropped 0, held back 0 for the quiet hours. | '
             . 'housekeeping:purge: Deleted 0 unconfirmed registrations, 0 mail link tokens, 0 sessions, 0 rate limit counters and 0 queued mails.',
             $entries[0]['message'],
         );
@@ -213,6 +213,7 @@ final class ConsoleScriptTest extends IntegrationTestCase
             'cron:run: mail:send: FAILED (SmokeDetector\\Infrastructure\\Database\\DatabaseConnectionFailed) | '
             . 'days:finalize: FAILED (SmokeDetector\\Infrastructure\\Database\\DatabaseConnectionFailed) | '
             . 'competitions:finalize: FAILED (SmokeDetector\\Infrastructure\\Database\\DatabaseConnectionFailed) | '
+            . 'notifications:remind: FAILED (SmokeDetector\\Infrastructure\\Database\\DatabaseConnectionFailed) | '
             . 'notifications:send: FAILED (SmokeDetector\\Infrastructure\\Database\\DatabaseConnectionFailed) | '
             . 'housekeeping:purge: FAILED (SmokeDetector\\Infrastructure\\Database\\DatabaseConnectionFailed)',
             $entries[0]['message'],
@@ -265,7 +266,7 @@ final class ConsoleScriptTest extends IntegrationTestCase
         [$exitCode, $stdout] = $this->console([]);
 
         self::assertSame(0, $exitCode);
-        foreach (['competitions:finalize', 'cron:run', 'days:finalize', 'housekeeping:purge', 'mail:send', 'migrate', 'notifications:send'] as $command) {
+        foreach (['competitions:finalize', 'cron:run', 'days:finalize', 'housekeeping:purge', 'mail:send', 'migrate', 'notifications:remind', 'notifications:send'] as $command) {
             self::assertStringContainsString("  {$command} ", $stdout);
         }
     }

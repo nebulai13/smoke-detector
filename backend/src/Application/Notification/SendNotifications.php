@@ -38,7 +38,8 @@ use Throwable;
  *    - its account is gone: deleted (the row goes with the account anyway);
  *    - its type switched off in the user's settings: deleted, not kept for when it is switched on again;
  *    - in the user's quiet hours, in the user's local time: set to wait until they end, with no try
- *      counted; deleted instead when it would be too old by then;
+ *      counted; deleted instead when it would be too old by then. Not the check-in reminder: the user
+ *      chose its time (HLD §4.15 "Part 3b");
  *    - about a friend (NotificationType::params() names `friendId`): the friend's account must exist and
  *      the two must be friends now (an accepted friendship), otherwise it is deleted without a word. The
  *      row holds the id only; the text gets the name the friend has now. After the quiet hours, so that a
@@ -219,7 +220,12 @@ final readonly class SendNotifications
             return $this->drop($notification);
         }
 
-        $quietUntil = self::endOfQuietHours($settings->quietHours, $now->setTimezone(new DateTimeZone($user->timeZone->name)));
+        // The check-in reminder comes at the time the user chose, also inside the quiet hours (decided by the
+        // owner on 2026-12-02): it is worth sending only until the end of the day, so waiting for the morning
+        // would mean never.
+        $quietUntil = $notification->type === NotificationType::CheckInReminder
+            ? null
+            : self::endOfQuietHours($settings->quietHours, $now->setTimezone(new DateTimeZone($user->timeZone->name)));
         if ($quietUntil !== null) {
             if ($quietUntil >= $notification->expiresAt) {
                 return $this->drop($notification);

@@ -288,10 +288,10 @@ final class ContainerFactoryTest extends IntegrationTestCase
             $commands[$command->name()] = $command->description();
         }
 
-        self::assertSame(['competitions:finalize', 'cron:run', 'days:finalize', 'housekeeping:purge', 'mail:send', 'migrate', 'notifications:send'], array_keys($commands));
+        self::assertSame(['competitions:finalize', 'cron:run', 'days:finalize', 'housekeeping:purge', 'mail:send', 'migrate', 'notifications:remind', 'notifications:send'], array_keys($commands));
         // In this order: mail first (a link must not wait for anything), the notifications after what
         // causes them (the days and the competitions that became final), the cleanup last (HLD §5.2, §4.15).
-        self::assertSame('Runs what the cron job runs every minute: mail:send, days:finalize, competitions:finalize, notifications:send, housekeeping:purge.', $commands['cron:run']);
+        self::assertSame('Runs what the cron job runs every minute: mail:send, days:finalize, competitions:finalize, notifications:remind, notifications:send, housekeeping:purge.', $commands['cron:run']);
     }
 
     public function test_FR_NOTIF_05_notifications_send_works_on_the_database_and_without_push_credentials_drops_what_waits(): void
