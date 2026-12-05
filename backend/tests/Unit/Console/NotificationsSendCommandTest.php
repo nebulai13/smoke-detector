@@ -23,8 +23,10 @@ use SmokeDetector\Tests\Support\Fake\ListingNotificationTexts;
 use SmokeDetector\Tests\Support\Fake\RecordingLogger;
 use SmokeDetector\Tests\Support\Fake\ScriptedPushSender;
 use SmokeDetector\Tests\Support\InMemory\InMemoryDevices;
+use SmokeDetector\Tests\Support\InMemory\InMemoryDuels;
 use SmokeDetector\Tests\Support\InMemory\InMemoryFriendLinks;
 use SmokeDetector\Tests\Support\InMemory\InMemoryNotificationOutbox;
+use SmokeDetector\Tests\Support\InMemory\InMemoryProgressRecords;
 use SmokeDetector\Tests\Support\InMemory\InMemoryTransactionRunner;
 use SmokeDetector\Tests\Support\InMemory\InMemoryUserNotificationSettings;
 use SmokeDetector\Tests\Support\InMemory\InMemoryUserRepository;
@@ -184,6 +186,7 @@ final class NotificationsSendCommandTest extends TestCase
                 }
             },
             $this->links,
+            new InMemoryDuels(new InMemoryProgressRecords($this->transactions), $this->transactions),
             $this->devices,
             $this->texts,
             new PushSenders(['android' => $this->fcm]),

@@ -16,6 +16,7 @@ use SmokeDetector\Application\Friends\FriendLinks;
 use SmokeDetector\Application\Friends\FriendNotFound;
 use SmokeDetector\Application\Friends\LockedPair;
 use SmokeDetector\Application\IdGenerator;
+use SmokeDetector\Application\Notification\QueueNotifications;
 use SmokeDetector\Application\Plan\PlanRequired;
 use SmokeDetector\Application\TransactionRunner;
 
@@ -40,6 +41,7 @@ final readonly class DuelInvitations
         private Duels $duels,
         private Calendars $calendars,
         private IdGenerator $ids,
+        private QueueNotifications $notifications,
     ) {
     }
 
@@ -79,6 +81,7 @@ final readonly class DuelInvitations
             }
             $this->assertRoom($userId, $open, $now);
             $this->duels->save($proposal);
+            $this->notifications->duelProposed($proposal->id, $userId, $friend, $now, $proposal->expiresAt);
 
             return $proposal;
         });
@@ -109,6 +112,7 @@ final readonly class DuelInvitations
             \assert($challenger !== null);
             $accepted = $proposal->acceptedAt($now, $challenger->today($now)->plusDays(1), $calendar->today($now)->plusDays(1));
             $this->duels->save($accepted);
+            $this->notifications->duelAccepted($accepted->id, $challengerId, $userId, $now);
 
             return $accepted;
         });

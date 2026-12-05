@@ -49,6 +49,54 @@ final class DuelInvitationsTest extends DuelsUseCaseTestCase
         self::assertMatchesRegularExpression('/\A[0-9a-f-]{36}\z/', $duel->id);
     }
 
+    public function test_FR_NOTIF_02_a_proposal_is_a_notification_for_the_friend_for_as_long_as_it_is_open(): void
+    {
+        $duel = $this->duelInvitations()->propose($this->anna->id, $this->bob->id, 30);
+
+        self::assertSame(
+            [['duel_invitation', $this->bob->id->value, ['friendId' => $this->anna->id->value, 'duelId' => $duel->id], '2026-11-17 12:00:00', '2026-11-20 12:00:00']],
+            $this->queued(),
+        );
+    }
+
+    public function test_FR_NOTIF_02_a_proposal_that_is_refused_writes_no_notification(): void
+    {
+        $this->duelInvitations()->propose($this->anna->id, $this->bob->id, 30);
+
+        try {
+            $this->duelInvitations()->propose($this->bob->id, $this->anna->id, 7);
+            self::fail('Expected the second proposal to be refused.');
+        } catch (DuelExists) {
+            self::assertCount(1, $this->queued());
+        }
+    }
+
+    public function test_FR_NOTIF_02_accepting_tells_the_challenger_for_24_hours(): void
+    {
+        $proposal = $this->givenProposal(1, $this->anna, $this->bob);
+
+        $this->duelInvitations()->accept($this->bob->id, $proposal->id);
+
+        self::assertSame(
+            [['duel_started', $this->anna->id->value, ['friendId' => $this->bob->id->value, 'duelId' => $proposal->id], '2026-11-17 12:00:00', '2026-11-18 12:00:00']],
+            $this->queued(),
+        );
+    }
+
+    public function test_FR_NOTIF_02_declining_and_taking_back_tell_nobody(): void
+    {
+        $declined = $this->givenProposal(1, $this->anna, $this->bob);
+        $carol = $this->givenNamed('Carol');
+        $this->givenFriends($this->anna, $carol);
+        $takenBack = $this->givenProposal(2, $this->anna, $carol);
+
+        $this->duelInvitations()->decline($this->bob->id, $declined->id);
+        $this->duelInvitations()->cancel($this->anna->id, $takenBack->id);
+
+        // "A declined request leaves no trace" (HLD §4.7) holds for push too.
+        self::assertSame([], $this->queued());
+    }
+
     public function test_FR_COMP_01_every_period_of_the_requirement_can_be_proposed_and_no_other(): void
     {
         foreach (Duel::PERIODS as $index => $days) {

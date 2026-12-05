@@ -8,6 +8,8 @@ use Error;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use SmokeDetector\Application\Competition\Duel;
+use SmokeDetector\Application\Competition\DuelStatus;
 use SmokeDetector\Application\Account\Locale;
 use SmokeDetector\Application\Account\TimeZone;
 use SmokeDetector\Application\Account\UserId;
@@ -30,8 +32,10 @@ use SmokeDetector\Tests\Support\Fake\ListingNotificationTexts;
 use SmokeDetector\Tests\Support\Fake\RecordingLogger;
 use SmokeDetector\Tests\Support\Fake\ScriptedPushSender;
 use SmokeDetector\Tests\Support\InMemory\InMemoryDevices;
+use SmokeDetector\Tests\Support\InMemory\InMemoryDuels;
 use SmokeDetector\Tests\Support\InMemory\InMemoryFriendLinks;
 use SmokeDetector\Tests\Support\InMemory\InMemoryNotificationOutbox;
+use SmokeDetector\Tests\Support\InMemory\InMemoryProgressRecords;
 use SmokeDetector\Tests\Support\InMemory\InMemoryTransactionRunner;
 use SmokeDetector\Tests\Support\InMemory\InMemoryUserNotificationSettings;
 use SmokeDetector\Tests\Support\InMemory\InMemoryUserRepository;
@@ -58,6 +62,7 @@ final class SendNotificationsTest extends TestCase
     private InMemoryUserNotificationSettings $settings;
     private InMemoryDevices $devices;
     private InMemoryFriendLinks $links;
+    private InMemoryDuels $duels;
     private ListingNotificationTexts $texts;
     private ScriptedPushSender $apns;
     private ScriptedPushSender $fcm;
@@ -73,6 +78,7 @@ final class SendNotificationsTest extends TestCase
         $this->settings = new InMemoryUserNotificationSettings($this->transactions);
         $this->devices = new InMemoryDevices($this->transactions);
         $this->links = new InMemoryFriendLinks($this->transactions);
+        $this->duels = new InMemoryDuels(new InMemoryProgressRecords($this->transactions), $this->transactions);
         $this->texts = new ListingNotificationTexts();
         $this->apns = new ScriptedPushSender($this->clock, $this->transactions);
         $this->fcm = new ScriptedPushSender($this->clock, $this->transactions);
@@ -82,6 +88,8 @@ final class SendNotificationsTest extends TestCase
         $this->givenUser(1);
         $this->givenUser(9, name: 'Bob');
         $this->givenFriends(1, 9);
+        // The duel the notifications about a duel name (TestData::notificationParams): Bob's proposal of 11:00.
+        $this->givenDuel(DuelStatus::Proposed);
         $this->givenDevice(101, 1, PushToken::fcm(self::PHONE), '2026-11-02 08:00:00');
         $this->givenDevice(102, 1, PushToken::webPush('https://push.example.net/send/annas-browser', 'annas-key', 'annas-auth'), '2026-11-03 08:00:00');
     }
@@ -689,6 +697,60 @@ final class SendNotificationsTest extends TestCase
         yield 'the users own request is open' => ['never accepted', NotificationType::DuelInvitation];
     }
 
+    /**
+     * An audit of 2026-12-02: the row of an invitation waits (for the cron job, for the end of the quiet hours)
+     * while the proposal can be taken back, answered, or go with a friendship that ended and began again.
+     */
+    #[DataProvider('proposalsThatAreNoneAnyMore')]
+    public function test_FR_NOTIF_02_an_invitation_whose_proposal_is_not_open_any_more_is_deleted_and_not_sent(?DuelStatus $status, string $createdAt): void
+    {
+        $this->given(TestData::queuedNotification(10, type: NotificationType::DuelInvitation));
+        if ($status === null) {
+            $this->transactions->run(fn () => $this->duels->delete(TestData::uuid(700)));
+        } else {
+            $this->givenDuel($status, $createdAt);
+        }
+
+        self::assertEquals(new NotificationSendReport(dropped: 1), $this->sender()->execute());
+
+        self::assertSame([], $this->allAttempts());
+        self::assertSame([], $this->outbox->all());
+        self::assertSame([], $this->logger->records);
+    }
+
+    /**
+     * @return iterable<string, array{DuelStatus|null, string}>
+     */
+    public static function proposalsThatAreNoneAnyMore(): iterable
+    {
+        yield 'taken back' => [DuelStatus::Cancelled, '2026-11-17 11:00:00'];
+        yield 'declined' => [DuelStatus::Declined, '2026-11-17 11:00:00'];
+        yield 'accepted on another device' => [DuelStatus::Active, '2026-11-17 11:00:00'];
+        yield 'deleted with a friendship that ended' => [null, '2026-11-17 11:00:00'];
+        // Its 72 hours ended at 12:00:00, this second, and the cron step has not marked it yet.
+        yield 'over by the clock' => [DuelStatus::Proposed, '2026-11-14 12:00:00'];
+    }
+
+    public function test_FR_NOTIF_02_an_invitation_is_sent_until_the_last_second_of_its_proposal(): void
+    {
+        $this->givenDuel(DuelStatus::Proposed, '2026-11-14 12:00:01');
+        $this->given(TestData::queuedNotification(10, type: NotificationType::DuelInvitation));
+
+        self::assertEquals(new NotificationSendReport(sent: 1), $this->sender()->execute());
+    }
+
+    public function test_FR_NOTIF_02_the_start_and_the_result_of_a_duel_are_sent_whatever_became_of_the_duel(): void
+    {
+        // Only an invitation asks for something that may be gone. The friendship is checked for all three.
+        $this->transactions->run(fn () => $this->duels->delete(TestData::uuid(700)));
+        $this->given(
+            TestData::queuedNotification(10, type: NotificationType::DuelStarted),
+            TestData::queuedNotification(11, type: NotificationType::DuelResult),
+        );
+
+        self::assertEquals(new NotificationSendReport(sent: 2), $this->sender()->execute());
+    }
+
     public function test_FR_NOTIF_02_a_notification_that_names_no_friend_asks_for_none(): void
     {
         $this->transactions->run(fn () => $this->links->delete(TestData::userId(1), TestData::userId(9)));
@@ -885,11 +947,23 @@ final class SendNotificationsTest extends TestCase
             $this->users,
             $settings ?? $this->settings,
             $this->links,
+            $this->duels,
             $devices ?? $this->devices,
             $this->texts,
             $senders ?? new PushSenders(['ios' => $this->apns, 'android' => $this->fcm, 'web' => $this->webPush]),
             $this->logger,
         );
+    }
+
+    /**
+     * Stores duel 700, proposed by Bob to Anna at 11:00 (open until 11:00 three days later), in the given state.
+     */
+    private function givenDuel(DuelStatus $status, string $createdAt = '2026-11-17 11:00:00'): void
+    {
+        $created = TestData::time($createdAt);
+        $this->transactions->run(fn () => $this->duels->save(new Duel(
+            TestData::uuid(700), TestData::userId(9), TestData::userId(1), 7, $status, $created, $created->modify('+72 hours'),
+        )));
     }
 
     private function given(QueuedNotification ...$notifications): void
