@@ -30,8 +30,9 @@ use SmokeDetector\Domain\Recovery\HealthMilestone;
 final readonly class FeedVisibility
 {
     /**
-     * @param list<UserId>                 $subjects The viewer and the accepted friends.
-     * @param array<string, PublicProfile> $profiles Of those whose account exists, by id.
+     * @param list<UserId>                 $subjects The viewer and the accepted friends who are in the feed.
+     * @param array<string, PublicProfile> $profiles Of the viewer and every accepted friend whose account
+     *                                               exists, by id.
      * @param array<string, Settings>      $settings Of every friend, by id: what of the milestones the
      *                                               viewer sees, and whether the friend is in the feed.
      */
@@ -59,12 +60,22 @@ final readonly class FeedVisibility
         $profiles = array_map(PublicProfile::of(...), $users->findAll([$viewer, ...$friendIds]));
 
         // Each friend's own settings decide whether the viewer sees the friend in the feed at all, and
-        // what of the milestones.
-        return new self($viewer, [$viewer, ...$friendIds], $profiles, $settings->findAll($friendIds));
+        // what of the milestones. The entries of a friend who stays out are not read at all: a long
+        // history of theirs would be read only to be left out, on every request.
+        $friendSettings = $settings->findAll($friendIds);
+        $inFeed = array_filter(
+            $friendIds,
+            static fn (UserId $friend): bool => $friendSettings[$friend->value]->showInFriendsFeed,
+        );
+
+        return new self($viewer, [$viewer, ...$inFeed], $profiles, $friendSettings);
     }
 
     /**
-     * @return list<UserId> Whose entries the feed is made of: the viewer and the accepted friends.
+     * @return list<UserId> Whose entries the feed is read from: the viewer, first, and the accepted friends
+     *                      who are in the feed. A friend who stays out is not among them, so that friend's
+     *                      entries are not read at all; entryOf() still leaves them out on its own, for an
+     *                      entry asked for by id (React).
      */
     public function subjects(): array
     {
