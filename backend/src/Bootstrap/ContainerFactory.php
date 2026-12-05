@@ -25,6 +25,7 @@ use SmokeDetector\Application\Day\ProgressRecords;
 use SmokeDetector\Application\Badge\BadgeRecords;
 use SmokeDetector\Application\Competition\Duels;
 use SmokeDetector\Application\Competition\LeagueResults;
+use SmokeDetector\Application\Competition\LeagueStandings;
 use SmokeDetector\Application\Day\XpLedger;
 use SmokeDetector\Application\Feed\FeedEvents;
 use SmokeDetector\Application\Feed\FeedIds;
@@ -127,6 +128,7 @@ use SmokeDetector\Infrastructure\Repository\PdoFeedEvents;
 use SmokeDetector\Infrastructure\Repository\PdoNudges;
 use SmokeDetector\Infrastructure\Repository\PdoReactions;
 use SmokeDetector\Infrastructure\Repository\PdoLeagueResults;
+use SmokeDetector\Infrastructure\Repository\PdoLeagueStandings;
 use SmokeDetector\Infrastructure\Repository\PdoFriendLinks;
 use SmokeDetector\Infrastructure\Repository\PdoInviteCodes;
 use SmokeDetector\Infrastructure\Repository\PdoMailOutbox;
@@ -268,6 +270,7 @@ final readonly class ContainerFactory
 
             // Leagues (HLD §4.9)
             LeagueResults::class => autowire(PdoLeagueResults::class),
+            LeagueStandings::class => autowire(PdoLeagueStandings::class),
 
             // Badges (HLD §4.10)
             BadgeRecords::class => autowire(PdoBadgeRecords::class),

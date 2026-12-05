@@ -123,6 +123,50 @@ final class NotificationSchemaTest extends IntegrationTestCase
         );
     }
 
+    public function test_FR_NOTIF_02_the_league_standings_have_the_columns_and_the_key_of_the_design(): void
+    {
+        self::assertSame(
+            [
+                // Whose view it is: the one who is told when the friend moves ahead.
+                'user_id' => ['uuid', 'NO', null],
+                'friend_id' => ['uuid', 'NO', null],
+                // The key of the week, such as "2026-W47".
+                'period' => ['varchar(8)', 'NO', self::BIN],
+                // Whether the friend was ahead when the final days of both were last compared.
+                'friend_ahead' => ['tinyint(1)', 'NO', null],
+                // Whether the user was told this week that this friend moved ahead: once is enough.
+                'told' => ['tinyint(1)', 'NO', null],
+            ],
+            $this->columns('league_overtakes'),
+        );
+        self::assertSame(
+            [
+                'PRIMARY' => ['user_id', 'friend_id', 'period'],
+                // For the foreign key to the friend.
+                'league_overtakes_friend' => ['friend_id'],
+            ],
+            $this->indexes('league_overtakes'),
+        );
+    }
+
+    public function test_FR_ACC_08_a_league_standing_goes_with_either_of_its_two_accounts(): void
+    {
+        self::assertSame(
+            [
+                ['column' => 'friend_id', 'refers_to' => 'users', 'on_delete' => 'CASCADE'],
+                ['column' => 'user_id', 'refers_to' => 'users', 'on_delete' => 'CASCADE'],
+            ],
+            $this->sql()->rows(
+                'SELECT k.COLUMN_NAME AS `column`, k.REFERENCED_TABLE_NAME AS refers_to, r.DELETE_RULE AS on_delete '
+                . 'FROM information_schema.KEY_COLUMN_USAGE k '
+                . 'JOIN information_schema.REFERENTIAL_CONSTRAINTS r '
+                . 'ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME '
+                . "WHERE k.TABLE_SCHEMA = DATABASE() AND k.TABLE_NAME = 'league_overtakes' AND k.REFERENCED_TABLE_NAME IS NOT NULL "
+                . 'ORDER BY k.COLUMN_NAME',
+            ),
+        );
+    }
+
     public function test_FR_ACC_08_the_rows_of_the_tables_go_with_their_account(): void
     {
         foreach (['devices', 'notification_settings', 'notifications_outbox', 'reminders_sent'] as $table) {

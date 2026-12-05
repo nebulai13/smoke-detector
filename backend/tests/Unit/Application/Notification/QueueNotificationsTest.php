@@ -135,6 +135,16 @@ final class QueueNotificationsTest extends TestCase
         );
     }
 
+    public function test_FR_NOTIF_02_overtaken_in_a_league_tells_the_user_which_friend_for_24_hours(): void
+    {
+        $this->queue->leagueOvertaken(TestData::userId(2), TestData::userId(1), TestData::time(self::NOW));
+
+        self::assertEquals(
+            [self::row(1, 2, NotificationType::LeagueOvertaken, ['friendId' => TestData::userId(1)->value], '2026-11-18 12:00:00')],
+            $this->outbox->all(),
+        );
+    }
+
     public function test_FR_NOTIF_02_the_two_reminders_name_nobody_and_are_worth_sending_until_the_end_of_the_day(): void
     {
         $this->queue->checkInReminder(TestData::userId(1), TestData::time(self::NOW), TestData::time('2026-11-17 23:00:00'));
