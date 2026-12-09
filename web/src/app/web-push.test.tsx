@@ -29,6 +29,9 @@ const NOTIFICATIONS: Schemas['NotificationSettings'] = {
 /** A public key as the server gives it: 65 bytes, the first one 4, in base64url (87 characters). */
 const KEY = `B${'A'.repeat(86)}`;
 const DEVICE_ID_KEY = 'smoke-detector.device-id';
+/** Whose choice the subscription of this browser is: the account that pressed the button here. */
+const PUSH_ACCOUNT_KEY = 'smoke-detector.push-account';
+const SOMEBODY_ELSE = '0193a000-0000-7000-8000-00000000b0b0';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 interface Browser {
@@ -38,6 +41,8 @@ interface Browser {
   permission?: NotificationPermission;
   /** A subscription the browser already has for this site. */
   subscribed?: boolean;
+  /** The browser tells which key a subscription was made with (not every browser does). */
+  tellsKey?: boolean;
 }
 
 /** The browser's own parts, which jsdom does not have: the permission, the service worker and its push manager. */
@@ -46,6 +51,7 @@ function givenABrowserWithPush(given: Browser = {}) {
   let permission: NotificationPermission = given.permission ?? 'default';
   const subscription = {
     endpoint: 'https://push.example.net/send/abc',
+    ...(given.tellsKey === true ? { options: { applicationServerKey: Uint8Array.from([4, ...new Array<number>(64).fill(0)]).buffer } } : {}),
     toJSON: () => ({ endpoint: 'https://push.example.net/send/abc', keys: { p256dh: 'made-up-key', auth: 'made-up-auth' } }),
     unsubscribe: () => {
       calls.unsubscribed += 1;
@@ -84,12 +90,16 @@ function givenABrowserWithPush(given: Browser = {}) {
 }
 
 /** The server: the key, and what was registered and removed, in the order it came. */
-function givenTheServer(given: { key?: string | null; register?: () => Response } = {}) {
+function givenTheServer(given: { key?: string | null; register?: () => Response; keyAfter?: Promise<void> } = {}) {
   const seen: { call: string; body?: unknown }[] = [];
   server.use(
     http.get(`${BASE}/me/settings`, () => HttpResponse.json(SETTINGS)),
     http.get(`${BASE}/me/notification-settings`, () => HttpResponse.json(NOTIFICATIONS)),
-    http.get(`${BASE}/devices/web-push-key`, () => HttpResponse.json({ publicKey: given.key === undefined ? KEY : given.key })),
+    http.get(`${BASE}/devices/web-push-key`, async () => {
+      await given.keyAfter;
+
+      return HttpResponse.json({ publicKey: given.key === undefined ? KEY : given.key });
+    }),
     http.post(`${BASE}/devices`, async ({ request }) => {
       seen.push({ call: 'register', body: await request.clone().json() });
 
@@ -186,6 +196,8 @@ describe('notifications in the browser', () => {
       { call: 'register', body: { deviceId, platform: 'web', subscription: { endpoint: 'https://push.example.net/send/abc', keys: { p256dh: 'made-up-key', auth: 'made-up-auth' } } } },
     ]);
     expect(within(region).getByRole('button', { name: 'Turn off notifications in this browser' })).toBeInTheDocument();
+    // The device remembers whose choice this was (an id, nothing else): nobody else inherits it.
+    expect(localStorage.getItem(PUSH_ACCOUNT_KEY)).toBe(member().id);
   });
 
   it('FR-NOTIF-01: when the browser does not allow it, nothing is subscribed or registered, and the screen says where to change it', async () => {
@@ -231,6 +243,7 @@ describe('notifications in the browser', () => {
     // Tokens change, and somebody else may have used this browser: whoever is signed in gets the notifications.
     givenABrowserWithPush({ permission: 'granted', subscribed: true });
     localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
+    localStorage.setItem(PUSH_ACCOUNT_KEY, member().id);
     const seen = givenTheServer();
 
     const { region } = await openSettings();
@@ -245,6 +258,7 @@ describe('notifications in the browser', () => {
   it('FR-NOTIF-01: turning them off removes the device from the server and ends the subscription', async () => {
     const calls = givenABrowserWithPush({ permission: 'granted', subscribed: true });
     localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
+    localStorage.setItem(PUSH_ACCOUNT_KEY, member().id);
     const seen = givenTheServer();
     const { app, region } = await openSettings();
     await within(region).findByText('Notifications are on in this browser.');
@@ -256,11 +270,13 @@ describe('notifications in the browser', () => {
     expect(calls.unsubscribed).toBe(1);
     // The id names the installation: it stays for the next time.
     expect(localStorage.getItem(DEVICE_ID_KEY)).toBe('0193a000-0000-7000-8000-0000000000d1');
+    expect(localStorage.getItem(PUSH_ACCOUNT_KEY)).toBeNull();
   });
 
   it('FR-NOTIF-01, NFR-03: logging out removes the device first, so that nobody gets the notifications of who was here before', async () => {
     const calls = givenABrowserWithPush({ permission: 'granted', subscribed: true });
     localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
+    localStorage.setItem(PUSH_ACCOUNT_KEY, member().id);
     const seen = givenTheServer();
     givenSomebodyIsSignedIn();
     const app = renderApp('/');
@@ -272,11 +288,13 @@ describe('notifications in the browser', () => {
     // While the token is still good: the device, then the logout.
     expect(seen.filter((entry) => entry.call !== 'register')).toEqual([{ call: 'remove', body: { deviceId: '0193a000-0000-7000-8000-0000000000d1' } }, { call: 'logout' }]);
     expect(calls.unsubscribed).toBe(1);
+    expect(localStorage.getItem(PUSH_ACCOUNT_KEY)).toBeNull();
   });
 
-  it('FR-NOTIF-01: logging out works all the same when the device cannot be removed', async () => {
-    givenABrowserWithPush({ permission: 'granted', subscribed: true });
+  it('FR-NOTIF-01: logging out works all the same when the device cannot be removed, and the subscription is ended', async () => {
+    const calls = givenABrowserWithPush({ permission: 'granted', subscribed: true });
     localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
+    localStorage.setItem(PUSH_ACCOUNT_KEY, member().id);
     givenTheServer();
     server.use(http.post(`${BASE}/devices/remove`, () => HttpResponse.error()));
     givenSomebodyIsSignedIn();
@@ -286,6 +304,77 @@ describe('notifications in the browser', () => {
     await app.user.click(screen.getByRole('button', { name: 'Log out' }));
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Log in' })).toBeInTheDocument();
+    // The browser gets nothing more, whatever the server still has.
+    expect(calls.unsubscribed).toBe(1);
+    expect(localStorage.getItem(PUSH_ACCOUNT_KEY)).toBeNull();
+  });
+
+  it('LEG-03, FR-NOTIF-01: a subscription that somebody else turned on in this browser is not taken over: it is ended', async () => {
+    // Decided after an audit on 2026-12-09. The session of the one before ended without a logout here (it ran out).
+    // Whoever signs in next has not allowed anything: they get no notifications until they press the button, and
+    // the browser stops showing the notifications of the one before.
+    const calls = givenABrowserWithPush({ permission: 'granted', subscribed: true });
+    localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
+    localStorage.setItem(PUSH_ACCOUNT_KEY, SOMEBODY_ELSE);
+    const seen = givenTheServer();
+    givenSomebodyIsSignedIn();
+    renderApp('/');
+    await screen.findByRole('region', { name: 'Today’s count' });
+
+    await waitFor(() => {
+      expect(calls.unsubscribed).toBe(1);
+    });
+    expect(seen).toEqual([]);
+    expect(calls.asked).toBe(0);
+    expect(localStorage.getItem(PUSH_ACCOUNT_KEY)).toBeNull();
+  });
+
+  it('LEG-03, FR-NOTIF-01: a subscription nobody is remembered for is not taken over either', async () => {
+    const calls = givenABrowserWithPush({ permission: 'granted', subscribed: true });
+    const seen = givenTheServer();
+
+    const { region } = await openSettings();
+
+    expect(await within(region).findByText('Notifications are off in this browser.')).toBeInTheDocument();
+    expect(calls.unsubscribed).toBe(1);
+    expect(seen).toEqual([]);
+  });
+
+  it('FR-NOTIF-01: at the start of the app the own subscription is registered again, without opening the settings', async () => {
+    givenABrowserWithPush({ permission: 'granted', subscribed: true });
+    localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
+    localStorage.setItem(PUSH_ACCOUNT_KEY, member().id);
+    const seen = givenTheServer();
+    givenSomebodyIsSignedIn();
+    renderApp('/');
+    await screen.findByRole('region', { name: 'Today’s count' });
+
+    await waitFor(() => {
+      expect(seen.map((entry) => entry.call)).toEqual(['register']);
+    });
+  });
+
+  it('NFR-03: a logout that overtakes the registration of the start is not undone by it', async () => {
+    // Found by an audit on 2026-12-09: the start was still asking for the server's key when the logout removed the
+    // device, and registered it again afterwards for the account that had just logged out.
+    let release: () => void = () => undefined;
+    givenABrowserWithPush({ permission: 'granted', subscribed: true, tellsKey: true });
+    localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
+    localStorage.setItem(PUSH_ACCOUNT_KEY, member().id);
+    const seen = givenTheServer({ keyAfter: new Promise<void>((resolve) => (release = resolve)) });
+    givenSomebodyIsSignedIn();
+    const app = renderApp('/');
+    await screen.findByRole('region', { name: 'Today’s count' });
+
+    await app.user.click(screen.getByRole('button', { name: 'Log out' }));
+    await screen.findByRole('heading', { level: 1, name: 'Log in' });
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const calls = seen.map((entry) => entry.call);
+    expect(calls).toContain('logout');
+    expect(calls.slice(calls.lastIndexOf('remove') + 1)).not.toContain('register');
+    expect(calls.slice(calls.indexOf('logout') + 1)).not.toContain('register');
   });
 
   it('FR-NOTIF-01: logging out in a browser without notifications asks the server for nothing about devices', async () => {

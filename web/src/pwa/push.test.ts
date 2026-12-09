@@ -37,6 +37,14 @@ describe('a push message as a notification', () => {
     expect(notificationOf(message({ type: 'something_new' })).options.data).toEqual({ path: '' });
   });
 
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])('a type named like a part of every object ("%s") is a type this version does not know', (type) => {
+    // Found by an audit on 2026-12-09: the path became a function, and the browser refused to show the notification.
+    const shown = notificationOf(message({ type }));
+
+    expect(shown.options.data).toEqual({ path: '' });
+    expect(() => structuredClone(shown.options.data)).not.toThrow();
+  });
+
   it('a second message of the same kind replaces the first instead of piling up', () => {
     expect(notificationOf(message()).options.tag).toBe('duel_invitation');
     expect(notificationOf(message({ type: 'nudge' })).options.tag).toBe('nudge');
