@@ -1,0 +1,1411 @@
+/* The look of the shared pieces in src/ui. Mobile first: one phone-width column. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--cloud);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+a {
+  color: var(--link);
+  font-weight: 700;
+  text-underline-offset: 3px;
+}
+
+/* The page frame */
+
+.page {
+  display: flex;
+  justify-content: center;
+  padding: var(--space);
+  /* A phone on its side: the notch and the rounded corners (index.html lets the page reach the edges). */
+  padding-right: max(var(--space), env(safe-area-inset-right));
+  padding-left: max(var(--space), env(safe-area-inset-left));
+  min-height: 100vh;
+}
+
+.page--loading {
+  align-items: center;
+}
+
+.page__card {
+  width: 100%;
+  max-width: var(--column);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+}
+
+.page__header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding-top: 24px;
+  text-align: center;
+}
+
+.page__title {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.page__title:focus {
+  outline: none;
+}
+
+.lead {
+  margin: 0;
+  font-size: 1.0625rem;
+}
+
+.muted {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* A closed panel (behind "Nothing arrived?") takes no room. */
+.stack:empty {
+  display: none;
+}
+
+.links {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.links p {
+  margin: 0;
+}
+
+.links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch);
+}
+
+/* Forms */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+  padding: 20px var(--space);
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field__label {
+  font-weight: 700;
+}
+
+.field__input {
+  min-height: var(--touch);
+  padding: 10px 14px;
+  border: 2px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--cloud);
+  color: var(--ink);
+  font: inherit;
+}
+
+.field__input:hover {
+  border-color: var(--ink-soft);
+}
+
+.field__input:focus-visible {
+  border-color: var(--air);
+}
+
+/* A problem: a darker, dashed edge and the words under the field. Never red (docs/BRAND.md). */
+.field__input[aria-invalid='true'] {
+  border-color: var(--problem);
+  border-style: dashed;
+}
+
+.field__hint,
+.field__error {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--ink-soft);
+}
+
+.field__error {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.field__error::before {
+  content: '↳ ';
+}
+
+.consents {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.consents__title {
+  padding: 0;
+  margin-bottom: 4px;
+  font-weight: 800;
+}
+
+.consents__note {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--ink-soft);
+}
+
+.check {
+  display: grid;
+  grid-template-columns: var(--touch) 1fr;
+  align-items: start;
+  column-gap: 4px;
+  padding: 8px 8px 8px 0;
+  border-radius: var(--radius-small);
+  background: var(--mint-soft);
+}
+
+.check--invalid {
+  outline: 2px dashed var(--problem);
+}
+
+.check__box {
+  width: 24px;
+  height: 24px;
+  margin: 12px auto;
+  accent-color: var(--action-bg);
+}
+
+/* The box itself is 24px. The label belongs to it, so a click anywhere on the label ticks the box: the clickable
+   row is at least var(--touch) high. */
+.check__label {
+  min-height: var(--touch);
+  padding: 12px 4px 4px 0;
+  font-size: 0.9375rem;
+}
+
+.check__hint,
+.check__error {
+  grid-column: 2;
+  padding-bottom: 4px;
+}
+
+/* Buttons */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch);
+  padding: 12px 22px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+.button--primary {
+  background: var(--action-bg);
+  color: var(--action-fg);
+}
+
+.button--primary:active {
+  background: var(--action-bg-pressed);
+  transform: scale(0.98);
+}
+
+.button--secondary {
+  background: transparent;
+  border-color: var(--action-bg);
+  color: var(--link);
+}
+
+.button--quiet {
+  background: transparent;
+  color: var(--link);
+}
+
+.button:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+/* Notices: never red (docs/BRAND.md) */
+
+.notice {
+  padding: 12px var(--space);
+  border-radius: var(--radius-small);
+  border-left: 6px solid var(--problem);
+  background: var(--notice-bg);
+}
+
+.notice p {
+  margin: 0;
+}
+
+.notice > * + *,
+.notice p + p {
+  margin-top: 8px;
+}
+
+/* An alert takes the focus (src/ui/Notice.tsx); the ring shows where the keyboard is. */
+.notice:focus {
+  outline: none;
+}
+
+.notice:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The live region of a page (LiveStatus in src/ui/Notice.tsx) is there while it is empty, so that what is put into
+   it later is read out. Empty, it takes no room: the gap of the column before it is taken back. */
+.page__card > .live:empty {
+  margin-top: calc(-1 * var(--space));
+}
+
+.stack > .live:empty {
+  margin-top: -12px;
+}
+
+.notice--status {
+  border-left-color: var(--air);
+  background: var(--mint-soft);
+}
+
+/* Choices: radios in a fieldset (src/ui/Choice.tsx) */
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice > legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+.choice__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.choice__option {
+  position: relative;
+}
+
+/* The radio itself is hidden from sight, not from the keyboard or a screen reader: the label is the pill. */
+.choice__radio {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.choice__label {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch);
+  padding: 10px 18px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: var(--cloud);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.choice__radio:checked + .choice__label {
+  border-color: var(--action-bg);
+  border-width: 3px;
+  background: var(--mint-soft);
+}
+
+.choice__radio:focus-visible + .choice__label {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+select.field__input {
+  appearance: auto;
+}
+
+/* The dashboard (src/screens/DashboardScreen.tsx) */
+
+.section-title {
+  margin: 0 0 12px;
+  font-size: 1.125rem;
+  font-weight: 800;
+}
+
+.count {
+  padding: 20px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+  text-align: center;
+}
+
+.count__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.count__number {
+  margin: 4px 0;
+  font-size: 2.5rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.count__words {
+  margin: 0;
+}
+
+.logging {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* The one thing on the screen that has to be found at once: big, filled, the whole width. */
+.log-button {
+  width: 100%;
+  min-height: 96px;
+  font-size: 1.75rem;
+  box-shadow: 0 2px 6px var(--shadow-dex);
+}
+
+.products {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: 8px;
+}
+
+.products:empty {
+  display: none;
+}
+
+.checked-in {
+  margin: 0;
+  padding: 12px var(--space);
+  border-radius: var(--radius-small);
+  background: var(--mint-soft);
+  font-weight: 700;
+  text-align: center;
+}
+
+.rejections,
+.celebration,
+.open-days__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rejection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rejection .button {
+  flex-shrink: 0;
+}
+
+.celebration li {
+  font-weight: 700;
+}
+
+/* Who nudged the user today: a quiet card above the check-in, like "Still open". */
+.nudges {
+  padding: 16px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+}
+
+.nudges > .section-title {
+  margin-top: 0;
+}
+
+.nudges__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.open-days,
+.progress {
+  padding: 20px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+}
+
+.open-days__day {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 var(--space);
+}
+
+.stat {
+  padding: 10px 12px;
+  border-radius: var(--radius-small);
+  border-left: 6px solid var(--line);
+  background: var(--cloud);
+}
+
+/* Ember for streaks, gold for XP and levels (docs/BRAND.md): as marks, never as text. */
+.stat--streak {
+  border-left-color: var(--ember);
+}
+
+.stat--xp {
+  border-left-color: var(--gold);
+}
+
+.stat dt {
+  font-size: 0.875rem;
+  color: var(--ink-soft);
+}
+
+.stat dd {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+.xp {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.xp__label,
+.xp__value {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.xp__value {
+  color: var(--ink-soft);
+}
+
+.xp__bar {
+  height: 14px;
+  overflow: hidden;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--cloud);
+}
+
+.xp__fill {
+  height: 100%;
+  background: var(--gold);
+}
+
+/* The main menu of the signed-in screens (src/app/MainLayout.tsx; HLD §6.2 "The main menu"). On a wide screen a row
+   of five links above the page; on a phone a bar at the bottom of the screen (below). */
+
+.main-nav {
+  display: flex;
+  justify-content: center;
+  padding: 8px var(--space) 0;
+}
+
+.main-nav__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  max-width: var(--column);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.main-nav__list > li {
+  flex: 1 1 auto;
+}
+
+.main-nav__link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch);
+  padding: 8px 10px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--link);
+  text-decoration: none;
+}
+
+/* The current screen: filled, so that it is told apart without the colour alone. */
+.main-nav__link[aria-current='page'] {
+  border-color: var(--action-bg);
+  background: var(--action-bg);
+  color: var(--action-fg);
+}
+
+/* Under the navigation the page needs no room of its own above Dex. */
+.main-nav + .page {
+  min-height: auto;
+}
+
+/* On a phone the menu is a bar at the bottom, where a thumb reaches it, with the five links in one row. It stays
+   first in the document (keyboard and screen readers meet it before the page); only its place on the screen moves. */
+@media (max-width: 39.9375rem) {
+  :root {
+    /* The height of the bar without the safe area: a link of --touch, 6px above and below, the 1px line on top. */
+    --main-nav-bar: calc(var(--touch) + 13px);
+  }
+
+  /* A field or button that gets the focus is scrolled into view above the bar, not behind it. */
+  html:has(.main-nav) {
+    scroll-padding-bottom: calc(var(--main-nav-bar) + env(safe-area-inset-bottom) + 8px);
+  }
+
+  .main-nav {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    /* Above the page while it scrolls under the bar; a dialog (.dialog-backdrop) is above the bar. */
+    z-index: 10;
+    /* The safe area: the home indicator of a phone below, the rounded corners and the notch at the sides. */
+    padding: 6px max(6px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: 0 -1px 3px var(--shadow-soft);
+  }
+
+  .main-nav__list {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  /* Five equal shares, whatever the length of the words. */
+  .main-nav__list > li {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  /* Without icons the words carry the bar. They grow with the screen: 12px on a 320px screen, where "Freunde" and
+     "Leagues" just fit five across (also in a wide font such as DejaVu Sans), up to 14px from about 390px. They are
+     never broken onto a second line (the bar keeps its height). With enlarged text a word that does not fit its
+     share ends in "…" inside it, instead of running over its neighbours: a block with one line of the bar's height,
+     since a flex box does not cut its text with an ellipsis. */
+  .main-nav__link {
+    display: block;
+    min-width: 0;
+    padding: 4px 2px;
+    border: none;
+    border-radius: var(--radius-small);
+    background: transparent;
+    font-size: clamp(0.75rem, 3.6vw, 0.875rem);
+    line-height: calc(var(--touch) - 8px);
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* The current one: a filled block and heavier letters, so that it stands out without the colour alone. */
+  .main-nav__link[aria-current='page'] {
+    background: var(--action-bg);
+    font-weight: 800;
+  }
+
+  /* Room at the end of the page, so that its last button can be scrolled above the bar. */
+  .main-nav + .page {
+    padding-bottom: calc(var(--space) + var(--main-nav-bar) + env(safe-area-inset-bottom));
+  }
+}
+
+/* The page "More" (src/screens/MoreScreen.tsx): one plain row per screen, in the style of the panels. */
+
+.more-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.more-link {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: var(--touch);
+  padding: 16px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.more-link__name {
+  color: var(--link);
+  font-size: 1.125rem;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.more-link__text {
+  color: var(--ink-soft);
+  font-weight: 400;
+}
+
+/* The friends screen (src/screens/FriendsScreen.tsx) */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+}
+
+.panel > .section-title {
+  margin: 0;
+}
+
+.section-title:focus {
+  outline: none;
+}
+
+.section-title:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.people {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.person {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-small);
+  background: var(--cloud);
+}
+
+.person--row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.person__name,
+.person__line,
+.person__facts {
+  margin: 0;
+}
+
+.person__name {
+  font-size: 1.125rem;
+  font-weight: 800;
+}
+
+.person__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Ember for streaks, gold for XP, levels and badges (docs/BRAND.md): as marks, never as text. */
+.fact {
+  padding: 2px 10px;
+  border-left: 4px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 0.9375rem;
+}
+
+.fact--streak {
+  border-left-color: var(--ember);
+}
+
+.fact--xp {
+  border-left-color: var(--gold);
+}
+
+/* What a friend holds, under the facts (FR-FRND-03, FR-GAME-09): small and quiet, so the card stays short on a
+   phone. Each line starts with a word that says what it is; the colour of the mark only repeats it. */
+.seen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.seen__lead {
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.875rem;
+}
+
+/* Gold for badges (docs/BRAND.md), air for the milestones: progress, not a prize. */
+.chip--badge {
+  border-color: var(--gold);
+}
+
+.chip--milestone {
+  border-color: var(--air);
+}
+
+.person__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* The sentence in place of the nudge button: it takes the focus, so its ring is drawn as on a heading. */
+.person__note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.person__note:focus {
+  outline: none;
+}
+
+.person__note:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.invite__code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--radius-small);
+  background: var(--mint-soft);
+}
+
+.invite__label {
+  font-size: 0.875rem;
+  color: var(--ink-soft);
+}
+
+/* Big and spaced, to be read out to somebody or typed from a screen. */
+.invite__value {
+  font-size: 1.75rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+}
+
+.add-friend {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.add-friend .field__input {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+/* A question that has to be answered before anything else (src/ui/Question.tsx) */
+
+/* The duels screen (src/screens/DuelsScreen.tsx): the lists reuse .panel, .people, .person and .fact. */
+
+.duel__standing {
+  margin: 0;
+  font-weight: 700;
+}
+
+/* The user's own reduction: the brand's green as a mark, never as text. */
+.fact--duel {
+  border-left-color: var(--air);
+}
+
+.duel-days {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.duel-days__table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border-radius: var(--radius-small);
+  font-size: 0.9375rem;
+}
+
+.duel-days__caption {
+  padding-bottom: 6px;
+  font-weight: 700;
+  text-align: left;
+}
+
+.duel-days__table th,
+.duel-days__table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.duel-days__table th {
+  color: var(--ink-soft);
+  font-weight: 700;
+}
+
+.duel-days__table tr:last-child td {
+  border-bottom: none;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  /* Above the main menu's bar on a phone (z-index 10). */
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space);
+  background: var(--backdrop);
+}
+
+.dialog {
+  width: 100%;
+  max-width: var(--column);
+  padding: 20px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 2px 6px var(--shadow-dex);
+}
+
+.dialog p {
+  margin: 0 0 var(--space);
+}
+
+.dialog__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* The leagues screen (src/screens/LeaguesScreen.tsx): the league reuses .panel and .section-title. */
+
+/* The kinds of league: toggle buttons in a row that wraps, the pressed one filled (not told by colour alone). */
+.toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.toggle {
+  flex: 1 1 auto;
+  min-height: var(--touch);
+  padding: 8px 14px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--link);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.toggle[aria-pressed='true'] {
+  border-color: var(--action-bg);
+  background: var(--action-bg);
+  color: var(--action-fg);
+}
+
+.league__dates {
+  font-weight: 800;
+}
+
+.league__award {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 4px solid var(--gold);
+  border-radius: 6px;
+  background: var(--cloud);
+  font-weight: 700;
+}
+
+/* Alone in a league: the hint and the link to the friends, quiet, as the other lines under the list. */
+.league__alone {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.league__periods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.standings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The name and what is said of the person on one line where there is room, the figures under them. */
+.standing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'who result'
+    'facts facts';
+  column-gap: 12px;
+  row-gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--radius-small);
+  background: var(--cloud);
+}
+
+.standing--you {
+  border-left: 4px solid var(--air);
+}
+
+.standing__who,
+.standing__facts,
+.standing__result {
+  margin: 0;
+}
+
+.standing__who {
+  grid-area: who;
+  font-weight: 800;
+}
+
+.standing__rank {
+  font-variant-numeric: tabular-nums;
+}
+
+.standing__facts {
+  grid-area: facts;
+  color: var(--ink-soft);
+  font-size: 0.9375rem;
+}
+
+.standing__result {
+  grid-area: result;
+  font-weight: 700;
+  text-align: right;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* Dex, until the artwork exists (src/ui/DexPlaceholder.tsx) */
+
+.dex-placeholder {
+  position: relative;
+  display: inline-block;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 4px solid var(--air);
+  box-shadow: 0 2px 6px var(--shadow-dex);
+  animation: dex-pulse 3s ease-in-out infinite;
+}
+
+.dex-placeholder__eye {
+  position: absolute;
+  top: 34%;
+  width: 12%;
+  height: 12%;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.dex-placeholder__eye:first-child {
+  left: 30%;
+}
+
+.dex-placeholder__eye:nth-child(2) {
+  right: 30%;
+}
+
+.dex-placeholder__mouth {
+  position: absolute;
+  left: 30%;
+  bottom: 22%;
+  width: 40%;
+  height: 20%;
+  border: 3px solid var(--air);
+  border-top: 0;
+  border-radius: 0 0 999px 999px;
+}
+
+@keyframes dex-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--glow-dex);
+  }
+  50% {
+    box-shadow: 0 0 0 8px var(--glow-dex-gone);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (min-width: 40rem) {
+  .page__header {
+    padding-top: 48px;
+  }
+}
+
+/* The feed screen (src/screens/FeedScreen.tsx): one card per entry, the sentence first, then the reactions. */
+
+.feed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feed-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+}
+
+.feed-entry__text {
+  margin: 0;
+  font-weight: 700;
+}
+
+/* The three reactions side by side; on a narrow phone they wrap. */
+.feed-entry__react .toggle {
+  flex: 1 1 0;
+  white-space: nowrap;
+}
+
+.feed-entry__reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-soft);
+}
+
+/* Empty, the live region of an entry takes no room, but stays in the page (hidden, it might not be read out). */
+.feed-entry > .live:empty {
+  margin-top: -10px;
+}
+
+/* The progress screen (src/screens/ProgressScreen.tsx). Earned and "not yet" differ in words first; the gold edge
+   (badges) and the green edge (milestones) only add to them. Nothing is red, and nothing moves. */
+
+/* Empty, the live region of the badges takes no room, but stays in the page (hidden, it might not be read out). */
+.progress-badges > .live:empty {
+  margin-top: -12px;
+}
+
+/* A new badge: a quiet, warm note in words, without a sound or an animation (FR-GAME-06). A class of its own: the
+   dashboard's `.celebration` list has no padding, and the words would touch the gold edge. */
+.badge-celebration {
+  border-left-color: var(--gold);
+  font-weight: 700;
+}
+
+.badge-celebration p {
+  margin: 0;
+}
+
+.badges,
+.milestones {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.badge,
+.milestone {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-left: 6px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--cloud);
+}
+
+.badge--earned {
+  border-left-color: var(--gold);
+}
+
+.milestone--reached {
+  border-left-color: var(--air);
+}
+
+.badge__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.badge__name,
+.milestone__when {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.badge__new {
+  padding: 2px 10px;
+  border: 2px solid var(--gold);
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.badge__about,
+.badge__state,
+.milestone__text,
+.milestone__state {
+  margin: 0;
+}
+
+.badge__state,
+.milestone__state {
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+/* "Not yet" and "On <date>" are quieter than what is earned or reached. */
+.badge:not(.badge--earned) .badge__state,
+.milestone:not(.milestone--reached) .milestone__state {
+  color: var(--ink-soft);
+  font-weight: 400;
+}
+
+/* "What studies found …": the words that say how to read the list, right above it. */
+.milestones__lead {
+  margin: 0;
+  font-weight: 700;
+}
+
+.milestones__note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-small);
+  background: var(--notice-bg);
+}
+
+.milestones__fine {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--ink-soft);
+}
+
+/* The settings screen (src/screens/SettingsScreen.tsx): four regions, each a .panel with its own form. */
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+}
+
+.settings-form > .live:empty {
+  margin-top: calc(-1 * var(--space));
+}
+
+.settings-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-small);
+  background: var(--notice-bg);
+}
+
+.settings-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.settings-fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-switch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-quiet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings-quiet > legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+
+.settings-quiet__times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.settings-quiet__times > .field {
+  flex: 1 1 8rem;
+}
+
+/* Options with what they mean (what friends see): cards one under the other, the meaning under the pill. */
+.choice--described .choice__options {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.choice--described .choice__option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.choice__hint {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--ink-soft);
+}
+
+/* A group with a problem: its words under it, as a field's. Never red (docs/BRAND.md). */
+.choice[aria-invalid='true'] .choice__label {
+  border-style: dashed;
+  border-color: var(--problem);
+}

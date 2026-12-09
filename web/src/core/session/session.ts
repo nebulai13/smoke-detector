@@ -9,11 +9,27 @@ export interface LogInRequest {
   deviceLabel?: string;
 }
 
+export interface VerifyEmailRequest {
+  /** The value of `token` in the link of the mail. */
+  token: string;
+  /** The password chosen at sign-up, exactly as typed. */
+  password: string;
+  deviceLabel?: string;
+}
+
 export interface Session {
   /** `unknown` until `restore()`, `logIn()` or `refresh()` found out. */
   status(): SessionStatus;
   /** The access token, held in this variable only (HLD §6 "Token storage"). */
   accessToken(): string | null;
+  /**
+   * Whose the access token is: the `sub` of its payload, read without checking the signature (that is the
+   * server's business). `null` without a token, or when the token cannot be read: "cannot tell".
+   *
+   * All tabs share one refresh cookie: when somebody else logs in in another tab, the next token of this tab is
+   * theirs (HLD §6.2 "Another account in the same browser").
+   */
+  userId(): string | null;
   /**
    * Asks for a new token with the refresh cookie. Rejects with NetworkError without a connection
    * (or without an answer in time). A logout that is still owed to the server is delivered first, and then the answer is `signedOut`
@@ -22,6 +38,11 @@ export interface Session {
   restore(): Promise<'signedIn' | 'signedOut'>;
   /** Throws the problem of the server as ApiProblem, a missing connection as NetworkError. */
   logIn(request: LogInRequest): Promise<void>;
+  /**
+   * Confirms the e-mail address with the token of the link and the password of the sign-up (FR-ACC-03).
+   * The answer is a session, like a login: it is adopted at once. Throws like `logIn()`.
+   */
+  verifyEmail(request: VerifyEmailRequest): Promise<void>;
   /**
    * `true` with a new token, `false` when the server refuses (then signed out). Overlapping calls share
    * one request. While a logout is owed to the server: `false` (signed out) without asking at all.
@@ -34,12 +55,20 @@ export interface Session {
    */
   logOut(): Promise<void>;
   /**
-   * Changes with every log in and log out. A request sent while it had another value belongs to
+   * The session is over on the server already (the account was deleted, the password was reset): forgets the token
+   * at once and sends nothing, since there is nothing left to log out of. No logout is owed afterwards (a flag left
+   * from before is cleared too). An answer still on its way (a refresh) belongs to the session that is over.
+   */
+  end(): void;
+  /**
+   * Changes with every log in, log out and end. A request sent while it had another value belongs to
    * another session: its answer must not renew the token of this one.
    */
   generation(): number;
   /** Called when the status changes. Returns the function that unsubscribes. */
   onChange(listener: (status: SessionStatus) => void): () => void;
+  /** Called when `userId()` changes (also to and from `null`). Returns the function that unsubscribes. */
+  onUserChange(listener: (userId: string | null) => void): () => void;
 }
 
 export interface SessionOptions {
@@ -52,6 +81,7 @@ export interface SessionOptions {
 
 type SessionBody = components['schemas']['Session'];
 type LoginBody = components['schemas']['LoginRequest'];
+type VerifyEmailBody = components['schemas']['VerifyEmailRequest'];
 
 /** The API on the origin of the page: `/api/v1` (HLD AD-9, same origin in production and dev). */
 export function defaultBaseUrl(): string {
@@ -83,6 +113,28 @@ function setLogoutOwed(owed: boolean): void {
   }
 }
 
+/**
+ * The `sub` of a JWT's payload, without any check of the token (`null` for anything that is not a JWT with a
+ * string `sub`). Only for telling whose a token is, never for trusting it.
+ */
+export function userIdOfToken(token: string | null): string | null {
+  const parts = token?.split('.') ?? [];
+  const payload = parts[1];
+  if (parts.length !== 3 || payload === undefined || payload === '') {
+    return null;
+  }
+  try {
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const binary = atob(base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '='));
+    const json: unknown = JSON.parse(new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0))));
+    const sub = typeof json === 'object' && json !== null ? (json as { sub?: unknown }).sub : undefined;
+
+    return typeof sub === 'string' && sub !== '' ? sub : null;
+  } catch {
+    return null;
+  }
+}
+
 const isSessionBody = (value: unknown): value is SessionBody =>
   typeof value === 'object' && value !== null && typeof (value as { accessToken?: unknown }).accessToken === 'string';
 
@@ -98,9 +150,18 @@ export function createSession(options: SessionOptions = {}): Session {
   let generation = 0;
   let refreshing: Promise<boolean> | null = null;
   const listeners = new Set<(status: SessionStatus) => void>();
+  let user: string | null = null;
+  const userListeners = new Set<(userId: string | null) => void>();
 
   function setState(nextStatus: SessionStatus, nextToken: string | null): void {
     token = nextToken;
+    const nextUser = userIdOfToken(nextToken);
+    if (nextUser !== user) {
+      user = nextUser;
+      for (const listener of [...userListeners]) {
+        listener(nextUser);
+      }
+    }
     if (nextStatus !== status) {
       status = nextStatus;
       for (const listener of [...listeners]) {
@@ -129,7 +190,7 @@ export function createSession(options: SessionOptions = {}): Session {
     });
   }
 
-  async function post(path: string, body?: LoginBody): Promise<Response> {
+  async function post(path: string, body?: LoginBody | VerifyEmailBody): Promise<Response> {
     const init: RequestInit = { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json, application/problem+json' } };
     if (body !== undefined) {
       init.headers = { ...init.headers, 'Content-Type': 'application/json' };
@@ -174,9 +235,24 @@ export function createSession(options: SessionOptions = {}): Session {
     throw await problemFromResponse(response);
   }
 
+  /** A request whose answer is a new session (login, confirmation of the address). */
+  async function signIn(path: string, body: LoginBody | VerifyEmailBody): Promise<void> {
+    const response = await post(path, body);
+    if (!response.ok) {
+      throw await problemFromResponse(response);
+    }
+    const answer = await readSession(response);
+    generation += 1;
+    refreshing = null;
+    // The cookie of this answer has replaced the one an owed logout was meant for.
+    setLogoutOwed(false);
+    setState('signedIn', answer.accessToken);
+  }
+
   const session: Session = {
     status: () => status,
     accessToken: () => token,
+    userId: () => user,
 
     async restore() {
       if (logoutOwed()) {
@@ -207,16 +283,12 @@ export function createSession(options: SessionOptions = {}): Session {
 
     async logIn({ email, password, deviceLabel }) {
       const body: LoginBody = { email, password, ...(deviceLabel === undefined ? {} : { deviceLabel }), refreshIn: 'cookie' };
-      const response = await post('/auth/login', body);
-      if (!response.ok) {
-        throw await problemFromResponse(response);
-      }
-      const answer = await readSession(response);
-      generation += 1;
-      refreshing = null;
-      // The cookie of this login has replaced the one an owed logout was meant for.
-      setLogoutOwed(false);
-      setState('signedIn', answer.accessToken);
+      await signIn('/auth/login', body);
+    },
+
+    async verifyEmail({ token: linkToken, password, deviceLabel }) {
+      const body: VerifyEmailBody = { token: linkToken, password, ...(deviceLabel === undefined ? {} : { deviceLabel }), refreshIn: 'cookie' };
+      await signIn('/auth/verify-email', body);
     },
 
     refresh() {
@@ -259,6 +331,13 @@ export function createSession(options: SessionOptions = {}): Session {
       }
     },
 
+    end() {
+      generation += 1;
+      refreshing = null;
+      setLogoutOwed(false);
+      setState('signedOut', null);
+    },
+
     generation: () => generation,
 
     onChange(listener) {
@@ -266,6 +345,14 @@ export function createSession(options: SessionOptions = {}): Session {
 
       return () => {
         listeners.delete(listener);
+      };
+    },
+
+    onUserChange(listener) {
+      userListeners.add(listener);
+
+      return () => {
+        userListeners.delete(listener);
       };
     },
   };

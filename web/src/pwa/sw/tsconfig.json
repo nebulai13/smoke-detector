@@ -1,0 +1,11 @@
+{
+  // The service worker runs with the types of a worker (WebWorker), not of a page (DOM); the two cannot be in
+  // one program. The app's tsconfig.json leaves this folder out; `npm run typecheck` checks both.
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "WebWorker"],
+    "types": []
+  },
+  "include": ["./*.ts"],
+  "exclude": []
+}
