@@ -2780,9 +2780,8 @@ starts; the progress screen did not say when a badge comes; `index.html` had no 
 - The XP of the week count final days only, so they can show 0 while the dashboard already shows provisional XP.
 - The friends screen does not load again by itself when a friend request arrives.
 - Logging out is offered on the dashboard only (and in the onboarding), not on the other screens.
-- The local development stack answers the consent versions as `dev`, while the client is built for `draft-2`, so a
-  local registration offers "Load the page again" unless the versions are set when the API is started. That is a
-  setting of the local stack, not changed here.
+- The local development stack answers the consent versions the client is built for (`draft-2`, in
+  `docker-compose.yml`; changed on 2026-12-09). A new version of the texts needs both places changed.
 
 **Not built yet** (slice 2): back-dating a log, a list of today's logs to delete older ones (only the last log of
 the visit can be undone), `lastSessionBefore` in the onboarding, and changing the plan.

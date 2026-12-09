@@ -22,7 +22,8 @@ what the app must do, `docs/HLD.md` how it is built; the build plan is HLD §10.
     - A check-in does not celebrate a streak that a later missed day has ended (#44, FR-GAME-06).
     - `GET /devices/web-push-key` gives a browser the server's public push key (#45).
     - The opponent's level per final day is shown while a duel runs too (SRS text; the code already did).
-- **Web client, build step 8: done** (#32 to #39, #42, #43, #46 to #48; HLD §6).
+- **Web client, build step 8: the screens are built** (#32 to #39, #42, #43, #46 to #48; HLD §6), with the
+  limits listed under "Open tasks". The staging pilot that step 8 of the build plan ends with has not happened.
   - Registration with the three consents, e-mail confirmation, login, password reset, onboarding.
   - Dashboard (logging with undo, check-in, earlier open days), friends, duels, leagues, feed with reactions,
     nudges, badges and health milestones, settings with the data export and account deletion.
@@ -33,13 +34,15 @@ what the app must do, `docs/HLD.md` how it is built; the build plan is HLD §10.
     subscription somebody else turned on in the same browser.
   - Starting without a connection: one screen to log for the account last signed in on the device, nothing
     stored is shown (the narrow form the owner decided).
-- **Checks at the last runs:** 4,385 backend tests (on the branch of #45), PHPStan at the strictest level
+- **Checks at the last runs:** 4,385 backend tests (run on the branch of #45 before it was merged; CI ran the
+  suite on `main` since), PHPStan at the strictest level
   clean, 648 web tests, the web build, the API types matching the contract; CI on `main` is green. Every
   must-have requirement except FR-GAME-07 (a client setting) is named by a test.
-- **Never tried in a real browser or on a real phone:** the web client was run in headless Chromium against
-  the local backend twice (before account deletion, Web Push and the offline start were built), and everything
-  since is tested against stand-ins. Safari, Firefox, a screen reader, the install as an app, Web Push and the
-  offline start need a try by hand.
+- **Tried in headless Chromium only, never by a person in a browser or on a phone:** the web client was run
+  against the local backend twice, and the service worker's install, update and offline page load were checked
+  there (before account deletion, Web Push and the offline start were built). Everything since is tested
+  against stand-ins, and the worker's glue to the browser's events has no automated test (HLD §6.3). Safari,
+  Firefox, a screen reader, the install as an app, Web Push and the offline start need a try by hand.
 - **No real delivery of mail or push was ever tried:** that needs the credentials and the server of the first
   deployment.
 - **iOS and Android clients:** not started.
@@ -60,6 +63,19 @@ Waiting for the owner, not for code:
   for long (HLD §6.3).
 - **A request to GitHub Support** to purge the old pull-request refs (see "Things to watch").
 - **Taking a reaction back** is not possible: the API has no call for it. The owner put it off.
+- **Step 11 of the build plan** (privacy policy, Impressum, the pilot) is untouched; the privacy policy is
+  also part of issue #40.
+
+Not built in the web client, each named in HLD §6 under "Not built yet":
+
+- Changing the plan after the onboarding, naming the day of the last session before joining, back-dating a
+  log and deleting an older log of today.
+- Avatars (every account has the first one), the longest streaks and "friends since" on a friend's card, more
+  than the 50 newest feed entries, a badge celebration outside the progress screen.
+- A hint that a new version of the app is there, an icon for the iPhone's home screen, asking the browser to
+  keep the app's storage.
+- A Content Security Policy and a `Referrer-Policy` header for the web app's pages: they belong to the
+  deployment's `.htaccess` (HLD §6.2).
 - **Icons and the short name** of the installed app are placeholders (`web/public/icons`, "Smoke Detect").
 
 Left by the audits as known limits, each written down in the HLD section named:
@@ -72,13 +88,15 @@ Left by the audits as known limits, each written down in the HLD section named:
   cannot read anything; offline logs of an account that never signs in on that browser again stay there (§6.2).
 - A league result stored under one rules version and read again under another: there is one version today
   (§4.9).
+- Logging out is offered on the dashboard and in the onboarding only; a session that ends by itself leaves
+  the account's keys on the device until the next logout there (§6.2).
 
 ## Next steps
 
 For whoever continues:
 
-1. Read `docs/HLD.md` §6 (the web client) and the report of the owner's decisions of 8 December
-   (`reports/owner-decisions.20261203.md` and the reports after it).
+1. Read `docs/HLD.md` §6 (the web client). The owner's decisions of 8 and 9 December are written where they
+   apply, each with its date: SRS FR-COMP-08, FR-COMP-09 and FR-GAME-06, HLD §4.9, §6.2 and §6.3.
 2. Build step 9 of HLD §10 (the iOS client) or step 10 (Android), whichever the owner names; the contract is
    `api/openapi.yaml`, and the web client shows every flow.
 3. Work contract-first and test-first as every earlier slice did (the roles are in
@@ -112,9 +130,11 @@ For whoever continues:
 - **Mutation testing has ten known survivors** in code that was not touched since (`LevelCalculator`,
   `DayFinalizer`, `DuelSides`, `Projection`, `Reduction`); HLD §9 explains the documented ones. The gate
   still passes at 99 %.
-- **The owner lifted the ask-first rule for migrations for 24 hours** on 2 December at about 01:50 Vienna
-  time, for local and CI databases only. Three migrations were written under it: the two tables of part 1,
-  the index on `smoke_logs`, and the outbox table of part 2.
+- **Migrations need the owner's word again.** The 24 hours without asking of 2 December (local and CI
+  databases only) are over; the migrations of step 7 were written under it or approved one by one. None has
+  run on the production database.
+- **The merged branches are still on GitHub** (about fifty, `build/…`, `perf/…`, `chore/…`). Deleting them is
+  the owner's call.
 - **A made-up value in a test can look like a secret to `ggshield`** (long base64-like strings, `token=`).
   Scan before committing: a finding in a local commit means rewriting that commit before any push.
 - **The audits by GitHub Copilot run with `--model auto`** since 8 December (the named model of before is gone):
