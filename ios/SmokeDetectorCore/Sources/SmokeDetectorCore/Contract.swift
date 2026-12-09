@@ -59,10 +59,38 @@ public struct SessionBody: Codable, Equatable, Sendable {
 
 extension SessionBody: CustomStringConvertible, CustomDebugStringConvertible {
     /// Names `tokenType` and `expiresIn`, and shows both tokens as `<redacted>` (NFR-06: never logged).
-    public var description: String { "not built yet" } // NOT BUILT YET
+    public var description: String {
+        let refresh = refreshToken == nil ? "nil" : "<redacted>"
+        return "SessionBody(accessToken: <redacted>, tokenType: \(tokenType), expiresIn: \(expiresIn), refreshToken: \(refresh))"
+    }
 
     /// The same as `description`.
-    public var debugDescription: String { "not built yet" } // NOT BUILT YET
+    public var debugDescription: String { description }
+}
+
+// The bodies that carry a password or a token print neither (NFR-06), so that a request body printed while
+// debugging cannot leak one.
+
+extension LoginRequestBody: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        "LoginRequestBody(email: \(email), password: <redacted>, deviceLabel: \(deviceLabel ?? "nil"), refreshIn: \(refreshIn.rawValue))"
+    }
+
+    public var debugDescription: String { description }
+}
+
+extension VerifyEmailRequestBody: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String {
+        "VerifyEmailRequestBody(token: <redacted>, password: <redacted>, deviceLabel: \(deviceLabel ?? "nil"), refreshIn: \(refreshIn.rawValue))"
+    }
+
+    public var debugDescription: String { description }
+}
+
+extension RefreshTokenRequest: CustomStringConvertible, CustomDebugStringConvertible {
+    public var description: String { "RefreshTokenRequest(refreshToken: <redacted>)" }
+
+    public var debugDescription: String { description }
 }
 
 /// `RefreshTokenRequest`: the body of `/auth/refresh` and `/auth/logout` in body mode.
