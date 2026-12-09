@@ -2437,6 +2437,15 @@ the state of the screen, to storage, to the address, to a log or to the console.
   close itself) holds the database: the deletion waits for it, and when the deleting tab closes first the browser
   gives the deletion up, so that database stays on the device. (Changed after the audit of 2026-12-09: before, this
   said the browser deletes it once that tab closes it, which is not so, and no connection let go.)
+- Another tab of the deleted account can put a logbook back on the device (second audit of 2026-12-09). Its
+  connection lets go, but the tab does not know yet that the account is gone: a log made there before its next
+  request opens a new logbook for the account and stores the log in it. The request that follows is refused, the
+  session ends by itself, and a session that ends by itself does not clean the device (the limit under "Logout").
+  That database, with the logs made in that moment, stays until the browser's data is cleared. The price of the
+  alternative was worse: without letting go, the other tab kept the whole logbook on the device.
+- A logbook connection that closes itself while its tab is at work makes that one step fail: a check-in or a log in
+  the same instant is answered with an error and works at the next try; a sync is sent again. Nothing is lost
+  silently, but the message can be the one for a browser that keeps no data.
 - (Changed after the audit of 2026-12-09.) Before, every 5xx said "Nothing was deleted", which a proxy's 502, 503 or
   504 cannot know, and a 429 named "wrong passwords" and a fixed quarter of an hour, whatever the server sent.
 - An answer that never came leaves it open whether the account exists. Loading the page again finds out: the
