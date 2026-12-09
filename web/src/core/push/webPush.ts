@@ -17,7 +17,8 @@ import { WrongAccountError } from '@/core/api/errors';
 // Nobody inherits a subscription (LEG-03; decided after the audit of 2026-12-09). The browser has one subscription
 // for the site, whoever is signed in. The device remembers whose choice it was: the id of the account that pressed
 // the button here, in `localStorage` under `smoke-detector.push-account`. Only this module writes and removes that
-// key (so `forgetAccountOnDevice` does not need to know it): `turnOn` writes it when the server took the device;
+// key (so `forgetAccountOnDevice` does not need to know it): `turnOn` writes it right before `POST /devices` leaves
+// and takes it back when turning on fails or was overtaken;
 // `turnOff`, `leaveOnLogout`, `endSubscription` (the account was deleted), `forgetPushAccount` and every path that
 // ends the subscription remove it. A subscription whose remembered account is not the signed-in one (somebody else's
 // id, or none at all) is never registered for the signed-in account: the start and the settings end it, without a
@@ -213,7 +214,7 @@ class Overtaken extends Error {
  */
 const registered = new WeakMap<Api, { endpoint: string; done: Promise<void> }>();
 
-function register(api: Api, subscription: PushSubscription, again: boolean, may: Guard): Promise<void> {
+function register(api: Api, subscription: PushSubscription, again: boolean, may: Guard, onLeaving?: () => void): Promise<void> {
   const known = registered.get(api);
   if (!again && known !== undefined && known.endpoint === subscription.endpoint) {
     return known.done;
@@ -227,6 +228,7 @@ function register(api: Api, subscription: PushSubscription, again: boolean, may:
       if (!may()) {
         throw new Overtaken();
       }
+      onLeaving?.();
 
       return api.POST('/devices', { body: deviceOf(subscription) });
     })
@@ -350,38 +352,78 @@ export async function pushState(api: Api, accountId: string): Promise<PushState>
 /**
  * Turns notifications on, from the button only. The server's key is checked first, so that nobody sees the browser's
  * question for something that then fails. Then it asks for the permission (while the click still counts as the
- * user's), subscribes with the server's key and registers the device; the device remembers that this account turned
- * it on. When the server does not take the device, the subscription is ended again (none is left that the server
- * knows nothing of), except when the token is somebody else's by now (`WrongAccountError`: it may be theirs), and
- * the error is thrown. Answers the permission: anything but `granted` subscribes nothing.
+ * user's), subscribes with the server's key and registers the device. Answers the permission: anything but `granted`
+ * subscribes nothing.
+ *
+ * Whose choice it is, is written down right before `POST /devices` leaves (an audit of 2026-12-09): a start of the
+ * app in another tab during the request would otherwise find a subscription of nobody and end the fresh opt-in. When
+ * the server does not take the device, the account is forgotten again and the subscription is ended (none is left
+ * that the server knows nothing of), except when the token is somebody else's by now (`WrongAccountError`: it may be
+ * theirs), and the error is thrown.
+ *
+ * A logout, a turn-off or a deletion in this page overtakes it (`stopUnderway`). The generation is taken only after
+ * the browser's question was answered, which can take long. Overtaken before the request, nothing is sent and a
+ * subscription made here is ended; overtaken while the request was out, the device is removed again (while the token
+ * is this account's) and the subscription is ended. Either way it throws.
  */
 export async function turnOn(api: Api, accountId: string, registration: ServiceWorkerRegistration, key: string): Promise<NotificationPermission> {
   const keyAsBytes = keyBytes(key);
-  const begun = generation;
   const answer = await Notification.requestPermission();
   if (answer !== 'granted') {
     return answer;
   }
+  const begun = generation;
+  const may: Guard = () => generation === begun;
   const existing = await registration.pushManager.getSubscription();
   if (existing !== null && !madeWith(existing, key)) {
+    if (!may()) {
+      throw new Overtaken();
+    }
     await existing.unsubscribe();
+  }
+  if (!may()) {
+    throw new Overtaken();
   }
   // Every push shows a notification: the browser asks for that promise.
   const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyAsBytes });
   try {
-    await register(api, subscription, true, () => true);
+    await register(api, subscription, true, may, () => {
+      rememberPushAccount(accountId);
+    });
   } catch (error) {
-    if (!(error instanceof WrongAccountError) && endableFor(accountId)) {
+    // Refused, or overtaken before the request left (then nothing was sent): nobody is remembered for it.
+    const mine = endableFor(accountId);
+    forgetPushAccount(accountId);
+    if (!(error instanceof WrongAccountError) && mine) {
       await subscription.unsubscribe().catch(() => false);
     }
     throw error;
   }
-  // A logout or a deletion that came meanwhile: the subscription stays nobody's, and the next start ends it.
-  if (generation === begun) {
-    rememberPushAccount(accountId);
+  if (!may()) {
+    // The registration went out, and a logout, a turn-off or a deletion came meanwhile: nothing of it is left.
+    await undoOvertaken(api, accountId, subscription);
+    throw new Overtaken();
   }
 
   return answer;
+}
+
+/**
+ * A turn-on that went to the server and was overtaken meanwhile: the device is removed again and the subscription
+ * ends, unless it is somebody else's by now. Never throws.
+ */
+async function undoOvertaken(api: Api, accountId: string, subscription: PushSubscription): Promise<void> {
+  try {
+    if (!endableFor(accountId)) {
+      return;
+    }
+    forgetPushAccount(accountId);
+    if (await removeDevice(api)) {
+      await subscription.unsubscribe().catch(() => false);
+    }
+  } catch {
+    // The next start ends a subscription of nobody.
+  }
 }
 
 /**

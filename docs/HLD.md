@@ -2435,12 +2435,21 @@ every request goes through the API bound to the account (`services.apiFor(me.id)
   (the question closed): "The browser's question was not answered, so notifications stay off." `granted`: the push
   manager subscribes with `userVisibleOnly: true` (every push shows a notification) and the server's key as its 65
   bytes, and the subscription is registered with `POST /devices {deviceId, platform: 'web', subscription: {endpoint,
-  keys: {p256dh, auth}}}`. When the server took it, the device remembers that this account turned it on
-  (`smoke-detector.push-account` = the account's id). When the server refuses it, the subscription is ended again
-  (none is left that the server knows nothing of) and an alert says "Notifications could not be turned on." with the
-  words of `explain()`; not when the request was not sent because the token is somebody else's by now
-  (`WrongAccountError`: somebody else signed in in another tab), nor when the subscription is remembered as somebody
-  else's: it may be theirs by now.
+  keys: {p256dh, auth}}}`. Right before that request leaves, the device remembers that this account turned it on
+  (`smoke-detector.push-account` = the account's id; changed after the audit of 2026-12-09: written only after the
+  server's answer, a start of the app in another tab during the request found a subscription of nobody and ended the
+  fresh opt-in). When the server refuses it, the account is forgotten again, the subscription is ended (none is left
+  that the server knows nothing of) and an alert says "Notifications could not be turned on." with the words of
+  `explain()`; the subscription is not ended when the request was not sent because the token is somebody else's by
+  now (`WrongAccountError`: somebody else signed in in another tab), nor when it is remembered as somebody else's: it
+  may be theirs by now.
+- *A turn-on that is overtaken.* A logout, a turn-off or a deletion of the account in this page overtakes a turn-on
+  that is still underway. The generation it compares against is taken after the browser's question was answered (the
+  question can stay open for a long time, and nothing done meanwhile concerns the answer). Overtaken before
+  `POST /devices` leaves: nothing is sent, the subscription made for it is ended and the account is not remembered.
+  Overtaken while the request was out: the device is removed again (`POST /devices/remove`, while the token is this
+  account's) and the subscription ends, unless it is remembered as somebody else's by then. Either way the region
+  says "Notifications could not be turned on."
 - *Turning off* forgets the account as the owner (`push-account` removed) and stops what the start and the settings
   do in the background, sends `POST /devices/remove {deviceId}`, then ends the subscription. The subscription ends
   also when the server cannot be told: the browser gets nothing from then on, and the server deletes a device whose
@@ -2457,7 +2466,7 @@ every request goes through the API bound to the account (`services.apiFor(me.id)
   when the settings load it is ended (`unsubscribe()`, the key removed), without a request to the server and without
   a question, and the settings say "off". Whoever signs in next has allowed nothing: they get no notifications until
   they press the button, and the browser stops showing the notifications of the one before. Only `core/push/webPush.ts`
-  writes and removes the key: turning on writes it; turning off, the logout (`leaveOnLogout`), the deletion of the
+  writes and removes the key: turning on writes it (and takes it back when it fails or is overtaken); turning off, the logout (`leaveOnLogout`), the deletion of the
   account (`endSubscription`, or `forgetPushAccount` when somebody else is signed in by then) and every path that
   ends the subscription remove it. `forgetAccountOnDevice` does not need to know it.
 - *Registered again.* The account's own subscription with the permission `granted` is registered again at every
@@ -2500,6 +2509,12 @@ every request goes through the API bound to the account (`services.apiFor(me.id)
   subscription was made with, also when the settings ask for it again shortly after.
 - Turning off and logging out wait for the server's answer (at most the API's 30 seconds) before the subscription
   ends.
+- A logout in another tab overtakes only what that tab does. A tab that still holds a valid access token can turn
+  notifications on (and the server registers the device) for up to the lifetime of that token after a logout in
+  another tab. Whoever uses the browser then can see that account's notifications until the next start of the app
+  ends the subscription or keeps it (it keeps it only for the account it is remembered for).
+- When the device's storage was cleared but the browser kept its subscription (`push-account` is gone), the next start
+  finds a subscription of nobody and ends it: the user has to turn notifications on again.
 - Nothing here has run in a real browser in the tests: the browser's parts are stand-ins (`app/web-push.test.tsx`).
 
 **Deleting the account** (FR-ACC-08; slice 5a, with the change to the session code approved by the owner on
