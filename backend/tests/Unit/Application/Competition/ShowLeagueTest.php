@@ -26,7 +26,7 @@ use SmokeDetector\Tests\Unit\Application\LeaguesUseCaseTestCase;
  *
  * Today is Tuesday the 17th, the second day of the week 2026-W47. For the user's own entry yesterday
  * counts, and today once it is checked in. Of a friend only final days count, here the days before
- * today, and who is ahead is decided over the final days of both.
+ * today, and who is ahead is decided over the days that are final for both.
  */
 final class ShowLeagueTest extends LeaguesUseCaseTestCase
 {
@@ -207,6 +207,75 @@ final class ShowLeagueTest extends LeaguesUseCaseTestCase
             ],
             $seen,
         );
+    }
+
+    public function test_FR_COMP_08_who_is_ahead_and_the_own_rank_are_decided_over_the_days_final_for_both(): void
+    {
+        // Decided by the owner on 2026-12-08. Last week: for Anna the first five days are final, for Carol the
+        // first two, for Bob all seven.
+        $this->givenProgress($this->anna, '2026-11-14');
+        $this->givenProgress($this->carol, '2026-11-11');
+        // Anna: two days at the baseline, then three without a session. 60 % over her five final days, and
+        // 0 % over the two days that are final for Carol as well.
+        $this->givenDays($this->anna, '2026-11-09', [12, 12, 0, 0, 0, 0, 0]);
+        // Carol: 50 % over her two days. Bob: 25 % over any days.
+        $this->givenDays($this->carol, '2026-11-09', [6, 6, 12, 12, 12, 12, 12]);
+        $this->givenDays($this->bob, '2026-11-09', [9, 9, 9, 9, 9, 9, 9]);
+
+        $annas = self::entries($this->showLeague()->show($this->anna->id, LeaguePeriod::Week, '2026-W46'));
+        $carols = self::entries($this->showLeague()->show($this->carol->id, LeaguePeriod::Week, '2026-W46'));
+        $bobs = self::entries($this->showLeague()->show($this->bob->id, LeaguePeriod::Week, '2026-W46'));
+
+        // Carol is ahead of Anna over Monday and Tuesday, whatever Anna's later days are: rank 2. Bob is
+        // behind her over her five days. What is shown of a friend is still all of the friend's final days.
+        self::assertSame([['ahead', 'Carol', null, 0, 2, 2], [2, 'Anna (you)', 71, 5, 7, 7], ['behind', 'Bob', null, 0, 7, 7]], $annas);
+        // The two always see the same: Carol sees Anna behind. Her own percentage is live, over all her days.
+        self::assertSame([[1, 'Carol (you)', 14, 0, 7, 7], ['behind', 'Anna', null, 3, 5, 5]], $carols);
+        self::assertSame([['ahead', 'Anna', null, 3, 5, 5], [2, 'Bob (you)', 25, 0, 7, 7]], $bobs);
+    }
+
+    public function test_FR_COMP_08_a_stored_result_is_compared_over_the_days_final_for_the_friend_too(): void
+    {
+        // Last week is over. Anna's result is stored and not ranked yet: six days without a session and a
+        // Sunday with 84, 0 % over the week and 100 % over its first six days. Carol's Sunday is not final:
+        // 50 % over her six days.
+        $this->givenDays($this->anna, '2026-11-09', [0, 0, 0, 0, 0, 0, 84]);
+        $this->givenResult($this->anna, 84, 6);
+        $this->givenProgress($this->carol, '2026-11-15');
+        $this->givenDays($this->carol, '2026-11-09', [6, 6, 6, 6, 6, 6, 0]);
+        $this->givenDays($this->bob, '2026-11-09', [12, 12, 12, 12, 12, 12, 0]);
+        $this->givenResult($this->bob, 72, 1);
+
+        $annas = self::entries($this->showLeague()->show($this->anna->id, LeaguePeriod::Week, '2026-W46'));
+        $carols = self::entries($this->showLeague()->show($this->carol->id, LeaguePeriod::Week, '2026-W46'));
+
+        // Against Carol the six days count that are final for both, and Anna is ahead. Against Bob the two
+        // stored results count, the whole week, and he is ahead with 14 %: rank 2.
+        self::assertSame([['ahead', 'Bob', null, 1, 7, 7], [2, 'Anna (you)', 0, 6, 7, 7], ['behind', 'Carol', null, 0, 6, 6]], $annas);
+        self::assertSame([['ahead', 'Anna', null, 6, 7, 7], [2, 'Carol (you)', 57, 1, 7, 7]], $carols);
+    }
+
+    public function test_FR_COMP_08_a_friend_without_a_day_that_is_final_for_both_is_not_compared(): void
+    {
+        // Last week. Dave is on board since Friday the 13th, and his three days of the week are final. For
+        // Anna only Monday to Thursday are final: no day of the week is final for both.
+        $dave = $this->givenPlayer('Dave', '2026-11-13');
+        $this->givenFriends($this->anna, $dave);
+        $this->givenProgress($this->anna, '2026-11-13');
+        $this->givenDays($this->anna, '2026-11-09', [6, 6, 6, 6]);
+        $this->givenDays($dave, '2026-11-13', [0, 0, 0]);
+
+        $annas = self::entries($this->showLeague()->show($this->anna->id, LeaguePeriod::Week, '2026-W46'));
+        $daves = self::entries($this->showLeague()->show($dave->id, LeaguePeriod::Week, '2026-W46'));
+
+        // Dave is listed with what is always shown of a friend, after those who are compared, and does not
+        // count for her rank. Bob and Carol did nothing: behind.
+        self::assertSame(
+            [[1, 'Anna (you)', 29, 0, 4, 7], ['behind', 'Bob', null, 0, 0, 7], ['behind', 'Carol', null, 0, 0, 7], [null, 'Dave', null, 3, 3, 3]],
+            $annas,
+        );
+        // And the other way round: Dave has a rank among those he is compared with, here nobody else.
+        self::assertSame([[1, 'Dave (you)', 100, 3, 3, 3], [null, 'Anna', null, 0, 4, 4]], $daves);
     }
 
     public function test_FR_COMP_08_a_user_without_a_final_day_has_the_own_figures_and_no_rank(): void

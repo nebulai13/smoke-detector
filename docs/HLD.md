@@ -177,7 +177,7 @@ erDiagram
 | `devices` | device_id (made by the app, primary key), user_id, platform (ios/android/web), token (the APNs or FCM token, or the Web Push subscription as JSON; never sent back, never logged, not exported), token_hash (unique: a token moves to the account that registers it last), registered_at, updated_at (§4.15) |
 | `notification_settings` | user_id (one row per user, made by the first `PUT`), one column per type of notification, reminder_time, quiet_from, quiet_until. No row means the defaults (§4.15) |
 | `reminders_sent` | user_id (`ON DELETE CASCADE`), type (`check_in_reminder` / `streak_at_risk`), local_date (the user's own day, the plan calendar's today), primary key all three, index `reminders_sent_date` (local_date) for the cleanup and the read of three days of every run. A row says the reminder of that day is dealt with (queued, or not needed because the user had checked in or had no streak), so it goes out once a day; written by `notifications:remind`, which deletes rows more than two days before the UTC date (§4.15 "Part 3b") |
-| `league_overtakes` | user_id, friend_id (each `ON DELETE CASCADE`), period (the key of the ISO week, e.g. `2026-W47`), primary key all three; index (friend_id) for the foreign key. friend_ahead (whether the friend's score was better when the final days of both were last compared; level is not ahead), told (whether the user was told that week that this friend moved ahead). One row per view: the user's of the friend, and the friend's of the user. Written when a day of either becomes final; goes with either account (§4.15 "Part 3c") |
+| `league_overtakes` | user_id, friend_id (each `ON DELETE CASCADE`), period (the key of the ISO week, e.g. `2026-W47`), primary key all three; index (friend_id) for the foreign key. friend_ahead (whether the friend's score was better when the two were last compared over the days final for both; level is not ahead), told (whether the user was told that week that this friend moved ahead). One row per view: the user's of the friend, and the friend's of the user. Written when a day of either becomes final; goes with either account (§4.15 "Part 3c") |
 | `notifications_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), type (the `NotificationType`), params (JSON text, `{}` when empty, VARCHAR(255): ids only, `friendId` and `duelId` from the allow-list `QueuedNotification::PARAMS`, as many as the type names; never a name, the key of a badge, a count, a limit, a time of a log or a health milestone), created_at, expires_at (when it stops being worth sending), not_before (the next try, the end of the quiet hours, or the end of a run's 10-minute hold), attempts (failed tries, SMALLINT). A row is deleted once sent or dropped, and by every run once it is too old. Goes with its account, and with the account its `friendId` names (§4.15). Deliberately no index on not_before, as for `mail_outbox` (§4.15) |
 | `mail_outbox` | id (UUIDv7), user_id (`ON DELETE CASCADE`), template (confirm_email / already_registered / reset_password), locale, recipient, sealed_values (the links of the mail, encrypted with `sodium_crypto_secretbox`: random nonce per row, key derived from `jwt.secret` by HKDF-SHA256 with its own label), created_at, not_before (the next try, or the end of a run's 10-minute hold), attempts (failed tries). A row is deleted as soon as the mail server has the mail. Deliberately no index on not_before (two runs could deadlock on it) |
 | `refresh_tokens` | id (the session: one row per login/device), user_id, key_hash and token_hash (SHA-256 of the session key and of the current token), device_label, created_at, generation (0 at login, +1 per refresh; a token's secret is derived from the session key and this number), rotated_at, expires_at, revoked_at. At most 20 live (not revoked) sessions per user; revoked rows are deleted by the cleanup |
@@ -835,13 +835,32 @@ not hold up everybody else for ever.
 
 | | While the result is not final | Once the user's rank is stored |
 |---|---|---|
-| Own entry | own reduction in whole percent over the days that count so far, and own rank: one more than the number of friends who are ahead | own final percent, rank, and the stored reward |
+| Own entry | own reduction in whole percent over the days that count so far, and own rank: one more than the number of friends who are ahead, each over the days that are final for both | own final percent, rank, and the stored reward |
 | A friend's entry | ahead of the user, level, or behind. No rank and no percentage | rank, and the percent of a stored result over at least 7 counted days |
 | Always | name, avatar, smoke-free days, check-ins, counted days | |
 
 - The user's own entry follows the logs at once, as in §4.8: the days up to yesterday, and today once it is
-  checked in. Of a friend only final days are shown and compared, and the comparison uses the user's own
-  final days (§4.8 says why). The user's own rank needs a final day of the user.
+  checked in. Of a friend all of the friend's final days are shown, and nothing else.
+- **Two members are compared over the days that are final for both** (decided by the owner on 2026-12-08,
+  FR-COMP-08): up to the earlier of the two last final days, each from their own first day of the period or of
+  the plan. A member with a stored result has every day of the period final; two stored results are compared as
+  they are, and a stored result against somebody whose days are final only up to an earlier day is read from
+  the day records up to that day, against the frozen baseline. A day that is final for one of the two only
+  moves nothing, and the two always see the same about each other. Before, each side was compared over all of
+  its own final days, so one side could have more days in the comparison than the other. The user's own days in
+  a comparison are still final days only, so nothing can be found out by trying (§4.8 says why). The user's own
+  rank is one more than the number of friends who are ahead in this comparison, and needs a final day of the
+  user. `LeagueComparison` is the one place that decides it, shared with "overtaken in a league" (§4.15 "Part
+  3c").
+- **A friend who cannot be compared** (final days, but none that is final for the user too, e.g. a friend who
+  joined after the user's last final day) is listed with what is always shown of a friend, with no standing,
+  after those who are behind and before the entries without figures. Such a friend does not count for the
+  user's rank.
+- **A stored result against days still open on the other side.** A stored result holds the whole period. When
+  the other side has fewer final days, the member with the stored result is compared over the days up to the
+  cutoff, read again from the day records with the rules in force now. There is one rules version (§4.6). When
+  a second one comes, this read must use the version the stored result was scored with (`rules_version`), or
+  the two readings of the same days could differ.
 - **Friends are not ranked against each other while the result is not final.** An audit showed why: somebody
   can add accounts of their own as friends, give each a result they choose, and read every day where a real
   friend stands among them. With 48 such accounts that is the friend's reduction to two percentage points,
@@ -1723,13 +1742,16 @@ backlog was compared, so a lead that existed for one intermediate day only was t
 **The rule.** The league is the **week** that holds that day; the monthly, quarterly and half-year leagues tell
 nobody. The user and each friend of today (`LeagueFriends`) are compared:
 
-- **"Ahead" is the league screen's own comparison** (§4.9 "What a user sees"): each side's score is its stored
-  result for the week where there is one, otherwise its final days of the week from the first day of the week
-  or of the plan, against the frozen baseline; better is decided by `CompetitionScoreComparator` (exact
-  reduction, then smoke-free days, then check-ins). Level is not ahead. The code is shared
-  (`LeagueComparison`, used by `ShowLeague` too), so a notification and the screen can never disagree.
-- A friend without a plan, or a pair of which one has no final day in the week, is not compared, and nothing is
-  written.
+- **"Ahead" is the league screen's own comparison** (§4.9 "What a user sees"): the two are compared over the
+  days of the week that are final for both (decided by the owner on 2026-12-08), each from the first day of the
+  week or of the plan, against the frozen baseline; two stored results are compared as they are. Better is
+  decided by `CompetitionScoreComparator` (exact reduction, then smoke-free days, then check-ins). Level is not
+  ahead. The code is shared (`LeagueComparison`, used by `ShowLeague` too), so a notification and the screen
+  can never disagree. A day that is final for one of the two only moves nothing: a lead shows once the day is
+  final for the other one as well, and then it is told by whichever of the two days became final last. The
+  user's own days in the comparison are final days only, so nothing can be found out by trying.
+- A friend without a plan, or a pair without a day of the week that is final for both, is not compared, and
+  nothing is written.
 - Each pair is written down from both sides: the user's view of the friend, and the friend's view of the user.
   **The first look at a pair in a week tells nobody:** nothing moved.
 - A view whose friend was not ahead and now is, and whose user has not been told this week, queues

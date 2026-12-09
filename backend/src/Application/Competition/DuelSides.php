@@ -83,15 +83,23 @@ final readonly class DuelSides
 
     /**
      * The final days from $start to $last of the user whose calendar it is, against the baseline
-     * entry valid on $start. The one place that knows what final means: a day before the user's next
-     * day to finalize (ProgressRecord::$nextDay). A user without a progress record has no final day.
-     * Days that are not final are not even read.
+     * entry valid on $start. Days that are not final are not even read.
      */
     public static function readFinal(DayRecords $records, ProgressRecords $progress, Calendar $calendar, LocalDate $start, LocalDate $last): SideDays
     {
+        return self::read($records, $calendar, $start, self::lastFinal($progress, $calendar, $start, $last), null, null);
+    }
+
+    /**
+     * The last final day from $start to $last of the user whose calendar it is, or the day before $start
+     * when none of them is final. The one place that knows what final means: a day before the user's
+     * next day to finalize (ProgressRecord::$nextDay). A user without a progress record has no final day.
+     */
+    public static function lastFinal(ProgressRecords $progress, Calendar $calendar, LocalDate $start, LocalDate $last): LocalDate
+    {
         $lastFinal = ($progress->find($calendar->plan->userId)->nextDay ?? $start)->plusDays(-1);
 
-        return self::read($records, $calendar, $start, $lastFinal->isBefore($last) ? $lastFinal : $last, null, null);
+        return $lastFinal->isBefore($last) ? $lastFinal : $last;
     }
 
     /**
