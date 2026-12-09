@@ -238,6 +238,18 @@ export function explainDuels(error: unknown, t: T): string {
 export const isStaleDuels = (error: unknown): boolean =>
   ['duel_exists', 'duel_limit_reached', 'friend_not_found', 'duel_not_open', 'duel_not_found'].some((type) => isProblem(error, type));
 
+/**
+ * The words for a league that could not be loaded (FR-COMP-06): `plan_required` in words of its own, `explain()` for
+ * everything else. `league_not_found` is no failure: the screen says that there is no league in that period.
+ */
+export function explainLeagues(error: unknown, t: T): string {
+  if (isProblem(error, 'plan_required')) {
+    return t('leagues.problem.planRequired');
+  }
+
+  return explain(error, t).message ?? t('problem.unexpected');
+}
+
 /** Whether a 422 says that a consent text changed since the page was loaded (LEG-03). */
 export function isOutdatedConsent(error: unknown): boolean {
   return (

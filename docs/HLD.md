@@ -1944,7 +1944,7 @@ in slices, each with its tests first:
 | 2 | Onboarding (plan and baseline) and the dashboard, with logging and the check-in | Built |
 | 3a | Friends: the list, requests both ways, the invite code and its link, adding by code, removing and blocking; the main navigation | Built |
 | 3b | Duels: challenging a friend, answering a challenge, taking one back, the running duels with who is ahead, the days as levels, the finished duels | Built |
-| 3c | Leagues | Next |
+| 3c | Leagues: week, month, quarter and half-year, running and final, the period before, the XP of the week | Built |
 | 4 | Badges, health milestones, the feed, reactions and nudges | |
 | 5 | Settings, data export and account deletion, PWA and Web Push | |
 
@@ -1967,6 +1967,7 @@ says `lang="en"`: its only words then are the title "Smoke Detector", which is E
 | `/` | The dashboard: today's count, "+1", the check-in, earlier days still open, the progress, "Log out" | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
 | `/friends` | Friends: the list, requests to the user and of the user, adding by code, the user's invite code, blocks | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
 | `/duels` | Duels: challenges to the user and of the user, the running duels, a new duel, the finished duels | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
+| `/leagues` | Leagues: the week (first), the month, the quarter, the half-year and the XP of the week; the period before and back | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
 | `/invite#<code>` | Not a screen: the shell holds the code and goes on to `/friends` (history replace), which sends the request | Everybody: signed out, the login comes first (and says why), then `/friends` |
 | `/onboarding` | The plan: today's number, the goal, the target, the pace, the product; "Log out" | Signed in without a plan; with a plan to `/`; signed out to `/login` |
 | `/login` | Login, with "Send the confirmation link again" after a refusal, and "Set a new password" after a wait of more than 15 minutes | Signed out; otherwise to `/` |
@@ -2025,10 +2026,11 @@ order, "30 November"). A failure of that request is silent.
 **The progress** (FR-GAME-06): check-in streak, under-limit streak, freezes, level and XP as the server has them
 (numbers formatted for the language), a progress bar "XP to the next level", and a note while `provisional`.
 
-**The main navigation.** The dashboard, the friends screen and the duels screen share a layout route with
-`<nav aria-label="Main">` ("Hauptmenü"): "Today" (`/`), "Friends" (`/friends`) and "Duels" (`/duels`, "Duelle"), the
-current one with `aria-current="page"` (react-router's `NavLink`), filled so it does not depend on colour alone. The
-onboarding has none. The leagues join it with their slice.
+**The main navigation.** The dashboard, the friends, duels and leagues screens share a layout route with
+`<nav aria-label="Main">` ("Hauptmenü"): "Today" (`/`), "Friends" (`/friends`), "Duels" (`/duels`, "Duelle") and
+"Leagues" (`/leagues`, "Ligen"), the current one with `aria-current="page"` (react-router's `NavLink`), filled so it
+does not depend on colour alone. The four fit a phone width side by side; where the words are longer, the row wraps.
+The onboarding has none.
 
 **The friends screen** (FR-FRND-01 to FR-FRND-04; §4.7). It loads `GET /friends`, `GET /me/invite` and
 `GET /friends/blocked` together (once, also under strict mode) and shows "Loading" until they answer; only the
@@ -2131,6 +2133,53 @@ own in an alert, and the duels are loaded again; `plan_required` has words of it
 
 **Not built yet** (slice 3b): the avatar, the time of day until which a challenge can be answered (only the date is
 said), the friend's smoke-free days and check-ins, and a link from a friend in the friends screen to challenge them.
+
+**The leagues screen** (FR-COMP-06 to FR-COMP-08; §4.9). Under the heading, a row of toggle buttons (`aria-pressed`,
+in a group "Which league"): "Week" (pressed when the screen opens), "Month", "Quarter", "Half-year" and "XP of the
+week". The first four load `GET /leagues?type=<week|month|quarter|half_year>&period=current`, the last
+`GET /leagues/xp` (`app/useLeague.ts`). The pressed button follows the newest click at once; only the answer to the
+newest question is shown, an older one that arrives late is thrown away. While it is on its way the screen says
+"Loading" and shows no league (not the one of the button before). A league shows its dates ("16 November to
+22 November 2026", from `startsOn`/`endsOn` as plain dates in UTC, never the device's zone) and an ordered list
+"Standings" in the server's order. The year is always said, as a period looked back on may be of an earlier year, and
+at both ends when the period crosses one ("28 December 2026 to 3 January 2027"; `periodEnds` in `app/dates.ts`). The
+dates, or "There is no league for you in this period.", are in one live region (`aria-live="polite"`, no role, not a
+boxed notice) that is in the page under the toggles from the start and stays the same element, so a new period is
+read out (NFR-09). When the user's own entry is the only one, "Nobody to compare with yet." follows the list with a
+link "Add friends" to `/friends`. The rows of the list:
+
+- *Running* (`final` false): one sentence that the league still runs and that of the friends the user sees who is
+  ahead, over the days final for both. A friend is "<name> … ahead of you", "level with you" or "behind you", without
+  a rank or a percentage (the screen shows none even if one were sent); without a standing "No day counts yet" when
+  the friend has no day that counts, otherwise "compared once you have a final day". The user's own entry
+  (`aria-current="true"`) is "<rank>. You … N % less" ("N % more" above the baseline, never a minus sign), without a
+  rank while the server sends none, and "No day counts yet" without a percentage.
+- *Final*: "<rank>. <name> … N % less" for everybody with a rank, without a percentage where the server sends none
+  (a result over fewer than 7 days: "too few days for a percentage" then), and "<name> … No day counted" for somebody without a stored result. Above the
+  list, the user's award: "You finished 2nd of 3 and earned 100 XP.", without XP "You finished 4th of 5." (English
+  ordinals by `Intl.PluralRules` with `type: 'ordinal'`; German "Du bist 2. von 3 geworden …").
+- Of everybody with a day that counts, the figures the server sends of everybody (§4.9 "Always"): smoke-free days,
+  check-ins, counted days, in a line under the name. The standing, the percentage or the XP ends each row.
+- *The period before.* "The one before" asks for the period before the one shown, by its key, worked out from
+  `startsOn` and the type in `app/periods.ts`: the period that holds the day before `startsOn` (ISO week with the ISO
+  year, `2027-01-04` → `2026-W53`; `YYYY-MM`; `YYYY-Qn`; `YYYY-Hn`), pure date arithmetic on the date string in UTC.
+  Any period but the current one has "The current one" (`period=current`). `league_not_found` (404, a period that has
+  not begun for the user) is no error: "There is no league for you in this period." with "The current one". When the
+  button that was clicked goes with the league it belonged to, the heading takes the focus (`Page`'s `view`).
+- *The XP of the week*: its dates, "<rank>. <name> … N XP" (the user as "You", numbers formatted for the language),
+  and the sentence "XP say how active somebody was, not how much they smoked." It has no "The one before": the
+  server has only the running week.
+- *Failures.* The alert in the words of `explain()` (and words of its own for `plan_required`) with "Try again",
+  which asks the same question again; the heading and the toggles stay.
+
+A percentage and its sign, and a number and "XP", stay on one line through a span that does not wrap (`.nowrap`),
+not through a non-breaking space as on the duels screen: the text of a row is what the tests match.
+
+*Where ids travel.* Nowhere: `type` and `period` name a kind of period and a calendar period, and say nothing about
+a person; the address bar stays `/leagues`.
+
+**Not built yet** (slice 3c): the avatar; the period shown in the address (a reload starts with the running week
+again); a period chosen directly (only one step back at a time); a way forward other than "The current one".
 
 **Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
 something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
