@@ -20,8 +20,8 @@ use SmokeDetector\Tests\Unit\Application\LeaguesUseCaseTestCase;
 
 /**
  * "Overtaken in a league" (HLD §4.15 "Part 3c"; FR-NOTIF-02): when a day becomes final, the user and each
- * friend are compared over the final days of both in the week of that day, the way the league screen decides
- * who is ahead (§4.9). Somebody a friend moved ahead of is told, once per friend and week.
+ * friend are compared in the week of that day over the days that are final for both, the way the league screen
+ * decides who is ahead (§4.9): a day that is final for one of the two only moves nothing. Somebody a friend moved ahead of is told, once per friend and week.
  *
  * The look happens after the day is stored for good, never in its transaction: one small transaction per pair of
  * friends, with both accounts locked. What goes wrong there costs a notification, never a day.
@@ -84,7 +84,10 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
         $this->givenFinal($this->bob, '2026-11-16', [9]);
         $this->dayFinalized($this->bob, '2026-11-16');
 
-        // Bob's Tuesday becomes final, without a session: 9 of 24 against Anna's 6 of 12.
+        // Tuesday becomes final for both. Anna 12: 18 of 24. Bob no session: 9 of 24.
+        $this->givenFinal($this->anna, '2026-11-16', [6, 12]);
+        $this->dayFinalized($this->anna, '2026-11-17');
+        self::assertSame([], $this->queued());
         $this->givenFinal($this->bob, '2026-11-16', [9, 0]);
         $this->dayFinalized($this->bob, '2026-11-17');
 
@@ -107,12 +110,85 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
         $this->givenFinal($this->bob, '2026-11-16', [9]);
         $this->dayFinalized($this->bob, '2026-11-16');
 
+        // Bob's Tuesday is final first, with 9 again: 18 of 24. Nothing moves while it is not final for Anna.
+        $this->givenFinal($this->bob, '2026-11-16', [9, 9]);
+        $this->dayFinalized($this->bob, '2026-11-17');
+        self::assertSame([], $this->told());
         // Anna's own Tuesday becomes final with 13: 19 of 24 is a reduction of about 21 %, behind Bob's 25 %.
-        // (With 12 the two would be equal in percent, and her second check-in would keep her ahead.)
         $this->givenFinal($this->anna, '2026-11-16', [6, 13]);
         $this->dayFinalized($this->anna, '2026-11-17');
 
         self::assertSame([['league_overtaken', $this->anna->id->value, ['friendId' => $this->bob->id->value]]], $this->told());
+    }
+
+    public function test_FR_COMP_08_a_day_that_is_final_for_one_of_the_two_only_moves_nothing(): void
+    {
+        // Decided by the owner on 2026-12-08: two members are compared over the days that are final for both.
+        $this->givenFinal($this->anna, '2026-11-16', [6]);
+        $this->givenFinal($this->bob, '2026-11-16', [9]);
+        $this->dayFinalized($this->bob, '2026-11-16');
+        $monday = $this->standings();
+
+        // Bob's Tuesday and Wednesday become final, without a session: 9 of 36 over his three days. Anna's
+        // Tuesday is not final: over Monday, the one day final for both, she is still ahead with 6 against 9.
+        $this->givenFinal($this->bob, '2026-11-16', [9, 0]);
+        $this->dayFinalized($this->bob, '2026-11-17');
+        $this->givenFinal($this->bob, '2026-11-16', [9, 0, 0]);
+        $this->dayFinalized($this->bob, '2026-11-18');
+
+        self::assertSame([], $this->queued());
+        self::assertEquals($monday, $this->standings());
+
+        // Anna's Tuesday becomes final with 6: over Monday and Tuesday she has 12 of 24 and Bob 9 of 24. His
+        // Wednesday still does not count. She is told now, by her own day.
+        $this->givenFinal($this->anna, '2026-11-16', [6, 6]);
+        $this->dayFinalized($this->anna, '2026-11-17');
+
+        self::assertSame([['league_overtaken', $this->anna->id->value, ['friendId' => $this->bob->id->value]]], $this->told());
+
+        // Her Wednesday without a session, and all three days count for both: 12 of 36 against 9 of 36. Bob
+        // stays ahead. (Over her three days against his three; over his Wednesday alone nothing was compared.)
+        $this->givenFinal($this->anna, '2026-11-16', [6, 6, 0]);
+        $this->dayFinalized($this->anna, '2026-11-18');
+
+        self::assertEquals(
+            [
+                new LeagueStanding($this->anna->id, $this->bob->id, self::WEEK, true, true),
+                new LeagueStanding($this->bob->id, $this->anna->id, self::WEEK, false, false),
+            ],
+            $this->standings(),
+        );
+    }
+
+    public function test_FR_COMP_08_a_stored_result_is_compared_over_the_days_final_for_the_other_one_too(): void
+    {
+        // Last week. Anna's week is final and stored: six days without a session and a Sunday with 84, a
+        // result of 0 %. Bob's first six days are final, 6 each: 50 %. Over those six days Anna has 100 %.
+        $this->givenDays($this->anna, '2026-11-09', [0, 0, 0, 0, 0, 0, 84]);
+        $this->givenResult($this->anna, 84, 6);
+        $this->givenProgress($this->bob, '2026-11-15');
+        $this->givenDays($this->bob, '2026-11-09', [6, 6, 6, 6, 6, 6]);
+
+        $this->dayFinalized($this->bob, '2026-11-14');
+
+        self::assertEquals(new LeagueStanding($this->anna->id, $this->bob->id, '2026-W46', false, false), $this->leagueStandings->find($this->anna->id, $this->bob->id, '2026-W46'));
+        self::assertEquals(new LeagueStanding($this->bob->id, $this->anna->id, '2026-W46', true, false), $this->leagueStandings->find($this->bob->id, $this->anna->id, '2026-W46'));
+    }
+
+    public function test_FR_COMP_08_the_own_stored_result_is_compared_over_the_days_final_for_the_friend_too(): void
+    {
+        // The same the other way round (an audit of 2026-12-09 asked for it): Bob's week is stored, 6 a day,
+        // 50 %. Anna's first six days are final without a session, and her Sunday with 84 is not: over the six
+        // days she is ahead of him, whatever his stored week says. It is her day that became final.
+        $this->givenDays($this->bob, '2026-11-09', [6, 6, 6, 6, 6, 6, 6]);
+        $this->givenResult($this->bob, 42);
+        $this->givenProgress($this->anna, '2026-11-15');
+        $this->givenDays($this->anna, '2026-11-09', [0, 0, 0, 0, 0, 0, 84]);
+
+        $this->dayFinalized($this->anna, '2026-11-14');
+
+        self::assertEquals(new LeagueStanding($this->anna->id, $this->bob->id, '2026-W46', false, false), $this->leagueStandings->find($this->anna->id, $this->bob->id, '2026-W46'));
+        self::assertEquals(new LeagueStanding($this->bob->id, $this->anna->id, '2026-W46', true, false), $this->leagueStandings->find($this->bob->id, $this->anna->id, '2026-W46'));
     }
 
     public function test_FR_NOTIF_02_each_of_the_two_is_told_once_per_friend_and_week_however_often_the_lead_changes(): void
@@ -120,17 +196,17 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
         $this->givenFinal($this->anna, '2026-11-16', [6]);
         $this->givenFinal($this->bob, '2026-11-16', [9]);
         $this->dayFinalized($this->bob, '2026-11-16');
-        // Tuesday: Bob ahead. Anna is told.
-        $this->givenFinal($this->bob, '2026-11-16', [9, 0]);
-        $this->dayFinalized($this->bob, '2026-11-17');
-        // Anna's Tuesday: she is ahead again. Bob is told.
-        $this->givenFinal($this->anna, '2026-11-16', [6, 0]);
-        $this->dayFinalized($this->anna, '2026-11-17');
-        // Wednesday: Bob ahead again, then Anna again. Nobody is told a second time.
-        $this->givenFinal($this->bob, '2026-11-16', [9, 0, 0]);
-        $this->dayFinalized($this->bob, '2026-11-18');
-        $this->givenFinal($this->anna, '2026-11-16', [6, 0, 0]);
-        $this->dayFinalized($this->anna, '2026-11-18');
+        // Each day becomes final for Anna first and then for Bob, and the lead changes with every day:
+        // Tuesday Bob (9 of 24 against 18), and Anna is told. Wednesday Anna (18 of 36 against 21), and Bob is
+        // told. Thursday Bob again (21 of 48 against 30), Friday Anna again (30 of 60 against 33): nobody is
+        // told a second time.
+        foreach ([[[6, 12], [9, 0]], [[6, 12, 0], [9, 0, 12]], [[6, 12, 0, 12], [9, 0, 12, 0]], [[6, 12, 0, 12, 0], [9, 0, 12, 0, 12]]] as [$annas, $bobs]) {
+            $lastDay = LocalDate::fromString('2026-11-16')->plusDays(count($annas) - 1)->value;
+            $this->givenFinal($this->anna, '2026-11-16', $annas);
+            $this->dayFinalized($this->anna, $lastDay);
+            $this->givenFinal($this->bob, '2026-11-16', $bobs);
+            $this->dayFinalized($this->bob, $lastDay);
+        }
 
         self::assertSame(
             [
@@ -162,6 +238,8 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
             $this->standings(),
         );
 
+        $this->givenFinal($this->anna, '2026-11-16', [6, 6]);
+        $this->dayFinalized($this->anna, '2026-11-17');
         $this->givenFinal($this->bob, '2026-11-16', [6, 0]);
         $this->dayFinalized($this->bob, '2026-11-17');
 
@@ -175,7 +253,9 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
         $this->dayFinalized($this->bob, '2026-11-16');
         $before = $this->standings();
 
-        // Bob's Tuesday: 12. Anna stays ahead.
+        // Tuesday, final for both: Anna 6 again, Bob 12. Anna stays ahead.
+        $this->givenFinal($this->anna, '2026-11-16', [6, 6]);
+        $this->dayFinalized($this->anna, '2026-11-17');
         $this->givenFinal($this->bob, '2026-11-16', [9, 12]);
         $this->dayFinalized($this->bob, '2026-11-17');
 
@@ -194,6 +274,8 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
         $this->givenFinal($this->bob, '2026-11-16', [9]);
         $this->dayFinalized($this->bob, '2026-11-16');
 
+        $this->givenFinal($this->anna, '2026-11-16', [6, 12]);
+        $this->dayFinalized($this->anna, '2026-11-17');
         $this->givenFinal($this->bob, '2026-11-16', [9, 0]);
         $this->dayFinalized($this->bob, '2026-11-17');
 

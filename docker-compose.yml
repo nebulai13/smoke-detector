@@ -33,9 +33,11 @@ services:
       MAIL_DSN: "null://null"
       MAIL_FROM_ADDRESS: no-reply@smoke-detector.test
       MAIL_FROM_NAME: Smoke Detector (dev)
-      CONSENT_VERSION_AGE18: dev
-      CONSENT_VERSION_ART9: dev
-      CONSENT_VERSION_PRIVACY: dev
+      # The versions the web client is built for (web/src/app/consents.ts): with others, registering locally
+      # answers "this page is out of date". Development only; production has its own settings.
+      CONSENT_VERSION_AGE18: draft-2
+      CONSENT_VERSION_ART9: draft-2
+      CONSENT_VERSION_PRIVACY: draft-2
       # Only the integration tests use these, to drop and re-create their own schema.
       TEST_DB_ADMIN_USER: root
       TEST_DB_ADMIN_PASSWORD: local-dev-only-root-password
