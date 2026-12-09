@@ -1943,8 +1943,8 @@ in slices, each with its tests first:
 | 1 | The shell and the account screens: login, registration, the page behind the confirmation link, asking for a password reset, the page behind the reset link | Built |
 | 2 | Onboarding (plan and baseline) and the dashboard, with logging and the check-in | Built |
 | 3a | Friends: the list, requests both ways, the invite code and its link, adding by code, removing and blocking; the main navigation | Built |
-| 3b | Duels | Next |
-| 3c | Leagues | |
+| 3b | Duels: challenging a friend, answering a challenge, taking one back, the running duels with who is ahead, the days as levels, the finished duels | Built |
+| 3c | Leagues | Next |
 | 4 | Badges, health milestones, the feed, reactions and nudges | |
 | 5 | Settings, data export and account deletion, PWA and Web Push | |
 
@@ -1966,6 +1966,7 @@ says `lang="en"`: its only words then are the title "Smoke Detector", which is E
 |---|---|---|
 | `/` | The dashboard: today's count, "+1", the check-in, earlier days still open, the progress, "Log out" | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
 | `/friends` | Friends: the list, requests to the user and of the user, adding by code, the user's invite code, blocks | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
+| `/duels` | Duels: challenges to the user and of the user, the running duels, a new duel, the finished duels | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
 | `/invite#<code>` | Not a screen: the shell holds the code and goes on to `/friends` (history replace), which sends the request | Everybody: signed out, the login comes first (and says why), then `/friends` |
 | `/onboarding` | The plan: today's number, the goal, the target, the pace, the product; "Log out" | Signed in without a plan; with a plan to `/`; signed out to `/login` |
 | `/login` | Login, with "Send the confirmation link again" after a refusal, and "Set a new password" after a wait of more than 15 minutes | Signed out; otherwise to `/` |
@@ -2024,10 +2025,10 @@ order, "30 November"). A failure of that request is silent.
 **The progress** (FR-GAME-06): check-in streak, under-limit streak, freezes, level and XP as the server has them
 (numbers formatted for the language), a progress bar "XP to the next level", and a note while `provisional`.
 
-**The main navigation.** The dashboard and the friends screen share a layout route with `<nav aria-label="Main">`
-("Hauptmenü"): "Today" (`/`) and "Friends" (`/friends`), the current one with `aria-current="page"` (react-router's
-`NavLink`), filled so it does not depend on colour alone. The onboarding has none. Duels and leagues join it with
-their slices.
+**The main navigation.** The dashboard, the friends screen and the duels screen share a layout route with
+`<nav aria-label="Main">` ("Hauptmenü"): "Today" (`/`), "Friends" (`/friends`) and "Duels" (`/duels`, "Duelle"), the
+current one with `aria-current="page"` (react-router's `NavLink`), filled so it does not depend on colour alone. The
+onboarding has none. The leagues join it with their slice.
 
 **The friends screen** (FR-FRND-01 to FR-FRND-04; §4.7). It loads `GET /friends`, `GET /me/invite` and
 `GET /friends/blocked` together (once, also under strict mode) and shows "Loading" until they answer; only the
@@ -2040,7 +2041,8 @@ Unblock and the sentence that lifting a block does not make friends). The button
 accessible name ("Accept Carol"), and show the verb alone. Every request names the other user in its body, never in
 the URL.
 
-- *Changes.* One at a time; the button of the change is busy meanwhile. Accept answers with the new friend, which is
+- *Changes.* One at a time for the whole screen (see "Changed after the audits", 7); the button of the change is
+  busy meanwhile, every other is disabled. Accept answers with the new friend, which is
   put into the list by name (without regard to capitals) at once. Decline, take back, unblock and remove answer
   204: the user leaves the lists at once and the screen says what happened in its status region. Block takes the
   user out of the lists and loads all three lists again (the list of blocks is the server's). After a change whose
@@ -2048,10 +2050,10 @@ the URL.
   `block_not_found` say so in an alert and load the lists again; `friend_limit_reached` says the limit and changes
   nothing.
 - *Questions.* Remove, Block and "Get a new code" ask first, in the modal question shared with the logout
-  (`ui/Question.tsx`: `alertdialog`, focus on the safe answer, Tab stays inside, Escape is the safe answer). The safe
-  answer gives the focus back to the button that asked.
-- *Adding by code.* The field "Invite code of a friend" (`autocomplete="off"`, `autocapitalize="characters"`) is
-  trimmed and put in capitals, then checked before sending, each with its own words at the field, which takes the
+  (`ui/Question.tsx`: `alertdialog`, the page behind it `inert`, focus on the safe answer, Tab stays inside, Escape is
+  the safe answer). The safe answer gives the focus back to the button that asked.
+- *Adding by code.* The field "Invite code of a friend" (`autocomplete="off"`, `autocapitalize="characters"`) loses
+  its spaces and dashes and is put in capitals, then checked before sending, each with its own words at the field, which takes the
   focus: empty; not 10 letters and digits; one of 0, 1, I or O. `pending` and `accepted` are said in the status
   region and the lists are loaded again; the field is emptied. `invite_not_found`, `own_invite`, `already_friends`
   and `friend_limit_reached` have words of their own in an alert, and the code stays to be corrected. A 422 on
@@ -2067,7 +2069,8 @@ replaces the address with `/friends` (a history replace: a reload or the back bu
 code is not left in the history). A hash that is no valid code is held as "broken". Signed in, the friends screen
 takes the held invite once (a second call gets nothing, so React's strict mode sends nothing twice) and sends it:
 the outcome is said as after the form (status for `pending`/`accepted`, the same alerts for refusals); a broken one
-says "This invite link is not complete…" and sends nothing. Signed out, the guard leads to the login, which says why
+says "This invite link is not complete…" and sends nothing. A code that was not sent (no connection, a refusal) is
+put into the field "Invite code of a friend", to be sent again. Signed out, the guard leads to the login, which says why
 ("Log in to answer the invitation…"); after the login the app goes to `/friends` instead of `/`. An account without
 a plan does the onboarding first (the plan is the gate of the whole signed-in area): the invite waits in memory, and
 after the plan the app goes to `/friends`, not `/`. The held invite is lost with a reload of the page, before it
@@ -2077,6 +2080,57 @@ the link again, since the sign-up goes through a mail link in another tab.
 **Not built yet** (slice 3a): the avatar (no artwork; §6.2 "Open points"), the longest streaks, "friends since",
 the badges by name and the health milestones of a friend (with slice 4), a share button of the system
 (`navigator.share`), and a QR code of the link.
+
+**The duels screen** (FR-COMP-01 to FR-COMP-05, FR-COMP-09; §4.8). It loads `GET /duels` and `GET /friends` (whom
+to challenge) together, once, and shows "Loading" until they answer; only the newest load is shown
+(`app/useDuels.ts`). If they fail: the alert in the words of `explain()` with "Try again", the heading and no lists.
+Without any duel to list: "No duel yet. Challenge a friend: who reduces more wins." Then, in this order, each list
+only when it has a duel in it, in the server's order (newest first):
+
+- "Challenges to you" (`proposed`, not the challenger): "<name> challenges you to a duel over <period>." and "You can
+  answer until <day month>" (the date of `expiresAt` in the account's time zone, `me.timeZone`, not the device's),
+  with Accept and Decline ("Accept the duel with <name>"). Accept answers with the duel: the status says "The duel
+  with <name> is on. It starts on <startsOn>." and the duels are loaded again.
+- "Your challenges" (`proposed`, the challenger): "Waiting for <name>." with the period and "Take back".
+- "Running" (`active`): "Against <name>", "<period>, until <endsOn>", the user's own reduction ("You: 40 % less", or
+  "12 % more" above the baseline: never a minus sign), who is ahead ("You are ahead.", "<name> is ahead.", "You two
+  are level."; without a standing "No day counts yet." when no day of either side counts, otherwise "Who is ahead
+  shows once you both have a final day."), of the friend only "<name>: N days counted", and one note for the list:
+  "Open days can still change. Of your friend only final days count." "Show the days" (`aria-expanded`) loads
+  `POST /duels/show` and shows a table "The days of the duel with <name>" (Day, You, <name>) with the levels in
+  words (Smoke-free, Well under, Under, Not under; an own day that does not count yet is "Still open", a day of the
+  friend that is not final "Not final yet"); a second click hides it, and the next one loads it again.
+- "New duel": "Whom do you challenge?" (the friends by name, the first one chosen), the period as four radios (1 week
+  by default, 1 month, 3 months, 6 months), "Challenge" (`POST /duels`): the status says "<name> is challenged and has
+  72 hours to answer." and the duels are loaded again. Without friends: "You need a friend to duel with." and a link
+  "To your friends".
+- "Finished" (every other status, except a challenge the user declined themself, which is nothing to list): a
+  completed duel says who won ("You won against <name>.", "<name> won this one.", "A draw with <name>."), both
+  reductions in whole percent and "+N XP" only when the XP are above zero (FR-COMP-03: a reward of 0 is not
+  celebrated), with "Show the days" as above. `declined`, `expired`, `cancelled` and `forfeited` say what happened.
+  An opponent that is `null` (not friends any more, or the account is gone) is not named: general words instead.
+
+*What is shown of the other side, and why.* Exactly what the server sends and nothing worked out from it: while a duel
+runs, who is ahead and how many of the friend's days are final (the server also sends the friend's smoke-free days
+and check-ins; the screen leaves them out to keep the running duel to the standing), never a percentage of the friend
+(the server sends none: a figure that moves daily could be calculated back, §4.8); the friend's reduction only once
+the duel is decided. The note says that the user's own open days can still change and that the friend's side lags
+(final days only). The levels are words, never numbers.
+
+*Where ids travel.* The duel id goes in the body of `/duels/show`, `/duels/accept`, `/duels/decline` and
+`/duels/cancel`, the friend's user id in the body of `POST /duels` (as the value of the select's options); none is
+ever in a URL or in the address bar.
+
+*Changes.* One at a time for the whole screen (see "Changed after the audits", 7); the button of the change is busy
+meanwhile, every other is disabled. Decline and take back answer 204: the duel
+leaves the lists at once and the status says what happened. After accept, decline and take back the focus goes to the
+heading "New duel" (the button that had it is gone). `duel_exists`, `duel_limit_reached`, `friend_not_found` (when
+challenging), `duel_not_open` and `duel_not_found` (when answering, taking back or showing the days) have words of their
+own in an alert, and the duels are loaded again; `plan_required` has words of its own; every other error is said by
+`explain()`.
+
+**Not built yet** (slice 3b): the avatar, the time of day until which a challenge can be answered (only the date is
+said), the friend's smoke-free days and check-ins, and a link from a friend in the friends screen to challenge them.
 
 **Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
 something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
@@ -2110,6 +2164,42 @@ empties the logbook of the account on this device (`logbook.clear()`) before `se
    focus is on the heading (`Page`'s `view`). The alert for a link without a token, the shell's "cannot start" and
    the account gate's alert do not take the focus. On the login and the confirmation page a submit stopped by a
    field check clears the alert of the try before.
+7. *The friends and duels screens* (the audit of slices 3a and 3b, `app/friends.audit.test.tsx` and
+   `app/duels.test.tsx`).
+   - *An invite link that could not be sent* (FR-FRND-01; no connection, a 5xx, too many requests, the account
+     guard, and also a definite refusal such as `invite_not_found`) keeps its code: the address no longer has it and
+     a reload cannot bring it back, so the screen puts it into the field "Invite code of a friend", where "Send the
+     request" sends it again; after a success the field is empty. The friends screen holds what is in the field.
+   - *A code* loses every space and dash in it (also the typographic dashes), not only at its ends, and is put in
+     capitals: in the field and in the hash of a link (`normalizeCode` in `app/invite.ts`).
+   - *A held invite code is dropped* when the user of the session changes from somebody to nobody (a log out) or to
+     somebody else, so that it is never sent for another account (`InviteLinkGate`, through `onUserChange`). Once
+     the friends screen took it, it goes with that screen, which the account gate builds anew for another account.
+   - *One request at a time, for the whole screen* (NFR-09). The friends screen and the duels screen each have one
+     lane: while an action is on its way (with the load of the lists it asks for, which is awaited in the lane),
+     every other action button of the screen is disabled, also the buttons that open a question (a question
+     answered while something else runs would close and do nothing) and "Try again". Friends: accept, decline,
+     take back, remove, block, unblock, a new code, sending a code. Duels: accept, decline, take back, challenge.
+     "Show the days" is a read and not part of the lane. So a load started by one action cannot be thrown away by
+     the next one. In `useFriends`/`useDuels` a change made while a load is on its way still keeps that load's
+     lists from being shown, but the load is no longer counted as never answered: when it succeeds, the alert
+     "could not load" goes away.
+   - *Focus* (NFR-09). A button that is disabled while busy cannot take the focus, so it gets it after the
+     re-render that enables it again (`useFocusWhenFree` in `app/hooks.ts`): "Get a new code" after the new code
+     came, "Show the days" after the days loaded, "Challenge" after a challenge. A refusal leaves the focus on its
+     alert.
+   - *The modal question* (`ui/Question.tsx`, also the logout question). It is rendered at the end of
+     `document.body` (a portal); while it is open every other child of the body (the app's root) is `inert`, and
+     that is undone when it closes, also when it goes away with the screen. The document listens to the keyboard
+     while it is open: Escape gives the safe answer and Tab stays inside wherever the focus is, also after a click
+     beside it. After the safe answer or Escape the question itself gives the focus back to the button that asked
+     (`returnTo`), once the page is not inert any more.
+   - *The days of a duel*: the day number is a row header (`<th scope="row">`).
+   - *Words.* What is written on a button is part of its accessible name: German "Tage zeigen" is named "Tage
+     zeigen: Duell mit <name>" (the other verb-only buttons of both screens, in both languages, already contained
+     their words). Removing a friend says "<name> gets no message about it." ("<name> bekommt darüber keine
+     Nachricht."), not "is not told", because the friend can see a running duel end; the block question is as it
+     was. The duels screen has words for `plan_required` ("Set up your plan first: a duel needs it.").
 
 **Known limits** (accepted after the audits; not built):
 
@@ -2121,6 +2211,11 @@ empties the logbook of the account on this device (`logbook.clear()`) before `se
   "A log was not counted".
 - Two tabs of one account can show a count that is short until the next reload (each tab adds only its own logs
   on top of the server's day).
+- An invite link with anything between `/invite` and `#` (such as `/invite/#<code>`) is not recognised: the app
+  shows "not found" and the code stays in the address.
+- An open table of the days of a duel is not loaded again when the duels are.
+- A stale answer to "Show the days" (`duel_not_found`) loads the duels again only when no change of the screen is on
+  its way.
 
 **Not built yet** (slice 2): back-dating a log, a list of today's logs to delete older ones (only the last log of
 the visit can be undone), `lastSessionBefore` in the onboarding, and changing the plan.
@@ -2133,8 +2228,8 @@ do: a logout still owed to the server would end the new session.
 
 | Folder | What |
 |---|---|
-| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
-| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/` |
+| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main navigation (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`) and of the duels screen (`useDuels.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
+| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/` |
 | `ui/` | Small shared pieces: page frame, text field, checkbox, radios and select, button, alert and status notices, the modal question, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
 | `i18n/` | The words in German and English (`de.ts`, `en.ts`), with the same keys (the compiler checks), i18next |
 
@@ -2168,7 +2263,8 @@ do: a logout still owed to the server would end the new session.
 - **No request to another origin.** No fonts, scripts or images from elsewhere (GDPR). The font is a
   rounded system stack (`ui-rounded`, "SF Pro Rounded", "Nunito" if installed, `system-ui`, …).
 - **One request at a time.** While a request is on its way its button is disabled; a second click sends
-  nothing. Passwords are sent exactly as typed.
+  nothing. On the friends and the duels screen this holds for the whole screen: one lane, every other action
+  disabled meanwhile. Passwords are sent exactly as typed.
 - **Accessibility** (NFR-09). One `h1` per screen. The document title is "<heading> · Smoke Detector". The
   `h1` takes the focus when the screen opens, also after a change of the route, unless something in the
   screen took it already. Every field has a label; its hint and its error are tied to it with

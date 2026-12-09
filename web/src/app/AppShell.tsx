@@ -4,6 +4,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
 
 import { createI18n, type Language } from '@/i18n';
 import { DashboardScreen } from '@/screens/DashboardScreen';
+import { DuelsScreen } from '@/screens/DuelsScreen';
 import { FriendsScreen } from '@/screens/FriendsScreen';
 import { ForgotPasswordScreen } from '@/screens/ForgotPasswordScreen';
 import { LoginScreen } from '@/screens/LoginScreen';
@@ -97,9 +98,14 @@ function LinkTokenGate({ children }: { children: ReactNode }) {
  * friends screen sends it (`useInvites`). The address becomes `/friends`, replaced and not pushed: a reload or the
  * back button does not send the request again, and the code is not in the history. Signed out, the guards lead on
  * to the login, which says why, and after the login to the friends screen (HLD §6.2 "The invite link").
+ *
+ * A code that waits belongs to whoever opens it next, never to an account that was signed in before: when the
+ * user of the session changes from somebody to nobody (a log out) or to somebody else, it is dropped. (Once the
+ * friends screen took it, it goes with that screen, which another account does not share.)
  */
 function InviteLinkGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
+  const { session } = useServices();
   const location = useLocation();
   const navigate = useNavigate();
   const [held, setHeld] = useState<HeldInvite | null>(null);
@@ -114,6 +120,18 @@ function InviteLinkGate({ children }: { children: ReactNode }) {
       void navigate('/friends', { replace: true });
     }
   }, [atInvite, location.hash, navigate]);
+
+  useEffect(() => {
+    let user = session.userId();
+
+    return session.onUserChange((next) => {
+      if (user !== null && next !== user && heldNow.current !== null) {
+        heldNow.current = null;
+        setHeld(null);
+      }
+      user = next;
+    });
+  }, [session]);
 
   const take = useCallback(() => {
     const invite = heldNow.current;
@@ -215,6 +233,7 @@ function AppRoutes() {
         <Route element={<MainLayout />}>
           <Route path="/" element={<DashboardScreen />} />
           <Route path="/friends" element={<FriendsScreen />} />
+          <Route path="/duels" element={<DuelsScreen />} />
         </Route>
         <Route path="/onboarding" element={<OnboardingScreen />} />
       </Route>

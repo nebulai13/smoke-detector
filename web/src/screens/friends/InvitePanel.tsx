@@ -13,13 +13,15 @@ import { TextField } from '@/ui/TextField';
 interface InvitePanelProps {
   invite: Invite;
   busy: boolean;
+  /** Something of the screen is on its way: no new code (and no question about one). */
+  locked: boolean;
   onRenew: (event: MouseEvent<HTMLButtonElement>) => void;
 }
 
 type Copied = { code: string; how: 'copied' | 'byHand' };
 
 /** The ref is the "Get a new code" button: the focus goes back to it after the question. */
-export const InvitePanel = forwardRef<HTMLButtonElement, InvitePanelProps>(function InvitePanel({ invite, busy, onRenew }, ref) {
+export const InvitePanel = forwardRef<HTMLButtonElement, InvitePanelProps>(function InvitePanel({ invite, busy, locked, onRenew }, ref) {
   const { t } = useTranslation();
   const heading = useId();
   const field = useRef<HTMLInputElement>(null);
@@ -69,7 +71,7 @@ export const InvitePanel = forwardRef<HTMLButtonElement, InvitePanelProps>(funct
             }}
           />
         ) : null}
-        <Button ref={ref} variant="quiet" busy={busy} onClick={onRenew}>
+        <Button ref={ref} variant="quiet" busy={busy} disabled={locked} onClick={onRenew}>
           {t('friends.renew')}
         </Button>
       </div>

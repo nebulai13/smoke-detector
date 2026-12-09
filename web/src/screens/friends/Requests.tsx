@@ -10,12 +10,14 @@ import { Button } from '@/ui/Button';
 interface IncomingProps {
   requests: FriendRequest[];
   working: string | null;
+  /** Something of the screen is on its way: no other action can start. */
+  locked: boolean;
   onAccept: (user: PublicUser) => void;
   onDecline: (user: PublicUser) => void;
   onBlock: (user: PublicUser, event: MouseEvent<HTMLButtonElement>) => void;
 }
 
-export function IncomingRequests({ requests, working, onAccept, onDecline, onBlock }: IncomingProps) {
+export function IncomingRequests({ requests, working, locked, onAccept, onDecline, onBlock }: IncomingProps) {
   const { t } = useTranslation();
   const heading = useId();
 
@@ -39,6 +41,7 @@ export function IncomingRequests({ requests, working, onAccept, onDecline, onBlo
                 <Button
                   aria-label={t('friends.acceptName', { name })}
                   busy={working === `accept:${user.userId}`}
+                  disabled={locked}
                   onClick={() => {
                     onAccept(user);
                   }}
@@ -49,6 +52,7 @@ export function IncomingRequests({ requests, working, onAccept, onDecline, onBlo
                   variant="secondary"
                   aria-label={t('friends.declineName', { name })}
                   busy={working === `decline:${user.userId}`}
+                  disabled={locked}
                   onClick={() => {
                     onDecline(user);
                   }}
@@ -59,6 +63,7 @@ export function IncomingRequests({ requests, working, onAccept, onDecline, onBlo
                   variant="quiet"
                   aria-label={t('friends.blockName', { name })}
                   busy={working === `block:${user.userId}`}
+                  disabled={locked}
                   onClick={(event) => {
                     onBlock(user, event);
                   }}
@@ -77,10 +82,12 @@ export function IncomingRequests({ requests, working, onAccept, onDecline, onBlo
 interface OutgoingProps {
   requests: FriendRequest[];
   working: string | null;
+  /** Something of the screen is on its way: no other action can start. */
+  locked: boolean;
   onWithdraw: (user: PublicUser) => void;
 }
 
-export function OutgoingRequests({ requests, working, onWithdraw }: OutgoingProps) {
+export function OutgoingRequests({ requests, working, locked, onWithdraw }: OutgoingProps) {
   const { t } = useTranslation();
   const heading = useId();
 
@@ -105,6 +112,7 @@ export function OutgoingRequests({ requests, working, onWithdraw }: OutgoingProp
                   variant="secondary"
                   aria-label={t('friends.withdrawName', { name })}
                   busy={working === `withdraw:${user.userId}`}
+                  disabled={locked}
                   onClick={() => {
                     onWithdraw(user);
                   }}
@@ -123,11 +131,13 @@ export function OutgoingRequests({ requests, working, onWithdraw }: OutgoingProp
 interface BlockedProps {
   blocked: BlockedUser[];
   working: string | null;
+  /** Something of the screen is on its way: no other action can start. */
+  locked: boolean;
   onUnblock: (user: PublicUser) => void;
 }
 
 /** Only the one who blocked sees the block (HLD §4.7). Lifting it does not bring the friendship back. */
-export function BlockedList({ blocked, working, onUnblock }: BlockedProps) {
+export function BlockedList({ blocked, working, locked, onUnblock }: BlockedProps) {
   const { t } = useTranslation();
   const heading = useId();
 
@@ -152,6 +162,7 @@ export function BlockedList({ blocked, working, onUnblock }: BlockedProps) {
                 variant="secondary"
                 aria-label={t('friends.unblockName', { name })}
                 busy={working === `unblock:${user.userId}`}
+                disabled={locked}
                 onClick={() => {
                   onUnblock(user);
                 }}

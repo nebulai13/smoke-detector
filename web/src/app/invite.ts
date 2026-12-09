@@ -3,8 +3,11 @@ import { createContext, useContext } from 'react';
 // The invite code of a friend (FR-FRND-01; HLD §4.7): ten characters out of `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`.
 // The link the server builds is `<app>/invite#<code>`: the code is behind a `#`, which a browser never sends.
 
-/** The code as the app sends it: without the spaces a chat program adds, in capitals. */
-export const normalizeCode = (typed: string): string => typed.trim().toUpperCase();
+/**
+ * The code as the app sends it: without the spaces a chat program adds and the dashes a careful friend puts in
+ * (anywhere in it, of any kind), in capitals.
+ */
+export const normalizeCode = (typed: string): string => typed.replace(/[\s\-\u2010-\u2015\u2212]/gu, '').toUpperCase();
 
 /** What is wrong with a (normalized) code, or `null` when it can be sent. */
 export type CodeProblem = 'required' | 'format' | 'ambiguous';

@@ -29,6 +29,28 @@ export function useBusy(): { busy: boolean; run: (task: () => Promise<void>) => 
 }
 
 /**
+ * Focus for something that is disabled while `busy` (a disabled button cannot take the focus): `later(element)`
+ * moves the focus to it once `busy` is false again, after the re-render that enabled it. Called while `busy`.
+ */
+export function useFocusWhenFree(busy: boolean): (target: HTMLElement | null) => void {
+  const pending = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const target = pending.current;
+    if (!busy && target !== null) {
+      pending.current = null;
+      if (target.isConnected) {
+        target.focus();
+      }
+    }
+  }, [busy]);
+
+  return useCallback((target: HTMLElement | null) => {
+    pending.current = target;
+  }, []);
+}
+
+/**
  * The `token` of the mail link this page was opened with, or `null` when it came without one.
  *
  * The address bar no longer holds it: the shell took it out before the first request (`LinkTokenGate` in

@@ -11,12 +11,14 @@ interface FriendListProps {
   friends: Friend[];
   /** The action on its way (`remove:<id>`, `block:<id>`), whose button is busy. */
   working: string | null;
+  /** Something of the screen is on its way: no other action can start (a question neither). */
+  locked: boolean;
   onRemove: (friend: Friend, event: MouseEvent<HTMLButtonElement>) => void;
   onBlock: (friend: Friend, event: MouseEvent<HTMLButtonElement>) => void;
 }
 
 /** The ref is the heading of the list: the focus goes there when the button that had it is gone. */
-export const FriendList = forwardRef<HTMLHeadingElement, FriendListProps>(function FriendList({ friends, working, onRemove, onBlock }, ref) {
+export const FriendList = forwardRef<HTMLHeadingElement, FriendListProps>(function FriendList({ friends, working, locked, onRemove, onBlock }, ref) {
   const { t } = useTranslation();
   const heading = useId();
 
@@ -47,6 +49,7 @@ export const FriendList = forwardRef<HTMLHeadingElement, FriendListProps>(functi
                     variant="secondary"
                     aria-label={t('friends.removeName', { name })}
                     busy={working === `remove:${userId}`}
+                    disabled={locked}
                     onClick={(event) => {
                       onRemove(friend, event);
                     }}
@@ -57,6 +60,7 @@ export const FriendList = forwardRef<HTMLHeadingElement, FriendListProps>(functi
                     variant="quiet"
                     aria-label={t('friends.blockName', { name })}
                     busy={working === `block:${userId}`}
+                    disabled={locked}
                     onClick={(event) => {
                       onBlock(friend, event);
                     }}

@@ -209,6 +209,35 @@ export function explainFriends(error: unknown, t: T, name = ''): string {
 export const isStaleFriends = (error: unknown): boolean =>
   isProblem(error, 'friend_not_found') || isProblem(error, 'friend_request_not_found') || isProblem(error, 'block_not_found');
 
+/**
+ * The words for an error of a request of the duels screen (FR-COMP-01, FR-COMP-05): its own problem types, and
+ * `explain()` for everything else.
+ */
+export function explainDuels(error: unknown, t: T): string {
+  if (error instanceof ApiProblem) {
+    switch (error.type) {
+      case 'duel_exists':
+        return t('duels.problem.exists');
+      case 'duel_limit_reached':
+        return t('duels.problem.limit');
+      case 'friend_not_found':
+        return t('duels.problem.notFriends');
+      case 'duel_not_open':
+        return t('duels.problem.notOpen');
+      case 'duel_not_found':
+        return t('duels.problem.notFound');
+      case 'plan_required':
+        return t('duels.problem.planRequired');
+    }
+  }
+
+  return explain(error, t).message ?? t('problem.unexpected');
+}
+
+/** Whether an error says that the lists of the duels screen are out of date (somebody else changed them). */
+export const isStaleDuels = (error: unknown): boolean =>
+  ['duel_exists', 'duel_limit_reached', 'friend_not_found', 'duel_not_open', 'duel_not_found'].some((type) => isProblem(error, type));
+
 /** Whether a 422 says that a consent text changed since the page was loaded (LEG-03). */
 export function isOutdatedConsent(error: unknown): boolean {
   return (

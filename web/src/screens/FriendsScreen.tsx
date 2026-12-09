@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useAccount, useServices } from '@/app/context';
-import { useBusy } from '@/app/hooks';
+import { useBusy, useFocusWhenFree } from '@/app/hooks';
 import { useInvites } from '@/app/invite';
 import { explain, explainFriends, isProblem, isStaleFriends } from '@/app/problems';
 import { byName, useFriends, without, type PublicUser } from '@/app/useFriends';
@@ -22,6 +22,9 @@ import { BlockedList, IncomingRequests, OutgoingRequests } from './friends/Reque
 //
 // Every request about another user names them in its body, never in its URL (HLD §4.7). Words come from the app
 // (`explainFriends`), never from the server.
+//
+// One request at a time, for the whole screen (HLD §6.2): while one action is on its way (with the load of the
+// lists it asks for), every other action is disabled, also the buttons that open a question.
 
 type Asked = { kind: 'remove'; user: PublicUser } | { kind: 'block'; user: PublicUser } | { kind: 'renew' };
 
@@ -36,20 +39,27 @@ export function FriendsScreen() {
   const [status, setStatus] = useState<string | null>(null);
   const [asked, setAsked] = useState<Asked | null>(null);
   const [working, setWorking] = useState<string | null>(null);
+  // What is in the field "Invite code of a friend": held here, so that the code of an invite link that could not be
+  // sent can be put there (the address does not have it any more). It goes with the screen: another account gets a
+  // screen of its own (AccountGate).
+  const [code, setCode] = useState('');
   const acting = useBusy();
-  const sending = useBusy();
+  const locked = acting.busy;
+  const focusWhenFree = useFocusWhenFree(acting.busy);
   const listHeading = useRef<HTMLHeadingElement>(null);
   const renewButton = useRef<HTMLButtonElement>(null);
   // The button that asked the question: the focus goes back to it when the answer changes nothing.
   const opener = useRef<HTMLElement | null>(null);
   const linkAnswered = useRef(false);
 
-  /** One change at a time; its button is busy meanwhile. */
-  async function act(key: string, task: () => Promise<void>) {
+  /** One request at a time, for the whole screen; its button is busy meanwhile, the others are disabled. */
+  async function act(key: string, task: () => Promise<void>, { quiet = false } = {}) {
     await acting.run(async () => {
       setWorking(key);
-      setMessage(null);
-      setStatus(null);
+      if (!quiet) {
+        setMessage(null);
+        setStatus(null);
+      }
       try {
         await task();
       } finally {
@@ -58,11 +68,11 @@ export function FriendsScreen() {
     });
   }
 
-  /** A refusal in the words of the app. When the lists were out of date, they are loaded again. */
-  function refused(error: unknown, name = '') {
+  /** A refusal in the words of the app. When the lists were out of date, they are loaded again (in the lane). */
+  async function refused(error: unknown, name = '') {
     setMessage(explainFriends(error, t, name));
     if (isStaleFriends(error)) {
-      void friends.load();
+      await friends.load();
     }
   }
 
@@ -71,14 +81,12 @@ export function FriendsScreen() {
     listHeading.current?.focus();
   }
 
-  async function sendCode(code: string): Promise<SendOutcome> {
-    setMessage(null);
-    setStatus(null);
+  async function sendCode(sending: string): Promise<SendOutcome> {
     try {
-      const sent = await api.POST('/friends/requests', { body: { code } });
+      const sent = await api.POST('/friends/requests', { body: { code: sending } });
       const name = sent.user.displayName;
       setStatus(sent.status === 'accepted' ? t('friends.nowFriends', { name }) : t('friends.requestSent', { name }));
-      void friends.load();
+      await friends.load();
 
       return 'sent';
     } catch (error) {
@@ -91,10 +99,10 @@ export function FriendsScreen() {
     }
   }
 
-  async function send(code: string): Promise<SendOutcome | null> {
+  async function send(sending: string): Promise<SendOutcome | null> {
     const outcome: { value: SendOutcome | null } = { value: null };
-    await sending.run(async () => {
-      outcome.value = await sendCode(code);
+    await act('send', async () => {
+      outcome.value = await sendCode(sending);
     });
 
     return outcome.value;
@@ -111,12 +119,17 @@ export function FriendsScreen() {
     if (held === null) {
       return;
     }
-    if (held.code === null) {
+    const linked = held.code;
+    if (linked === null) {
       setMessage(t('friends.linkBroken'));
 
       return;
     }
-    void send(held.code).then((outcome) => {
+    void send(linked).then((outcome) => {
+      // Not sent (no connection, a refusal): the code is in the field, to be sent again. Nothing else has it now.
+      if (outcome !== 'sent') {
+        setCode(linked);
+      }
       if (outcome === 'invalid') {
         setMessage(t('friends.linkBroken'));
       }
@@ -137,7 +150,7 @@ export function FriendsScreen() {
         setStatus(t('friends.nowFriends', { name }));
         focusList();
       } catch (error) {
-        refused(error, name);
+        await refused(error, name);
       }
     });
   }
@@ -156,7 +169,7 @@ export function FriendsScreen() {
         setStatus(words[key]);
         focusList();
       } catch (error) {
-        refused(error, name);
+        await refused(error, name);
       }
     });
   }
@@ -170,7 +183,7 @@ export function FriendsScreen() {
         setStatus(t('friends.removed', { name }));
         focusList();
       } catch (error) {
-        refused(error, name);
+        await refused(error, name);
       }
     });
   }
@@ -184,9 +197,9 @@ export function FriendsScreen() {
         setStatus(t('friends.blocked', { name }));
         focusList();
         // The list of blocks is the server's (with the time of the block): loaded again, with the rest.
-        void friends.load();
+        await friends.load();
       } catch (error) {
-        refused(error, name);
+        await refused(error, name);
       }
     });
   }
@@ -197,9 +210,10 @@ export function FriendsScreen() {
         const invite = await api.POST('/me/invite');
         friends.update((lists) => ({ ...lists, invite }));
         setStatus(t('friends.renewed'));
-        renewButton.current?.focus();
+        // The button is disabled until the lane is free.
+        focusWhenFree(renewButton.current);
       } catch (error) {
-        refused(error);
+        await refused(error);
       }
     });
   }
@@ -209,9 +223,9 @@ export function FriendsScreen() {
     setAsked(question);
   }
 
+  /** The question gives the focus back to the button that asked (`opener`) once it is closed. */
   function keep() {
     setAsked(null);
-    opener.current?.focus();
   }
 
   function answer(question: Asked) {
@@ -240,7 +254,7 @@ export function FriendsScreen() {
           <Alert takesFocus={false}>
             <p>{explain(loadError, t).message}</p>
           </Alert>
-          <Button variant="secondary" onClick={() => void friends.load()}>
+          <Button variant="secondary" busy={working === 'load'} disabled={locked} onClick={() => void act('load', friends.load, { quiet: true })}>
             {t('common.tryAgain')}
           </Button>
         </>
@@ -256,6 +270,7 @@ export function FriendsScreen() {
           <IncomingRequests
             requests={lists.overview.incoming}
             working={working}
+            locked={locked}
             onAccept={(user) => void accept(user)}
             onDecline={(user) => void change('decline', user)}
             onBlock={(user, event) => {
@@ -266,6 +281,7 @@ export function FriendsScreen() {
             ref={listHeading}
             friends={lists.overview.friends}
             working={working}
+            locked={locked}
             onRemove={(friend, event) => {
               ask({ kind: 'remove', user: friend.user }, event);
             }}
@@ -273,25 +289,34 @@ export function FriendsScreen() {
               ask({ kind: 'block', user: friend.user }, event);
             }}
           />
-          <OutgoingRequests requests={lists.overview.outgoing} working={working} onWithdraw={(user) => void change('withdraw', user)} />
-          <AddFriend busy={sending.busy} onSend={send} />
+          <OutgoingRequests requests={lists.overview.outgoing} working={working} locked={locked} onWithdraw={(user) => void change('withdraw', user)} />
+          <AddFriend code={code} onCodeChange={setCode} busy={working === 'send'} locked={locked} onSend={send} />
           <InvitePanel
             ref={renewButton}
             invite={lists.invite}
             busy={working === 'renew'}
+            locked={locked}
             onRenew={(event) => {
               ask({ kind: 'renew' }, event);
             }}
           />
-          <BlockedList blocked={lists.blocked} working={working} onUnblock={(user) => void change('unblock', user)} />
+          <BlockedList blocked={lists.blocked} working={working} locked={locked} onUnblock={(user) => void change('unblock', user)} />
         </>
       )}
-      {asked === null ? null : <AskedQuestion asked={asked} onKeep={keep} onAct={() => answer(asked)} />}
+      {asked === null ? null : <AskedQuestion asked={asked} opener={opener} onKeep={keep} onAct={() => answer(asked)} />}
     </Page>
   );
 }
 
-function AskedQuestion({ asked, onKeep, onAct }: { asked: Asked; onKeep: () => void; onAct: () => void }) {
+interface AskedQuestionProps {
+  asked: Asked;
+  /** The button that asked: the focus goes back to it when the answer changes nothing. */
+  opener: RefObject<HTMLElement | null>;
+  onKeep: () => void;
+  onAct: () => void;
+}
+
+function AskedQuestion({ asked, opener, onKeep, onAct }: AskedQuestionProps) {
   const { t } = useTranslation();
 
   if (asked.kind === 'renew') {
@@ -303,6 +328,7 @@ function AskedQuestion({ asked, onKeep, onAct }: { asked: Asked; onKeep: () => v
         act={t('friends.renew')}
         onSafe={onKeep}
         onAct={onAct}
+        returnTo={opener}
       />
     );
   }
@@ -316,6 +342,7 @@ function AskedQuestion({ asked, onKeep, onAct }: { asked: Asked; onKeep: () => v
       act={t('friends.remove')}
       onSafe={onKeep}
       onAct={onAct}
+      returnTo={opener}
     />
   ) : (
     <Question
@@ -325,6 +352,7 @@ function AskedQuestion({ asked, onKeep, onAct }: { asked: Asked; onKeep: () => v
       act={t('friends.block')}
       onSafe={onKeep}
       onAct={onAct}
+      returnTo={opener}
     />
   );
 }
