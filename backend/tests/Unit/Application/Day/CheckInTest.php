@@ -165,6 +165,27 @@ final class CheckInTest extends LoggingUseCaseTestCase
         self::assertSame(['checked_in', 'under_limit_day:4', 'smoke_free_day', 'streak_extended:4'], self::events($this->checkInOn('2026-11-15')->events));
     }
 
+    public function test_FR_GAME_06_a_milestone_of_a_streak_that_a_later_missed_day_has_ended_is_not_celebrated(): void
+    {
+        // Asked for by an audit on 2026-12-09. The 15th would be day 30: a milestone, and no freeze (30 is no
+        // multiple of 7). The 16th is over and not checked in, and nothing covers it.
+        $this->givenOnboarded($this->anna, '2026-10-10', '2026-11-15', streaks: [29, 29, 29, 29, 0], totalXp: 300, level: 2);
+
+        $events = self::events($this->checkInOn('2026-11-15')->events);
+
+        self::assertNotContains('streak_extended:30', $events);
+        self::assertNotContains('streak_milestone:30', $events);
+        self::assertContains('checked_in', $events);
+        self::assertContains('under_limit_day:30', $events);
+
+        // With the 16th checked in after all, the 15th has its milestone again.
+        $this->checkInOn('2026-11-16');
+        $events = self::events($this->checkInOn('2026-11-15')->events);
+
+        self::assertContains('streak_extended:30', $events);
+        self::assertContains('streak_milestone:30', $events);
+    }
+
     public function test_FR_GAME_06_a_streak_that_a_freeze_carries_over_a_later_missed_day_is_celebrated(): void
     {
         // As above, but a freeze is held: the 16th uses it, and the streak of the 15th is still there.
