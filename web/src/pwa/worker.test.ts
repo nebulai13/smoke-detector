@@ -234,6 +234,18 @@ describe('answering', () => {
     expect(await w.textIn(CURRENT, 'index.html')).toBe(FRESH_PAGE);
   });
 
+  it('a cache that lost one file and cannot be written keeps the files it has', async () => {
+    // Found by an audit on 2026-12-09: the failed try to fetch the one missing file threw the whole cache away.
+    const kept = FILES.filter((file) => file !== 'assets/index-def456.css');
+    const w = world({ caches: { [CURRENT]: Object.fromEntries(kept.map((file) => [file, file === 'index.html' ? KEPT_PAGE : `cached ${file}`])) }, broken: ['put'] });
+
+    const response = await answer(page('friends'), w.self);
+
+    expect(await response?.text()).toBe(FRESH_PAGE);
+    expect(w.urlsIn(CURRENT)).toEqual([...kept].sort());
+    expect(await w.textIn(CURRENT, 'index.html')).toBe(KEPT_PAGE);
+  });
+
   it('a page is never kept alone: when the files cannot be fetched again, nothing is kept', async () => {
     const w = world({ network: { 'assets/index-def456.css': { status: 500, body: 'oops' } } });
 
