@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { components } from '@/api/schema';
 import { logbookDatabaseName, openLogbookDatabase } from '@/core/logging/logbook';
 import { LOGOUT_OWED_KEY } from '@/core/session/session';
-import { BASE, givenSomebodyIsSignedIn, member, problem, renderApp, type Me } from '@/test/app';
+import { BASE, givenSomebodyIsSignedIn, member, problem, renderApp, tokenFor, type Me } from '@/test/app';
 import { server } from '@/test/server';
 
 // Deleting the account in the web client (SRS FR-ACC-08; HLD §6.2; approved by the owner on 2026-12-08): after the
@@ -166,15 +166,22 @@ describe('deleting the account', () => {
     expect(within(region).getByRole('checkbox')).toBeChecked();
   });
 
-  it('FR-ACC-08: too many wrong passwords: the screen says to wait, and that nothing was deleted', async () => {
-    givenDeletionAnswers(() => problem(429, 'rate_limited', {}, { 'Retry-After': '900' }));
+  it.each([
+    [900, 'Too many attempts. Nothing was deleted. Try again in 15 minutes.'],
+    [120, 'Too many attempts. Nothing was deleted. Try again in 2 minutes.'],
+  ])('FR-ACC-08: too many attempts: the screen says how long the server asks to wait (%i s), and that nothing was deleted', async (seconds, words) => {
+    // An audit of 2026-12-09: the wait was a fixed "quarter of an hour", whatever the server said, and "wrong
+    // passwords" also for a limit that has nothing to do with passwords.
+    givenDeletionAnswers(() => problem(429, 'rate_limited', {}, { 'Retry-After': String(seconds) }));
     const { app, region } = await open();
     await fillIn(app, region);
 
     await app.user.click(deleteButton(region));
 
-    expect(await within(region).findByRole('alert')).toHaveTextContent('Too many wrong passwords. Nothing was deleted. Wait a quarter of an hour and try again.');
+    expect(await within(region).findByRole('alert')).toHaveTextContent(words);
     expect(app.services.session.status()).toBe('signedIn');
+    // The password does not stay in the field after any answer.
+    expect(within(region).getByLabelText('Your password')).toHaveValue('');
   });
 
   it('FR-ACC-08: without an answer the screen does not claim either way', async () => {
@@ -187,6 +194,29 @@ describe('deleting the account', () => {
     expect(await within(region).findByRole('alert')).toHaveTextContent('No answer from the server. Your account may or may not be deleted. Load the page again to find out.');
     // Nothing is forgotten on a guess.
     expect(app.services.session.status()).toBe('signedIn');
+    expect(within(region).getByLabelText('Your password')).toHaveValue('');
+  });
+
+  it.each([502, 503, 504])('FR-ACC-08: an answer %i of something between the app and the server does not claim either way', async (status) => {
+    // An audit of 2026-12-09: a proxy that gave up waiting says nothing about what the server did meanwhile.
+    givenDeletionAnswers(() => new HttpResponse('<html><body>Gateway</body></html>', { status, headers: { 'Content-Type': 'text/html' } }));
+    const { app, region } = await open();
+    await fillIn(app, region);
+
+    await app.user.click(deleteButton(region));
+
+    expect(await within(region).findByRole('alert')).toHaveTextContent('No answer from the server. Your account may or may not be deleted. Load the page again to find out.');
+    expect(app.services.session.status()).toBe('signedIn');
+  });
+
+  it('FR-ACC-08: a 500 that is not the server’s own word does not claim either way', async () => {
+    givenDeletionAnswers(() => new HttpResponse('<html><body>Error</body></html>', { status: 500, headers: { 'Content-Type': 'text/html' } }));
+    const { app, region } = await open();
+    await fillIn(app, region);
+
+    await app.user.click(deleteButton(region));
+
+    expect(await within(region).findByRole('alert')).toHaveTextContent('No answer from the server. Your account may or may not be deleted. Load the page again to find out.');
   });
 
   it('FR-ACC-08: an error of the server says that nothing was deleted', async () => {
@@ -227,6 +257,83 @@ describe('deleting the account', () => {
     expect(JSON.stringify({ ...localStorage })).not.toContain('a-password-nobody-should-find');
     expect(JSON.stringify({ ...sessionStorage })).not.toContain('a-password-nobody-should-find');
     expect(document.body.innerHTML).not.toContain('a-password-nobody-should-find');
+  });
+
+  it('NFR-03: when somebody else signed in in another tab meanwhile, the answer does not end their session', async () => {
+    // An audit of 2026-12-09. All tabs share one refresh cookie: while the deletion is on its way, Bob logs in in
+    // another tab, and this tab's next token is his.
+    const BOB = '0193a000-0000-7000-8000-00000000b0b0';
+    const me = member();
+    const tokens = (userId: string) => ({ accessToken: tokenFor(userId), tokenType: 'Bearer', expiresIn: 900 });
+    let release: (response: Response) => void = () => undefined;
+    const { asked } = givenDeletionAnswers(() => new Promise<Response>((resolve) => (release = resolve)));
+    localStorage.setItem(`smoke-detector.last-product.${me.id}`, 'cigarette');
+    const { app, region } = await open(me);
+    server.use(http.post(`${BASE}/auth/refresh`, () => HttpResponse.json(tokens(me.id))));
+    await app.services.session.refresh();
+    await fillIn(app, region);
+    await app.user.click(deleteButton(region));
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    expect(asked[0]?.authorization).toBe(`Bearer ${tokenFor(me.id)}`);
+
+    server.use(http.post(`${BASE}/auth/refresh`, () => HttpResponse.json(tokens(BOB))));
+    await app.services.session.refresh();
+    release(new HttpResponse(null, { status: 204 }));
+
+    // Her account is deleted and her keys are gone from the device. His session is his.
+    await waitFor(() => {
+      expect(Object.keys(localStorage).filter((key) => key.includes(me.id))).toEqual([]);
+    });
+    expect(app.services.session.status()).toBe('signedIn');
+    expect(app.services.session.userId()).toBe(BOB);
+    expect(app.services.session.accessToken()).toBe(tokenFor(BOB));
+  });
+
+  it('NFR-03: a logbook that another tab holds open is let go and removed all the same', async () => {
+    // An audit of 2026-12-09: the other tab's connection kept the database, and the deleted account's logs, on the
+    // device for as long as that tab lived.
+    givenDeletionAnswers(() => new HttpResponse(null, { status: 204 }));
+    const me = member();
+    const otherTab = await openLogbookDatabase(logbookDatabaseName(me.id));
+    const { app, region } = await open(me);
+    await fillIn(app, region);
+
+    await app.user.click(deleteButton(region));
+
+    await screen.findByRole('heading', { level: 1, name: 'Log in' });
+    await waitFor(async () => {
+      expect((await indexedDB.databases()).map((database) => database.name)).not.toContain(logbookDatabaseName(me.id));
+    });
+    // The other tab's connection was closed for it: it cannot write into a database that is going away.
+    expect(() => otherTab.transaction('outbox')).toThrow();
+  });
+
+  it('NFR-09: the word about the deletion comes into a region that was there before it, so that it is read out', async () => {
+    givenDeletionAnswers(() => new HttpResponse(null, { status: 204 }));
+    const { app, region } = await open();
+    await fillIn(app, region);
+    const seen: string[] = [];
+    // What the status regions of the login screen held, at each change of the page.
+    const watch = new MutationObserver(() => {
+      if (document.querySelector('h1')?.textContent === 'Log in') {
+        seen.push([...document.querySelectorAll('[role="status"]')].map((status) => status.textContent ?? '').join('|'));
+      }
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+
+    await app.user.click(deleteButton(region));
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Your account and everything stored about you is deleted.');
+    });
+    watch.disconnect();
+
+    // First an empty region on the login screen, then the word in it: a region that arrives filled is passed over
+    // by several screen readers.
+    const first = seen.findIndex((text) => text.includes('is deleted.'));
+    expect(first).toBeGreaterThan(0);
+    expect(seen.slice(0, first).every((text) => text === '')).toBe(true);
   });
 
   it('FR-ACC-09: in German', async () => {
