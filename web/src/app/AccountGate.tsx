@@ -8,6 +8,7 @@ import { Alert } from '@/ui/Notice';
 import { LoadingPage, Page } from '@/ui/Page';
 
 import { AccountContext, useServices, type Account, type Me } from './context';
+import { homeOf, useInvites } from './invite';
 import { explain } from './problems';
 
 // The door to the signed-in area (HLD §6.2 "The account gate"): loads the account (`GET /me`) once, speaks its
@@ -112,6 +113,7 @@ export function AccountGate() {
 function InLanguageOf({ me, setMe }: Account) {
   const { i18n: outer } = useTranslation();
   const { pathname } = useLocation();
+  const invites = useInvites();
   const language: Language = me.locale;
   const i18n = useMemo(() => createI18n(language), [language]);
   const shellLanguage = outer.language;
@@ -126,11 +128,12 @@ function InLanguageOf({ me, setMe }: Account) {
     };
   }, [language, shellLanguage]);
 
+  // The plan comes first, also before an invite link is answered: that one waits in memory (HLD §6.2).
   if (!me.onboardingComplete && pathname !== '/onboarding') {
     return <Navigate to="/onboarding" replace />;
   }
   if (me.onboardingComplete && pathname === '/onboarding') {
-    return <Navigate to="/" replace />;
+    return <Navigate to={homeOf(invites)} replace />;
   }
 
   return (

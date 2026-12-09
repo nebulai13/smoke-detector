@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router';
 
 import { useAccount, useServices } from '@/app/context';
 import { useBusy, useFocusFirstInvalid } from '@/app/hooks';
+import { homeOf, useInvites } from '@/app/invite';
 import { checkPlan, type GoalMode, type PlanForm, type TaperSpeed } from '@/app/plan';
 import { explain, without, type FieldErrors } from '@/app/problems';
 import { PRODUCTS } from '@/app/products';
@@ -23,6 +24,8 @@ export function OnboardingScreen() {
   const { api, session } = useServices();
   const { setMe } = useAccount();
   const navigate = useNavigate();
+  // An invite link that was opened before the plan existed is answered now, on the friends screen.
+  const invites = useInvites();
   const [form, setForm] = useState<PlanForm>(START);
   const [fields, setFields] = useState<FieldErrors>({});
   const [message, setMessage] = useState<string | null>(null);
@@ -46,7 +49,7 @@ export function OnboardingScreen() {
       try {
         const me = await api.PUT('/me/plan', { body: outcome.request });
         setMe(me);
-        await navigate('/', { replace: true });
+        await navigate(homeOf(invites), { replace: true });
       } catch (error) {
         const explained = explain(error, t, ['startingBaseline', 'target']);
         setFields(explained.fields);

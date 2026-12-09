@@ -4,6 +4,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
 
 import { createI18n, type Language } from '@/i18n';
 import { DashboardScreen } from '@/screens/DashboardScreen';
+import { FriendsScreen } from '@/screens/FriendsScreen';
 import { ForgotPasswordScreen } from '@/screens/ForgotPasswordScreen';
 import { LoginScreen } from '@/screens/LoginScreen';
 import { NotFoundScreen } from '@/screens/NotFoundScreen';
@@ -17,6 +18,8 @@ import { LoadingPage, Page } from '@/ui/Page';
 
 import { AccountGate } from './AccountGate';
 import { LinkTokenContext, ServicesContext, useServices, type HeldLinkToken } from './context';
+import { codeOfHash, homeOf, InviteContext, useInvites, type HeldInvite, type Invites } from './invite';
+import { MainLayout } from './MainLayout';
 import { explain } from './problems';
 import type { Services } from './services';
 
@@ -41,7 +44,9 @@ export function AppShell({ services, language }: AppShellProps) {
     <I18nextProvider i18n={i18n}>
       <ServicesContext.Provider value={services}>
         <LinkTokenGate>
-          <Start />
+          <InviteLinkGate>
+            <Start />
+          </InviteLinkGate>
         </LinkTokenGate>
       </ServicesContext.Provider>
     </I18nextProvider>
@@ -85,6 +90,47 @@ function LinkTokenGate({ children }: { children: ReactNode }) {
   }
 
   return <LinkTokenContext.Provider value={held}>{children}</LinkTokenContext.Provider>;
+}
+
+/**
+ * Takes the code of an invite link (`/invite#<code>`, FR-FRND-01) out of the address and holds it in memory until the
+ * friends screen sends it (`useInvites`). The address becomes `/friends`, replaced and not pushed: a reload or the
+ * back button does not send the request again, and the code is not in the history. Signed out, the guards lead on
+ * to the login, which says why, and after the login to the friends screen (HLD §6.2 "The invite link").
+ */
+function InviteLinkGate({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [held, setHeld] = useState<HeldInvite | null>(null);
+  const heldNow = useRef<HeldInvite | null>(null);
+  const atInvite = location.pathname === '/invite';
+
+  useEffect(() => {
+    if (atInvite) {
+      const invite = { code: codeOfHash(location.hash) };
+      heldNow.current = invite;
+      setHeld(invite);
+      void navigate('/friends', { replace: true });
+    }
+  }, [atInvite, location.hash, navigate]);
+
+  const take = useCallback(() => {
+    const invite = heldNow.current;
+    heldNow.current = null;
+    if (invite !== null) {
+      setHeld(null);
+    }
+
+    return invite;
+  }, []);
+  const invites = useMemo<Invites>(() => ({ held, take }), [held, take]);
+
+  if (atInvite) {
+    return <LoadingPage text={t('common.loading')} />;
+  }
+
+  return <InviteContext.Provider value={invites}>{children}</InviteContext.Provider>;
 }
 
 type StartState = { state: 'restoring' } | { state: 'failed'; error: unknown } | { state: 'ready' };
@@ -156,14 +202,20 @@ function useSignedIn(): boolean {
 /** The routes and their guards. Follows the session: a session that ends while the app is open leads to the login. */
 function AppRoutes() {
   const signedIn = useSignedIn();
+  const invites = useInvites();
   const forUsers = (screen: ReactNode) => (signedIn ? screen : <Navigate to="/login" replace />);
-  const forGuests = (screen: ReactNode) => (signedIn ? <Navigate to="/" replace /> : screen);
+  // An invite link that waits is answered right after the login (the account gate puts the onboarding first).
+  const forGuests = (screen: ReactNode) => (signedIn ? <Navigate to={homeOf(invites)} replace /> : screen);
 
   return (
     <Routes>
       {/* The signed-in area: the account is loaded once for all of it (AccountGate). */}
       <Route element={forUsers(<AccountGate />)}>
-        <Route path="/" element={<DashboardScreen />} />
+        {/* The screens of the main navigation; the onboarding has none. */}
+        <Route element={<MainLayout />}>
+          <Route path="/" element={<DashboardScreen />} />
+          <Route path="/friends" element={<FriendsScreen />} />
+        </Route>
         <Route path="/onboarding" element={<OnboardingScreen />} />
       </Route>
       <Route path="/login" element={forGuests(<LoginScreen />)} />

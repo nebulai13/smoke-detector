@@ -178,6 +178,37 @@ export function explain(error: unknown, t: T, fields: readonly FieldName[] = [])
   return { message: t('problem.unexpected'), fields: {} };
 }
 
+/**
+ * The words for an error of a request of the friends screen (FR-FRND-01 to FR-FRND-04): its own problem types, and
+ * `explain()` for everything else. `name` is the person the request was about, when there is one.
+ */
+export function explainFriends(error: unknown, t: T, name = ''): string {
+  if (error instanceof ApiProblem) {
+    switch (error.type) {
+      case 'invite_not_found':
+        return t('friends.problem.inviteNotFound');
+      case 'own_invite':
+        return t('friends.problem.ownInvite');
+      case 'already_friends':
+        return t('friends.problem.alreadyFriends');
+      case 'friend_limit_reached':
+        return t('friends.problem.limit');
+      case 'friend_not_found':
+        return t('friends.problem.friendGone', { name });
+      case 'friend_request_not_found':
+        return t('friends.problem.requestGone');
+      case 'block_not_found':
+        return t('friends.problem.blockGone', { name });
+    }
+  }
+
+  return explain(error, t).message ?? t('problem.unexpected');
+}
+
+/** Whether an error says that the lists of the friends screen are out of date (somebody else changed them). */
+export const isStaleFriends = (error: unknown): boolean =>
+  isProblem(error, 'friend_not_found') || isProblem(error, 'friend_request_not_found') || isProblem(error, 'block_not_found');
+
 /** Whether a 422 says that a consent text changed since the page was loaded (LEG-03). */
 export function isOutdatedConsent(error: unknown): boolean {
   return (
