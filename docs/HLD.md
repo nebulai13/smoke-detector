@@ -1939,6 +1939,14 @@ TypeScript in `web/src/core/`, no React in it:
   user (the `sub` of the JWT, read without checking it) is not sent (`WrongAccountError`). It is checked where
   the token is attached, so a token renewed in the middle of a sync is checked too. A token that cannot be
   read stops nothing.
+- **The account last signed in here** (FR-LOG-02, NFR-03; decided by the owner on 2026-12-08; `app/lastAccount.ts`):
+  its id and nothing else, in `localStorage` under `smoke-detector.last-account`, for the start without a
+  connection (§6.2 "Starting without a connection"). The account gate writes it whenever a signed-in start knows the
+  account, so another account that signs in replaces it. One listener on the session, installed once by
+  `createServices`, removes it whenever the status becomes `signedOut`: a logout here (`logOutHere`), a logout owed
+  by another tab, a "signed out" answer of the server at a start or a renewal, a logout still owed at the start, and
+  `Session.end()` (the account was deleted, the password was reset). A start without a connection leaves the status
+  `unknown` and keeps it. The session module is not changed for it.
 - **Tabs take turns** (Web Locks): a sync of one tab waits for the sync of another, so an old item cannot
   reach the server after its correction. Reading a batch and marking it as sent is one database
   transaction, so a log that is deleted at the very moment it goes out gets its deletion queued. A log
@@ -1968,14 +1976,60 @@ in slices, each with its tests first:
 **The shell.** `AppShell` takes the services (session and API, `createServices`) and the language. It lives
 under a router of `react-router`: `BrowserRouter` in the browser (`App.tsx`), `MemoryRouter` in the tests.
 First it takes the token of a mail link out of the address bar ("Mail links" below). Then it restores the
-session from the refresh cookie. Meanwhile it shows only "Loading". Without a connection (or with a 5xx) it
-says so and offers "Try again". Then it shows the routes and follows `session.onChange`: a session that ends
+session from the refresh cookie. Meanwhile it shows only "Loading". Without a connection and with an account
+remembered on this device it shows the offline start ("Starting without a connection" below); otherwise, without a
+connection (or with a 5xx) it says so and offers "Try again". Then it shows the routes and follows `session.onChange`: a session that ends
 in this tab (logout, a refused renewal) leads to the login at once. A session that ends in another tab or on
 another device is noticed here at the next request that needs it (its renewal is refused). The exception is
 a logout that is still owed to the server (§6.1): the flag in `localStorage` signs the other tabs out at
 once. It sets `document.documentElement.lang`. The browser's language is German when a German locale comes
 before an English one in `navigator.languages`, English otherwise. Until the script has run, `index.html`
 says `lang="en"`: its only words then are the title "Smoke Detector", which is English in both languages.
+
+**Starting without a connection** (FR-LOG-02, NFR-03; decided by the owner on 2026-12-08 in exactly this narrow
+form; `app/offline-start.test.tsx`). When `session.restore()` fails for lack of a connection (`NetworkError`) and the
+device remembers the account last signed in here (§6.1 "The account last signed in here"), the shell shows
+`OfflineStartScreen` instead of "cannot start". A logout that is still owed never gets there: `restore()` answers
+`signedOut` then, and the login comes. Without a remembered account nothing changes: "cannot start" with "Try again".
+Nor at the pages of the mail links (`/verify-email`, `/reset-password`; decided after the audit of 2026-12-09): their
+token is held for the page it came with, and the offline start, which leads to the app's start afterwards, would
+swallow it. There it is "cannot start" with "Try again", and the retry reaches the page of the link.
+
+- *What it shows*: the heading "No connection" ("Keine Verbindung"), "You can log now. It is sent when the connection
+  is back.", a select "What do you log?" ("Was trägst du ein?") with the products of the contract (`PRODUCTS` of
+  `app/products.ts`, `ui/Choice` `SelectField`), set to the first of them (cigarette), one button "+1 <chosen
+  product>", and "Try again". It names no product of the account: not the one logged last on this device (it says
+  what somebody smokes; changed after the audit of 2026-12-09), and the choice is not remembered anywhere. After a
+  log of this visit: "Logged in this visit: 1. It waits on this device." (2 and more: "They wait"), as a live
+  status, with "Undo" for the last log of this visit. Nothing else: no name, no menu, no count of the day, no
+  history, and not how many logs waited before. Undo takes back only the logs of this visit, with `Logbook.remove`:
+  a log that never went out is dropped from the outbox; one that went out already (sent by the app in another tab,
+  say) gets a deletion queued in its place, which the account's next sync sends. The words are in the browser's
+  language.
+- *Where the logs go*: into that account's logbook (`services.logbookFor(id)`, `Logbook.log`). This screen sends
+  nothing.
+- *Trying again*: "Try again" and the browser's `online` event run `restore()` again; meanwhile the screen stays, with
+  "Try again" busy, and the logs of this visit stay counted. Signed in (any account): the app opens at its start
+  (`/`, replacing the address), whatever address the offline screen was opened at, because the waiting logs are sent
+  when the app's start screen (the dashboard) opens; opened at another address they would wait. Signed in as the same
+  account: its dashboard sends the logs. Signed in as another account: their app, the remembered account becomes theirs, and the
+  offline logs stay in the first account's logbook: they are never sent with another token, because the API a
+  logbook sends with is bound to its account (§6.1, `WrongAccountError`). Signed out: the login, the remembered account
+  removed, the logs kept in that account's logbook until it signs in here again. Still no connection: the screen
+  stays with its count, "Try again" usable again, and says "Still no connection." ("Immer noch keine Verbindung.") in
+  a live status. Any other failure: "cannot start".
+
+*Known limits.*
+
+- Whoever opens the browser without a connection can add a log to that account (and undo it in that visit); they
+  can read nothing of it. The owner of the account sees it after the next sync and can delete it like any log, while
+  its day is inside the grace period (48 hours after the day's local midnight, FR-LOG-03).
+- The screen names no product of the account, but that it is shown at all tells whoever has the browser that
+  somebody was signed in here and never signed out.
+- Logs made offline stay in this browser, unsent, when the account's session ended on the server, when the account
+  was deleted on another device, or when somebody else signed in here afterwards: until that account signs in here
+  again or the browser's data is cleared (for a deleted account: for good, since it can never sign in again).
+- The account's language is not known without a connection: the screen speaks the browser's.
 
 **Routes and guards.**
 
@@ -2983,9 +3037,6 @@ light and of dark mode, one per colour scheme.
 
 - A hint "an update is available", or an automatic reload, to take a new version at once (today an open page
   gets the new version at its next navigation or reload).
-- Starting the app without a connection: opening offline loads the app, but the shell restores the session
-  from the server first (§6.2, "The shell"); without a connection it says so and offers "Try again". Logging
-  after a start without a connection needs the shell to start from what the device knows.
 - Artwork for the icons (see above), and an `apple-touch-icon`.
 
 ---

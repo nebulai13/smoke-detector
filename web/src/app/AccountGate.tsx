@@ -10,6 +10,7 @@ import { LoadingPage, Page } from '@/ui/Page';
 
 import { AccountContext, useServices, type Account, type Me } from './context';
 import { homeOf, useInvites } from './invite';
+import { rememberLastAccount } from './lastAccount';
 import { explain } from './problems';
 
 // The door to the signed-in area (HLD §6.2 "The account gate"): loads the account (`GET /me`) once, speaks its
@@ -137,6 +138,12 @@ function InLanguageOf({ me, setMe }: Account) {
   useEffect(() => {
     void registerAtStart(apiFor(me.id), me.id);
   }, [apiFor, me.id]);
+
+  // The device remembers whose it was, for a start without a connection (HLD §6.2 "Starting without a connection"):
+  // the id only. Another account signed in here replaces it; the end of the session removes it (`lastAccount.ts`).
+  useEffect(() => {
+    rememberLastAccount(me.id);
+  }, [me.id]);
 
   // The plan comes first, also before an invite link is answered: that one waits in memory (HLD §6.2).
   if (!me.onboardingComplete && pathname !== '/onboarding') {

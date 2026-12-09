@@ -69,6 +69,15 @@ export const en = {
   start: {
     failedTitle: 'Smoke Detector cannot start',
   },
+  // Starting without a connection, for the account last signed in here (HLD §6.2): nothing of the account is shown.
+  offline: {
+    title: 'No connection',
+    about: 'You can log now. It is sent when the connection is back.',
+    logged_one: 'Logged in this visit: {{count}}. It waits on this device.',
+    logged_other: 'Logged in this visit: {{count}}. They wait on this device.',
+    product: 'What do you log?',
+    stillOffline: 'Still no connection.',
+  },
   account: {
     logOut: 'Log out',
   },

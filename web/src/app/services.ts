@@ -4,6 +4,8 @@ import { deleteDB } from 'idb';
 import { createLogbook, logbookDatabaseName, openLogbookDatabase, type Logbook, type LogbookDatabase } from '@/core/logging/logbook';
 import { createSession, type Session } from '@/core/session/session';
 
+import { forgetWhenSignedOut } from './lastAccount';
+
 /** What the screens work with: the session and the typed API, sharing one session, and the logbook of each user. */
 export interface Services {
   session: Session;
@@ -63,6 +65,8 @@ const withoutWebLocks = (): boolean => typeof navigator === 'undefined' || !('lo
 export function createServices(options: ServicesOptions = {}): Services {
   const where = options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl };
   const session = createSession(where);
+  // The one place that forgets the account last signed in here: every end of the session (`lastAccount.ts`).
+  forgetWhenSignedOut(session);
   const api = createApi({ ...where, session });
   const apis = new Map<string, Api>();
   const logbooks = new Map<string, Promise<Logbook>>();
