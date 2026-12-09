@@ -15,8 +15,8 @@ import { LoadedRegion } from './LoadedRegion';
 
 // The notifications (FR-NOTIF-03, FR-ACC-09): a switch for every kind, the time of the daily reminder and the quiet
 // hours. `PUT /me/notification-settings` replaces all of them, so all are sent, and the screen then shows what the
-// server answered. This browser gets no notifications yet (Web Push is not built): the screen says so, and the
-// choices are kept on the server for the apps and for later.
+// server answered. The choices hold for every device of the account; whether this browser gets notifications at all
+// is the region after this one (`PushSection.tsx`).
 
 type Kind = 'checkInReminder' | 'streakAtRisk' | 'duels' | 'leagues' | 'reactions' | 'nudges' | 'badges';
 
@@ -108,7 +108,6 @@ function NotificationForm({ settings }: { settings: NotificationSettings }) {
         </Alert>
       )}
       <form ref={form} className="settings-form" noValidate onSubmit={(event) => void submit(event)}>
-        <p className="settings-note">{t('settings.notifications.notInBrowser')}</p>
         {KINDS.map((kind) => (
           <div key={kind} className="settings-switch">
             <Checkbox

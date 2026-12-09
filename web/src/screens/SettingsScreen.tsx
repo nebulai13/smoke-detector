@@ -9,12 +9,13 @@ import { DeleteSection } from './settings/DeleteSection';
 import { NotificationSection } from './settings/NotificationSection';
 import { PrivacySection } from './settings/PrivacySection';
 import { ProfileSection } from './settings/ProfileSection';
+import { PushSection } from './settings/PushSection';
 
-// The settings screen (FR-ACC-07, FR-ACC-09, FR-GAME-09, FR-SOC-01, FR-NOTIF-03; HLD §6.2 "The settings screen"):
-// the profile, what friends see, the notifications, the export of the user's data and deleting the account
-// (FR-ACC-08). Every region is saved by itself, one request at a time, and says what the server answered: nothing is
-// shown as saved that the server did not take. The two that need a load are loaded each by itself, so that one that
-// fails does not take the other away. Web Push is not here yet (HLD "Not built yet"): no button stands in for it.
+// The settings screen (FR-ACC-07, FR-ACC-09, FR-GAME-09, FR-SOC-01, FR-NOTIF-01, FR-NOTIF-03; HLD §6.2 "The settings
+// screen"): the profile, what friends see, the notifications, the notifications in this browser (Web Push), the
+// export of the user's data and deleting the account (FR-ACC-08). Every region is saved by itself, one request at a
+// time, and says what the server answered: nothing is shown as saved that the server did not take. The three that
+// need a load are loaded each by itself, so that one that fails does not take the others away.
 
 export function SettingsScreen() {
   const { t } = useTranslation();
@@ -29,6 +30,7 @@ export function SettingsScreen() {
       <ProfileSection />
       <PrivacySection loaded={friends} />
       <NotificationSection loaded={notifications} />
+      <PushSection />
       <DataSection />
       <DeleteSection />
     </Page>

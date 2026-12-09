@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExt
 import { I18nextProvider, useTranslation } from 'react-i18next';
 import { Navigate, Outlet, useLocation } from 'react-router';
 
+import { registerAtStart } from '@/core/push/webPush';
 import { createI18n, type Language } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { Alert } from '@/ui/Notice';
@@ -112,6 +113,7 @@ export function AccountGate() {
 /** The signed-in area in the account's language (not the browser's), with the plan as the guard. */
 function InLanguageOf({ me, setMe }: Account) {
   const { i18n: outer } = useTranslation();
+  const { apiFor } = useServices();
   const { pathname } = useLocation();
   const invites = useInvites();
   const language: Language = me.locale;
@@ -127,6 +129,13 @@ function InLanguageOf({ me, setMe }: Account) {
       document.documentElement.lang = shellLanguage;
     };
   }, [language, shellLanguage]);
+
+  // A push subscription this browser has is registered for whoever is signed in now (HLD §6.2 "Notifications in this
+  // browser"): a subscription that changed, or a browser somebody else used before, reaches the server without the
+  // settings being opened. Nothing is asked of the browser, and a browser without a subscription asks nothing.
+  useEffect(() => {
+    void registerAtStart(apiFor(me.id));
+  }, [apiFor, me.id]);
 
   // The plan comes first, also before an invite link is answered: that one waits in memory (HLD §6.2).
   if (!me.onboardingComplete && pathname !== '/onboarding') {

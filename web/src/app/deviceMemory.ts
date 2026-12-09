@@ -1,3 +1,5 @@
+import { leaveOnLogout } from '@/core/push/webPush';
+
 import { forgetProduct } from './products';
 import type { Services } from './services';
 import { forgetShownBadges } from './shownBadges';
@@ -11,6 +13,10 @@ import { forgetShownBadges } from './shownBadges';
 // A session that ends by itself (a refused renewal) or a logout in another tab does not run it, so then the keys stay
 // until the next logout of that account here (HLD §6.2, "Known limits"). The session module is deliberately not
 // changed for it.
+//
+// The device id of Web Push (`smoke-detector.device-id`, `core/push/webPush.ts`) is not the account's: it names this
+// installation of the app, so neither function here removes it. A logout removes the device from the server instead
+// (`logOutHere`), and the next account that turns notifications on registers the same id for itself.
 
 /** Forgets what this device keeps in `localStorage` for this account. Never throws. */
 export function forgetAccountOnDevice(userId: string): void {
@@ -19,11 +25,14 @@ export function forgetAccountOnDevice(userId: string): void {
 }
 
 /**
- * Logs out in this tab: empties the account's logbook (nothing of it waits on the device), forgets its keys and ends
- * the session. A logbook that cannot be opened (a browser that keeps no data) holds nothing to empty: it does not stop
- * the logout.
+ * Logs out in this tab. First, while the token is still good: when this browser has a push subscription, the device
+ * is removed from the server and the subscription ends (FR-NOTIF-01; nobody gets the notifications of who was here
+ * before); a browser without one asks nothing about devices, and a failure there never stops the logout. Then it
+ * empties the account's logbook (nothing of it waits on the device), forgets its keys and ends the session. A logbook
+ * that cannot be opened (a browser that keeps no data) holds nothing to empty: it does not stop the logout.
  */
-export async function logOutHere(services: Pick<Services, 'session' | 'logbookFor'>, userId: string): Promise<void> {
+export async function logOutHere(services: Pick<Services, 'session' | 'logbookFor' | 'apiFor'>, userId: string): Promise<void> {
+  await leaveOnLogout(services.apiFor(userId));
   try {
     await (await services.logbookFor(userId)).clear();
   } catch {
