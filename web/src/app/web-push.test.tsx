@@ -178,13 +178,23 @@ describe('notifications in the browser', () => {
 
   it('FR-NOTIF-01: turning them on asks for the permission, subscribes with the server’s key and registers the device', async () => {
     const calls = givenABrowserWithPush();
-    const seen = givenTheServer();
+    let ownerWhenRegistered: string | null = 'not asked';
+    const seen = givenTheServer({
+      register: () => {
+        ownerWhenRegistered = localStorage.getItem(PUSH_ACCOUNT_KEY);
+
+        return new HttpResponse(null, { status: 204 });
+      },
+    });
     const { app, region } = await openSettings();
 
     await app.user.click(within(region).getByRole('button', { name: 'Turn on notifications in this browser' }));
 
     expect(await within(region).findByText('Notifications are on in this browser.')).toBeInTheDocument();
     expect(calls.asked).toBe(1);
+    // Whose choice it is, is written down before the server is asked (an audit of 2026-12-09): a start of the app in
+    // another tab in that moment would otherwise find a subscription of nobody and end it.
+    expect(ownerWhenRegistered).toBe(ME);
     // Every push shows a notification (a browser asks for that promise), with the 65 bytes of the server's key.
     expect(calls.subscribedWith).toHaveLength(1);
     expect(calls.subscribedWith[0]?.userVisibleOnly).toBe(true);
@@ -234,8 +244,9 @@ describe('notifications in the browser', () => {
     await app.user.click(within(region).getByRole('button', { name: 'Turn on notifications in this browser' }));
 
     expect(await within(region).findByRole('alert')).toBeInTheDocument();
-    // No subscription is left that the server knows nothing of.
+    // No subscription is left that the server knows nothing of, and nobody is remembered for it.
     expect(calls.unsubscribed).toBe(1);
+    expect(localStorage.getItem(PUSH_ACCOUNT_KEY)).toBeNull();
     expect(region).toHaveTextContent('Notifications are off in this browser.');
     expect(within(region).getByRole('button', { name: 'Turn on notifications in this browser' })).toBeInTheDocument();
   });
