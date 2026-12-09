@@ -16,7 +16,10 @@ import { forgetShownBadges } from './shownBadges';
 //
 // The device id of Web Push (`smoke-detector.device-id`, `core/push/webPush.ts`) is not the account's: it names this
 // installation of the app, so neither function here removes it. A logout removes the device from the server instead
-// (`logOutHere`), and the next account that turns notifications on registers the same id for itself.
+// (`logOutHere`), and the next account that turns notifications on registers the same id for itself. Whose choice
+// the subscription is (`smoke-detector.push-account`) is not forgotten here either: `core/push/webPush.ts` alone
+// writes and removes it (at a logout in `leaveOnLogout`, at turning off, at a deletion in `endSubscription`, and
+// whenever it ends the subscription).
 
 /** Forgets what this device keeps in `localStorage` for this account. Never throws. */
 export function forgetAccountOnDevice(userId: string): void {
@@ -32,7 +35,7 @@ export function forgetAccountOnDevice(userId: string): void {
  * that cannot be opened (a browser that keeps no data) holds nothing to empty: it does not stop the logout.
  */
 export async function logOutHere(services: Pick<Services, 'session' | 'logbookFor' | 'apiFor'>, userId: string): Promise<void> {
-  await leaveOnLogout(services.apiFor(userId));
+  await leaveOnLogout(services.apiFor(userId), userId);
   try {
     await (await services.logbookFor(userId)).clear();
   } catch {

@@ -600,6 +600,8 @@ export const de: Messages = {
       title: 'Mitteilungen in diesem Browser',
       about: 'Welche Mitteilungen du bekommst, wählst du unter „Benachrichtigungen“.',
       unsupported: 'Dieser Browser kann keine Mitteilungen der App zeigen.',
+      notReady: 'Mitteilungen lassen sich noch nicht einrichten: Diese Seite ist dafür noch nicht bereit. Versuch es gleich noch einmal.',
+      notRegistered: 'Dem Server konnte nicht gesagt werden, dass Mitteilungen in diesem Browser an sind, darum kommen sie vielleicht nicht an. Die App versucht es beim nächsten Start noch einmal.',
       noKey: 'Mitteilungen im Browser sind auf diesem Server nicht eingerichtet.',
       denied: 'Der Browser erlaubt dieser Seite keine Mitteilungen. Das kannst du in den Einstellungen des Browsers für diese Seite ändern.',
       off: 'Mitteilungen sind in diesem Browser aus.',

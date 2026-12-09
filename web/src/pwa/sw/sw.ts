@@ -26,7 +26,7 @@
 // one that cannot be read (push.ts says why); a tap closes it and brings a window of the app to the front at the
 // screen the message's type belongs to, or opens one.
 
-import { notificationOf, targetOf } from '../push';
+import { APP_NAME, notificationOf, targetOf } from '../push';
 import { routeOf } from '../strategy';
 import { activate, answer, install, newMemory, type WorkerWorld } from '../worker';
 
@@ -132,7 +132,13 @@ self.addEventListener('push', (event) => {
     // Unreadable: shown all the same, with the app's name.
   }
   const shown = notificationOf(text);
-  event.waitUntil(self.registration.showNotification(shown.title, { ...shown.options, icon: new URL(ICON, self.registration.scope).href }));
+  const icon = new URL(ICON, self.registration.scope).href;
+  // A push must show something: when the browser refuses this notification, once more with only the app's name.
+  event.waitUntil(
+    self.registration
+      .showNotification(shown.title, { ...shown.options, icon })
+      .catch(() => self.registration.showNotification(APP_NAME, { icon })),
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {

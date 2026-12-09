@@ -130,11 +130,12 @@ function InLanguageOf({ me, setMe }: Account) {
     };
   }, [language, shellLanguage]);
 
-  // A push subscription this browser has is registered for whoever is signed in now (HLD §6.2 "Notifications in this
-  // browser"): a subscription that changed, or a browser somebody else used before, reaches the server without the
-  // settings being opened. Nothing is asked of the browser, and a browser without a subscription asks nothing.
+  // The push subscription this browser has (HLD §6.2 "Notifications in this browser"): the account's own is
+  // registered again, so that a subscription that changed reaches the server without the settings being opened; one
+  // that somebody else (or nobody remembered) turned on here is ended, never taken over. Nothing is asked of the
+  // browser, and a browser without a subscription asks nothing. A logout overtakes it (`core/push/webPush.ts`).
   useEffect(() => {
-    void registerAtStart(apiFor(me.id));
+    void registerAtStart(apiFor(me.id), me.id);
   }, [apiFor, me.id]);
 
   // The plan comes first, also before an invite link is answered: that one waits in memory (HLD §6.2).

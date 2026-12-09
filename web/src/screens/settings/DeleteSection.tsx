@@ -5,7 +5,7 @@ import { LoginNoteContext, useAccount, useServices } from '@/app/context';
 import { forgetAccountOnDevice } from '@/app/deviceMemory';
 import { useBusy, useFocusFirstInvalid } from '@/app/hooks';
 import { ApiProblem, explain, isProblem, minutesToWait, NetworkError } from '@/app/problems';
-import { endSubscription } from '@/core/push/webPush';
+import { endSubscription, forgetPushAccount } from '@/core/push/webPush';
 import { Button } from '@/ui/Button';
 import { Checkbox } from '@/ui/Checkbox';
 import { Alert } from '@/ui/Notice';
@@ -110,11 +110,15 @@ export function DeleteSection() {
       // deletion is left for a login screen they would see later.
       const owner = session.userId();
       if (owner !== null && owner !== me.id) {
+        // The deleted account is not remembered as the owner of the subscription any more: whoever is signed in
+        // now ends it at their next start, unless it is theirs.
+        forgetPushAccount(me.id);
+
         return;
       }
       // The server deleted the account's devices with it: only this browser's push subscription ends (no request).
-      // Not when somebody else is signed in here now: the subscription may be registered for them.
-      void endSubscription();
+      // Not when somebody else is signed in here now, or the subscription is somebody else's: it may be theirs.
+      void endSubscription(me.id);
       // The word for the login is written now, in the account's language, before the session ends: the guard of the
       // signed-in area then leads to the login, which takes it.
       loginNote.current = { accountDeleted: t('settings.delete.done'), lang: i18n.language };

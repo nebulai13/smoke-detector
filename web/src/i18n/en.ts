@@ -623,6 +623,8 @@ export const en = {
       title: 'Notifications in this browser',
       about: 'Which notifications you get is chosen under “Notifications”.',
       unsupported: 'This browser cannot show notifications of the app.',
+      notReady: 'Notifications cannot be set up yet: this page is not ready for them. Try again in a moment.',
+      notRegistered: 'The server could not be told that notifications are on in this browser, so they may not arrive. The app tries again at the next start.',
       noKey: 'Notifications in the browser are not set up on this server.',
       denied: 'The browser does not allow notifications for this site. You can change that in the browser’s settings for this site.',
       off: 'Notifications are off in this browser.',

@@ -2417,34 +2417,64 @@ every request goes through the API bound to the account (`services.apiFor(me.id)
 
 - *The region* "Notifications in this browser" ("Mitteilungen in diesem Browser"), after "Notifications". Opening it
   asks the browser for nothing (no permission, no subscription). It says one of: "This browser cannot show
-  notifications of the app." (no `Notification`, `navigator.serviceWorker` or `PushManager`, or no service worker of
-  the app after waiting 5 seconds for one, as on the dev server: nothing is asked of the server either);
+  notifications of the app." (no `Notification`, `navigator.serviceWorker` or `PushManager`: nothing is asked of the
+  server either); "Notifications cannot be set up yet: this page is not ready for them. Try again in a moment." with
+  "Try again" (no service worker of the app after waiting 5 seconds for one: a worker that is merely slow, and always
+  the dev server; nothing is asked of the server);
   "Notifications in the browser are not set up on this server." (`GET /devices/web-push-key` answers `null`); "The
   browser does not allow notifications for this site. You can change that in the browser's settings for this site."
   (permission `denied`: the app does not ask again, so there is no button); "Notifications are off in this browser."
   with "Turn on notifications in this browser"; "Notifications are on in this browser." (a subscription and the
-  permission `granted`) with "Turn off notifications in this browser". A key that cannot be loaded says "These
-  settings could not be loaded." with "Try again", like the other regions.
-- *Turning on* asks for the permission, on the button only and as the first thing the click does (some browsers
-  allow the question only right after a click of the user). `denied`: the words above, no button. No answer (the
-  question closed): "The browser's question was not answered, so notifications stay off." `granted`: the push
+  permission `granted`, and the account's own: see "Nobody inherits a subscription") with "Turn off notifications in
+  this browser". A key that cannot be loaded says "These settings could not be loaded." with "Try again", like the
+  other regions.
+- *Turning on* first checks that the server's key has the right shape (65 bytes), so that nobody sees the browser's
+  question for something that then fails; a key of another shape says "Notifications could not be turned on." Then
+  it asks for the permission, on the button only and as the first thing the click does for the browser (some
+  browsers allow the question only right after a click of the user). `denied`: the words above, no button. No answer
+  (the question closed): "The browser's question was not answered, so notifications stay off." `granted`: the push
   manager subscribes with `userVisibleOnly: true` (every push shows a notification) and the server's key as its 65
   bytes, and the subscription is registered with `POST /devices {deviceId, platform: 'web', subscription: {endpoint,
-  keys: {p256dh, auth}}}`. When the server refuses it, the subscription is ended again (none is left that the server
-  knows nothing of) and an alert says "Notifications could not be turned on." with the words of `explain()`.
-- *Turning off* sends `POST /devices/remove {deviceId}`, then ends the subscription. The subscription ends also when
-  the server cannot be told: the browser gets nothing from then on, and the server deletes a device whose push
-  service says it is gone (§4.15).
-- *Registered again.* When the settings open and the browser has a subscription with the permission `granted`, it is
-  registered again for this account in the background (silent on failure); so is it at every start of the signed-in
-  app (`registerAtStart`, in the account gate), without asking for anything and without a request in a browser that
-  has no subscription. Chosen because a subscription the browser renewed, or a browser in which somebody else is now
-  signed in, should reach the server without the user opening the settings: the server moves a device whose endpoint
-  another account registered (§4.15 "Again"), so the account signed in here gets the notifications, not the one
-  before it. One registration per account and subscription in a page: the start and the settings share it, so
-  opening the settings right after the start sends one `POST /devices`. When the browser says which key a
-  subscription was made with and it is not the server's key now, the subscription is made anew first (the permission
-  is given already). A subscription whose permission was taken back (`denied`) is removed and ended at the start.
+  keys: {p256dh, auth}}}`. When the server took it, the device remembers that this account turned it on
+  (`smoke-detector.push-account` = the account's id). When the server refuses it, the subscription is ended again
+  (none is left that the server knows nothing of) and an alert says "Notifications could not be turned on." with the
+  words of `explain()`; not when the request was not sent because the token is somebody else's by now
+  (`WrongAccountError`: somebody else signed in in another tab), nor when the subscription is remembered as somebody
+  else's: it may be theirs by now.
+- *Turning off* forgets the account as the owner (`push-account` removed) and stops what the start and the settings
+  do in the background, sends `POST /devices/remove {deviceId}`, then ends the subscription. The subscription ends
+  also when the server cannot be told: the browser gets nothing from then on, and the server deletes a device whose
+  push service says it is gone (§4.15). It does not end when the removal was not sent because the token is somebody
+  else's by now (`WrongAccountError`), and a subscription remembered as somebody else's is not touched at all. When
+  the browser does not end the subscription (`unsubscribe()` answers `false`), the region says "Notifications could
+  not be turned off."; the account is not remembered any more, so the next start ends the subscription instead of
+  registering it against the user's "off".
+- *Nobody inherits a subscription* (LEG-03; decided after the audit of 2026-12-09, replacing the earlier choice to
+  move a subscription to whoever is signed in). The browser has one subscription for the site, whoever is signed in,
+  and the permission was given by whoever pressed the button. So the device remembers whose choice it was
+  (`push-account`, an id and nothing else). A subscription whose remembered account is not the signed-in account
+  (somebody else's id, or no id at all) is never registered for the signed-in account: at the start of the app and
+  when the settings load it is ended (`unsubscribe()`, the key removed), without a request to the server and without
+  a question, and the settings say "off". Whoever signs in next has allowed nothing: they get no notifications until
+  they press the button, and the browser stops showing the notifications of the one before. Only `core/push/webPush.ts`
+  writes and removes the key: turning on writes it; turning off, the logout (`leaveOnLogout`), the deletion of the
+  account (`endSubscription`, or `forgetPushAccount` when somebody else is signed in by then) and every path that
+  ends the subscription remove it. `forgetAccountOnDevice` does not need to know it.
+- *Registered again.* The account's own subscription with the permission `granted` is registered again at every
+  start of the signed-in app (`registerAtStart`, in the account gate) and when the settings load, without asking for
+  anything and without a request in a browser that has no subscription, so that a subscription the push service
+  renewed reaches the server without the user opening the settings. One registration per account and subscription in
+  a page: the start and the settings share it, so opening the settings right after the start sends one `POST
+  /devices`. When the browser says which key a subscription was made with, the start asks for the server's key, and
+  when it is not the same the subscription is made anew first (the permission is given already). When the settings
+  say "on" and that registration is refused, the region keeps "on" and says "The server could not be told that
+  notifications are on in this browser, so they may not arrive. The app tries again at the next start." with the words
+  of `explain()`. A subscription whose permission was taken back (`denied`) is removed and ended at the start.
+- *Logout, turning off and deleting come first.* Each of them, and ending somebody else's subscription, counts a
+  generation on before anything else (`stopUnderway`). A registration of the start or of the settings that began in
+  an earlier generation, or whose account is not remembered any more, sends nothing: it is checked right before
+  `POST /devices` leaves, also when the server's key arrives only after the logout. A registration already on its way
+  is waited for before the device is removed, so the removal comes after it.
 - *The device id* is made once per installation (`crypto.randomUUID()`) and kept in `localStorage` under
   `smoke-detector.device-id` (in a browser that keeps nothing: one for the page). It names the installation, not the
   user, so neither a logout nor `forgetAccountOnDevice` nor deleting the account removes it.
@@ -2458,10 +2488,16 @@ every request goes through the API bound to the account (`services.apiFor(me.id)
   worker does not handle `pushsubscriptionchange` (it has no token to register with); the next start registers a
   renewed subscription that the browser has. The server deletes the dropped one when its push service says it is
   gone.
-- A second account in the same browser gets the device moved to it at its next start or when it opens the settings
-  (as the server does); between its login and that moment, nothing is sent to it, and the account before had
-  already removed the device at its logout. Only a session that ended without a logout here (a refused renewal, a
-  logout in another tab) leaves the device with the account before until then.
+- A session can end without the device being removed: a renewal that is refused (the session ran out or was ended
+  on the server), and a password reset in this tab. A logout in another tab does remove it: that tab runs the same
+  logout, and the subscription is the browser's, not the tab's. Then the server keeps the device row of the account
+  before until a push to the ended subscription fails with 404 or 410 (§4.15). Until the next start of the app, this
+  browser can still show that account's notifications; from the next start on (whoever signs in, the subscription is
+  not theirs) the subscription is ended and nothing is shown in this browser any more.
+- A logout without a connection: the device cannot be removed, but the subscription is ended all the same, so the
+  browser shows nothing more; the server keeps the device row until a push to it fails with 404 or 410.
+- The start asks for the server's key once more (`GET /devices/web-push-key`) when the browser says which key its
+  subscription was made with, also when the settings ask for it again shortly after.
 - Turning off and logging out wait for the server's answer (at most the API's 30 seconds) before the subscription
   ends.
 - Nothing here has run in a real browser in the tests: the browser's parts are stand-ins (`app/web-push.test.tsx`).
@@ -2478,7 +2514,9 @@ to confirm.") nothing is sent, and the words are said at the field and the box. 
 - *204:* the device forgets what it kept for the account, in every case (its keys in `localStorage` through
   `forgetAccountOnDevice`, and its logbook: `services.removeLogbook`, see below; a database that cannot be deleted
   stops nothing). The server deleted the account's devices with it; when the session is still this account's (see
-  next), the browser's push subscription ends too, without a request. Then the session ends with `Session.end()`, **but only when it is still this account's**:
+  next), the browser's push subscription ends too, without a request (unless it is remembered as somebody else's),
+  and the account is no longer remembered as its owner (`push-account`; when somebody else is signed in by then, only
+  the key goes, and their next start ends a subscription that is not theirs). Then the session ends with `Session.end()`, **but only when it is still this account's**:
   `session.userId()` is the deleted account's id, or `null` (whose it is cannot be told). All tabs share one refresh
   cookie, so somebody else may have logged in in another tab while the deletion was on its way, and this tab's token
   is theirs now. Their session is not ended: the account gate sees the other user and builds the signed-in area anew
@@ -2563,8 +2601,11 @@ account in `localStorage`, the product logged last and the badges shown (`forget
 function (`logOutHere` in `app/deviceMemory.ts`): an account whose plan is gone may have logged before. A logbook
 that cannot be opened does not stop either logout. Before all of that, while the token is still good, a browser with
 a push subscription removes the device on the server (`POST /devices/remove`) and ends the subscription, so that
-nobody gets the notifications of who was here before; a failure there never stops the logout, and a browser without
-a subscription asks nothing about devices. The device id stays (see "Notifications in this browser").
+nobody gets the notifications of who was here before, and the account is no longer remembered as its owner; a failure
+there never stops the logout (the subscription ends also without a connection), and a browser without a
+subscription asks nothing about devices. A subscription remembered as somebody else's is not touched, and neither is
+one whose removal was not sent because the token is somebody else's by now (`WrongAccountError`). The device id stays
+(see "Notifications in this browser").
 
 **Changed after the audits of 2026-12-09** (`app/copilot-findings.test.tsx`).
 
@@ -2797,10 +2838,12 @@ written by hand (no Workbox) and stays small. Plain TypeScript in `web/src/pwa/`
 JSON text: `title` and `body` (written by the server in the user's language), `type`, and at most the ids of a friend
 or a duel. The worker's `push` event always shows a notification (`event.waitUntil(registration.showNotification(…))`),
 also for a message that cannot be read: the subscription promised the browser that (`userVisibleOnly`), and a browser
-takes the permission away from a site whose pushes show nothing. It shows the title and the body (a message without a
+takes the permission away from a site whose pushes show nothing. When the browser refuses to show it, the worker tries
+once more with only the app's name and icon. It shows the title and the body (a message without a
 title: "Smoke Detector" and no body), the app's icon (`icons/icon-192.png` of the manifest), and the type as the tag,
 so that a second message of one type replaces the first. The type decides only where a tap leads: the dashboard
-(`check_in_reminder`, `streak_at_risk`, `nudge`, and any type this version does not know), `duels`, `leagues`
+(`check_in_reminder`, `streak_at_risk`, `nudge`, and any type this version does not know, also one named like a part
+of every object such as `constructor`: the table is a `Map`), `duels`, `leagues`
 (`league_overtaken`), `feed` (`reaction`) or `progress` (`badge_earned`). Nothing of the ids is shown or kept with the
 notification. `notificationclick` closes it and brings a window of the app to the front (focused first, then navigated
 to the screen when the worker controls it), or opens one; the address is always inside the worker's scope, from a fixed

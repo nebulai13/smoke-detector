@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useAccount, useServices } from '@/app/context';
@@ -21,17 +21,17 @@ export function PushSection() {
   const { apiFor } = useServices();
   const { me } = useAccount();
   const api = apiFor(me.id);
-  const fetch = useCallback(() => pushState(api), [api]);
+  const fetch = useCallback(() => pushState(api, me.id), [api, me.id]);
   const loaded = useLoaded(fetch);
 
   return (
     <LoadedRegion title={t('settings.push.title')} loaded={loaded}>
-      {(state) => <PushSwitch state={state} />}
+      {(state) => <PushSwitch state={state} reload={loaded.load} />}
     </LoadedRegion>
   );
 }
 
-function PushSwitch({ state: loaded }: { state: PushState }) {
+function PushSwitch({ state: loaded, reload }: { state: PushState; reload: () => Promise<void> }) {
   const { t } = useTranslation();
   const { apiFor } = useServices();
   const { me } = useAccount();
@@ -42,6 +42,27 @@ function PushSwitch({ state: loaded }: { state: PushState }) {
   const button = useRef<HTMLButtonElement>(null);
   const working = useBusy();
   const focusWhenFree = useFocusWhenFree(working.busy);
+
+  // A new load ("Try again") replaces what the region shows.
+  useEffect(() => {
+    setState(loaded);
+  }, [loaded]);
+
+  // "On" with a registration in the background that the server did not take: said, not kept quiet.
+  useEffect(() => {
+    let current = true;
+    if (loaded.kind === 'on') {
+      void loaded.registered?.then((error) => {
+        if (current && error !== null) {
+          setMessage(`${t('settings.push.notRegistered')} ${explain(error, t).message ?? ''}`.trim());
+        }
+      });
+    }
+
+    return () => {
+      current = false;
+    };
+  }, [loaded, t]);
 
   async function toggle() {
     if (state.kind !== 'on' && state.kind !== 'off') {
@@ -55,7 +76,7 @@ function PushSwitch({ state: loaded }: { state: PushState }) {
       if (state.kind === 'off') {
         try {
           // The permission is asked for first in here, while the click still counts as the user's.
-          const answer = await turnOn(api, registration, key);
+          const answer = await turnOn(api, me.id, registration, key);
           if (answer === 'denied') {
             setState({ kind: 'denied' });
             // The button is gone: the focus goes to the words that say why.
@@ -76,7 +97,7 @@ function PushSwitch({ state: loaded }: { state: PushState }) {
         return;
       }
       try {
-        await turnOff(api, registration);
+        await turnOff(api, me.id, registration);
         setState({ kind: 'off', registration, key });
         focusWhenFree(button.current);
       } catch (error) {
@@ -87,6 +108,7 @@ function PushSwitch({ state: loaded }: { state: PushState }) {
 
   const words = {
     unsupported: t('settings.push.unsupported'),
+    notReady: t('settings.push.notReady'),
     noKey: t('settings.push.noKey'),
     denied: t('settings.push.denied'),
     off: t('settings.push.off'),
@@ -115,6 +137,11 @@ function PushSwitch({ state: loaded }: { state: PushState }) {
             {state.kind === 'on' ? t('settings.push.turnOff') : t('settings.push.turnOn')}
           </Button>
         </>
+      ) : null}
+      {state.kind === 'notReady' ? (
+        <Button variant="secondary" busy={working.busy} onClick={() => void working.run(reload)}>
+          {t('common.tryAgain')}
+        </Button>
       ) : null}
     </>
   );

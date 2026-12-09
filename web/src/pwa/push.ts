@@ -13,21 +13,24 @@
 /** The name shown when a message brings no title of its own. */
 export const APP_NAME = 'Smoke Detector';
 
-/** The screens a notification may lead to, by the type of the message. A type not here leads to the start. */
-const PATHS: Readonly<Record<string, string>> = {
-  check_in_reminder: '',
-  streak_at_risk: '',
-  nudge: '',
-  duel_invitation: 'duels',
-  duel_started: 'duels',
-  duel_result: 'duels',
-  league_overtaken: 'leagues',
-  reaction: 'feed',
-  badge_earned: 'progress',
-};
+/**
+ * The screens a notification may lead to, by the type of the message. A type not here leads to the start. A Map,
+ * not an object: a type named like a part of every object (`constructor`, `__proto__`) finds nothing in it.
+ */
+const PATHS: ReadonlyMap<string, string> = new Map([
+  ['check_in_reminder', ''],
+  ['streak_at_risk', ''],
+  ['nudge', ''],
+  ['duel_invitation', 'duels'],
+  ['duel_started', 'duels'],
+  ['duel_result', 'duels'],
+  ['league_overtaken', 'leagues'],
+  ['reaction', 'feed'],
+  ['badge_earned', 'progress'],
+]);
 
 /** Every path a tap may lead to: nothing else is ever opened, whatever a notification carries. */
-const KNOWN_PATHS: ReadonlySet<string> = new Set(Object.values(PATHS));
+const KNOWN_PATHS: ReadonlySet<string> = new Set(PATHS.values());
 
 /** What a tap needs: the screen inside the app, relative to its folder. */
 export interface NotificationTarget {
@@ -66,7 +69,7 @@ export function notificationOf(text: string | null): ShownNotification {
   const known = typeof type === 'string' && TYPE.test(type) ? type : null;
   const options: ShownNotification['options'] = {
     body: typeof body === 'string' ? body : '',
-    data: { path: (known === null ? undefined : PATHS[known]) ?? '' },
+    data: { path: (known === null ? undefined : PATHS.get(known)) ?? '' },
   };
   if (known !== null) {
     // A second message of the same kind replaces the first instead of piling up.
