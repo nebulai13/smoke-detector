@@ -2,8 +2,8 @@ import { createFinalURL, createQuerySerializer, defaultPathSerializer } from 'op
 import type { ParamsOption, RequestBodyOption } from 'openapi-fetch';
 
 import type { paths } from '@/api/schema';
-import { ApiProblem, DEFAULT_TIMEOUT_MS, problemFromResponse, send } from '@/core/api/errors';
-import { defaultBaseUrl } from '@/core/session/session';
+import { ApiProblem, DEFAULT_TIMEOUT_MS, problemFromResponse, send, WrongAccountError } from '@/core/api/errors';
+import { defaultBaseUrl, userIdOfToken } from '@/core/session/session';
 import type { Session } from '@/core/session/session';
 
 // The typed access to the API (HLD §6). Path, parameters and body are checked against the contract
@@ -51,6 +51,12 @@ export interface ApiOptions {
   fetch?: typeof fetch;
   /** How long a request may wait for its answer; then it fails as NetworkError. Default 30 s. */
   timeoutMs?: number;
+  /**
+   * The user every request of this API is for. A request whose token names somebody else (`userIdOfToken`) is not
+   * sent and fails with WrongAccountError, also the second try with a renewed token. A token that names nobody
+   * readable is sent: "cannot tell" stops nothing.
+   */
+  asUser?: string;
 }
 
 /** What every typed call comes down to, without the types of the contract. */
@@ -85,6 +91,13 @@ export function createApi(options: ApiOptions): Api {
       querySerializer,
       pathSerializer: defaultPathSerializer,
     });
+    // Checked at the very place where the token is attached: a renewal in the middle of a sync is checked too.
+    if (options.asUser !== undefined) {
+      const owner = userIdOfToken(token);
+      if (owner !== null && owner !== options.asUser) {
+        throw new WrongAccountError();
+      }
+    }
     const headers = new Headers({ Accept: 'application/json, application/problem+json' });
     if (token !== null) {
       headers.set('Authorization', `Bearer ${token}`);

@@ -9,7 +9,7 @@ import { ApiProblem, NetworkError } from '@/core/api/errors';
 export { ApiProblem, NetworkError };
 
 /** The fields the screens have, with words of their own for each code of the contract. */
-export type FieldName = 'email' | 'displayName' | 'password';
+export type FieldName = 'email' | 'displayName' | 'password' | 'startingBaseline' | 'target';
 
 export type FieldErrors = Partial<Record<FieldName, string>>;
 
@@ -31,6 +31,26 @@ export interface Explained {
 type T = TFunction<'translation'>;
 
 export const isProblem = (error: unknown, type: string): error is ApiProblem => error instanceof ApiProblem && error.type === type;
+
+/**
+ * Whether the answer to a mail link's token means that this link cannot work, whatever is tried again: the token
+ * is unknown, used or expired (`invalid_token`), the server finds the token itself wrong (a 422 on the field
+ * `token`: a mail program may have added something to the link), or it cannot read the request at all (a 400
+ * `malformed_json` or `bad_request`). Trying again would send the same token.
+ */
+export function isDeadLink(error: unknown): error is ApiProblem {
+  if (!(error instanceof ApiProblem)) {
+    return false;
+  }
+  if (error.type === 'invalid_token') {
+    return true;
+  }
+  if (error.status === 400 && (error.type === 'malformed_json' || error.type === 'bad_request')) {
+    return true;
+  }
+
+  return error.status === 422 && (error.errors ?? []).some((fieldError) => fieldError.field === 'token');
+}
 
 /** Whole minutes to wait, rounded up, at least one. */
 export function minutesToWait(retryAfterSeconds: number): number {
@@ -85,6 +105,32 @@ function fieldWords(t: T, field: FieldName, code: string): string {
           return t('field.password.too_long');
         case 'invalid_format':
           return t('field.password.invalid_format');
+        default:
+          return t('field.other');
+      }
+    case 'startingBaseline':
+      switch (code) {
+        case 'required':
+          return t('field.startingBaseline.required');
+        case 'wrong_type':
+        case 'out_of_range':
+          return t('field.startingBaseline.out_of_range');
+        case 'baseline_already_set':
+          return t('field.startingBaseline.baseline_already_set');
+        default:
+          return t('field.other');
+      }
+    case 'target':
+      switch (code) {
+        case 'required':
+          return t('field.target.required');
+        case 'wrong_type':
+          return t('field.target.wrong_type');
+        case 'out_of_range':
+        case 'must_be_below_baseline':
+          return t('field.target.must_be_below_baseline');
+        case 'goal_target_mismatch':
+          return t('field.target.goal_target_mismatch');
         default:
           return t('field.other');
       }

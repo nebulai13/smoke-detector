@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { BASE, givenNobodyIsSignedIn, givenSomebodyIsSignedIn, problem, renderApp, SESSION } from '@/test/app';
+import { BASE, givenAnAccount, givenNobodyIsSignedIn, givenSomebodyIsSignedIn, problem, renderApp, SESSION } from '@/test/app';
 import { server } from '@/test/server';
 
 // The start of the web app (HLD §6.2 "The shell"; NFR-05): who is signed in is found out from the refresh
@@ -14,6 +14,7 @@ describe('the start of the app', () => {
   });
 
   it('NFR-05: shows that it is loading until it knows whether somebody is signed in', async () => {
+    givenAnAccount();
     server.use(
       http.post(`${BASE}/auth/refresh`, async () => {
         await delay(50);
@@ -26,7 +27,7 @@ describe('the start of the app', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('Loading');
     expect(screen.queryByRole('heading')).not.toBeInTheDocument();
-    expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
@@ -45,7 +46,7 @@ describe('the start of the app', () => {
     for (const path of ['/', '/login', '/register']) {
       const app = renderApp(path);
 
-      expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
       expect(app.where()).toBe('/');
       expect(screen.getByRole('button', { name: 'Log out' })).toBeInTheDocument();
       document.body.innerHTML = '';
@@ -95,7 +96,7 @@ describe('the start of the app', () => {
     givenSomebodyIsSignedIn();
     await userClick('Try again');
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
   });
 
   it('an address that does not exist says so and leads back', async () => {

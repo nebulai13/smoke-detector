@@ -1917,7 +1917,11 @@ TypeScript in `web/src/core/`, no React in it:
   never hold its lock for ever.
 - A request that comes back unauthorized after the user logged out never renews the token.
 - **Every user has a logbook of their own** on the device (the database is named after the user id). What
-  one user has not sent yet is never sent with another user's token, also on a shared computer.
+  one user has not sent yet is never sent with another user's token, also on a shared computer: the API a
+  logbook sends with is bound to its user (`createApi({ asUser })`), and a request whose token names another
+  user (the `sub` of the JWT, read without checking it) is not sent (`WrongAccountError`). It is checked where
+  the token is attached, so a token renewed in the middle of a sync is checked too. A token that cannot be
+  read stops nothing.
 - **Tabs take turns** (Web Locks): a sync of one tab waits for the sync of another, so an old item cannot
   reach the server after its correction. Reading a batch and marking it as sent is one database
   transaction, so a log that is deleted at the very moment it goes out gets its deletion queued. A log
@@ -1937,8 +1941,8 @@ in slices, each with its tests first:
 | Slice | Content | State |
 |---|---|---|
 | 1 | The shell and the account screens: login, registration, the page behind the confirmation link, asking for a password reset, the page behind the reset link | Built |
-| 2 | Onboarding (plan and baseline) and the dashboard, with logging and the check-in | Next |
-| 3 | Friends, duels and leagues | |
+| 2 | Onboarding (plan and baseline) and the dashboard, with logging and the check-in | Built |
+| 3 | Friends, duels and leagues | Next |
 | 4 | Badges, health milestones, the feed, reactions and nudges | |
 | 5 | Settings, data export and account deletion, PWA and Web Push | |
 
@@ -1958,13 +1962,110 @@ says `lang="en"`: its only words then are the title "Smoke Detector", which is E
 
 | Route | Screen | Who |
 |---|---|---|
-| `/` | Home (for now the name and "Log out"; the dashboard comes with slice 2) | Signed in; otherwise to `/login` |
+| `/` | The dashboard: today's count, "+1", the check-in, earlier days still open, the progress, "Log out" | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
+| `/onboarding` | The plan: today's number, the goal, the target, the pace, the product; "Log out" | Signed in without a plan; with a plan to `/`; signed out to `/login` |
 | `/login` | Login, with "Send the confirmation link again" after a refusal, and "Set a new password" after a wait of more than 15 minutes | Signed out; otherwise to `/` |
 | `/register` | Registration, then "Look into your inbox", with "Send the link again" behind "Nothing arrived?" | Signed out; otherwise to `/` |
 | `/verify-email?token=…` | Asks for the password of the sign-up, confirms and signs in. After a wrong password: "Sign up again" next to the message. After `invalid_token`: the login, a new confirmation link for an address the user types, and "Sign up again" | Everybody (another person's link opened in a signed-in browser is not dropped silently, and the open session is not used for it) |
 | `/forgot-password` | Asks for a reset link | Everybody |
 | `/reset-password?token=…` | Sets the new password; then leads to the login | Everybody |
 | anything else | "Page not found" with a link to the start | Everybody |
+
+**The account gate** (`app/AccountGate.tsx`). The signed-in routes share one layout route. Once the session is
+restored, it loads `GET /me` once (again after a new login, and when the session's token names another user than
+the account shown: see "Changed after the audits of 2026-12-02"); meanwhile it shows "Loading", and when that fails
+it says why (in the words of `explain()`) with "Try again" and shows no screen. Without a plan (`onboardingComplete`
+false) every signed-in route leads to `/onboarding`; with a plan `/onboarding` leads to `/`. A `plan_required`
+(409) of the dashboard marks the account as without a plan, which leads to the onboarding too. `PUT /me/plan`
+answers with the account: it replaces the loaded one, and the app goes to `/`.
+
+**Language.** Signed in, the app speaks the account's `locale`, not the browser's: the gate wraps the signed-in
+area in an i18next instance of that language and sets `document.documentElement.lang`. After the logout the
+browser's language is back.
+
+**The onboarding** (FR-PLAN-01, FR-PLAN-03). The number of today is a text field with `inputmode="numeric"` (a
+whole number from 1 to 80); its hint asks for an honest number and says that it cannot be changed later. The goal is
+"Smoke less" (default) or "Quit completely"; only "Smoke less" asks for the target (a whole number, at least 1,
+below the number of today), and a target typed before choosing to quit is not sent (`quit` sends 0). The pace is
+Gentle, Normal (default) or Fast; the product one of the eight of the contract (cigarette by default). The form
+checks all of this before anything is sent, and the server's codes for `startingBaseline` and `target` are said at
+the fields. `lastSessionBefore` is not asked yet.
+
+**The dashboard: counting** (FR-LOG-01, -02, -05, -06). The big "+1" logs one of the product this account used
+last on this device (kept in `localStorage` under a key with the account id; the plan's product until then);
+"Something else" opens the other seven. A click stores the log in the logbook, counts at once (optimistic: on top
+of the server's day), then syncs. When a sync has emptied the outbox, the logs written before it are in the
+server's count, and the day its answer brings is shown. A sync that refused logs, or brought nothing about today,
+or found the outbox emptied by another visit of the app, makes the dashboard be asked again. An answer of the
+dashboard does not replace a day that a newer answer (of a sync or a check-in) brought meanwhile. "Try again" after
+a dashboard that could not be loaded sends what waits first, then asks for the dashboard. "N logs waiting to be
+sent" (a polite live region, not an alert) is said once a sync could not send them. "Undo" takes back the last log
+of this visit (`logbook.remove`, then a sync); a log that a sync already tried to send gets a deletion queued (§6.1).
+Refused logs are listed with the words for their reason until each is dismissed with "OK"; they are kept in the
+logbook, so they survive a restart. The outbox is sent at the start, when the connection comes back and when the app
+comes to the front (`startAutoSync`); coming to the front also loads the dashboard again. A sync never starts after
+the dashboard is gone. In a browser without Web Locks the syncs of one page take turns (`app/services.ts`), so a
+visit and the one after it never send the same outbox at once. If the dashboard cannot be loaded: an alert with
+"Try again"; the heading and the log buttons stay, the check-in does not.
+
+**The check-in** (FR-LOG-04). "Done for today" first sends what waits; if something still waits it says "no
+connection" and checks nothing in. Then `POST /days/{date}/check-in`; the answer's day and progress are shown, and
+its events in a status region "Checked in" (a type this version does not know is left out). `day_finalized` says
+"This day is already closed.", takes that day out of "Still open" and loads the dashboard again. A checked-in day says so instead of the button. Once
+today's date is known, `GET /days` asks for the two days before it (worked out from the server's date string, never
+from the device's clock or zone); the days among them that are open and not checked in are offered under "Still
+open" ("Yesterday", the day before by its date, with day and month from `Intl` in UTC; English uses the British
+order, "30 November"). A failure of that request is silent.
+
+**The progress** (FR-GAME-06): check-in streak, under-limit streak, freezes, level and XP as the server has them
+(numbers formatted for the language), a progress bar "XP to the next level", and a note while `provisional`.
+
+**Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
+something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
+empties the logbook of the account on this device (`logbook.clear()`) before `session.logOut()`.
+
+**Changed after the audits of 2026-12-02.**
+
+1. *Another account in the same browser* (NFR-03). All tabs share the refresh cookie, so after somebody else logs in
+   in another tab, this tab's next access token is theirs. `Session.userId()` says whose the token is (the JWT's
+   `sub`, decoded without a check; `null` when it cannot be read, which changes nothing) and `onUserChange` tells
+   when that changes. The account gate then loads `GET /me` again and builds the whole signed-in area anew for that
+   account (keyed by its id: its logbook, its last product). Every request of an account's dashboard, days, check-in
+   and logbook goes through an API bound to that account (`services.apiFor(userId)`), which refuses to send with
+   another user's token, also after a renewal in the middle of a sync: the logs stay in that account's outbox and go
+   out when it is signed in again.
+2. *A browser that keeps no data* (IndexedDB cannot be opened, e.g. some private windows). A log says "This browser
+   does not let the app keep your logs. Is it in private mode?" in an alert and is not counted. The dashboard asks
+   for the logbook at each use instead of keeping a rejected one. An error of the logbook does not stop a logout
+   (nothing waits in a logbook that cannot be opened).
+3. *Check-in answers.* `day_in_future` and `day_before_start` say "This day cannot be checked in."; `plan_required`
+   leads to the onboarding; an earlier day that answers `day_finalized` leaves "Still open".
+4. *Refused logs* with a reason this version does not know are said with the general words (`rejection.unknown`).
+5. *Accessibility* (NFR-09). The count ("3 of 5") is one polite, atomic live region inside "Today's count", the same
+   element across changes. Escape closes the product list and gives the focus back to "Something else"; after a
+   product is chosen and after "Undo" the big "+1" button has the focus. The question before logging out is a modal
+   for the keyboard: Tab and Shift+Tab stay inside, Escape closes it from anywhere in it, and the focus goes back
+   to "Log out". The log buttons are disabled while a logout is under way.
+6. *Slice 1.* On the reset page and on the confirmation page a 422 on the field `token` and a 400
+   `malformed_json`/`bad_request` are handled like `invalid_token` (`isDeadLink` in `problems.ts`): the link does
+   not work, with the way to a new one and no form to try again. After "new password set" and after "link sent" the
+   focus is on the heading (`Page`'s `view`). The alert for a link without a token, the shell's "cannot start" and
+   the account gate's alert do not take the focus. On the login and the confirmation page a submit stopped by a
+   field check clears the alert of the try before.
+
+**Known limits** (accepted after the audits; not built):
+
+- After a restart with logs that were not sent and a sync that fails, the count does not include them; the line
+  "N logs waiting to be sent" shows them.
+- A tab left open over midnight shows the day before until it comes to the front again or a log is sent.
+- A dashboard answer and a sync answer that cross can show one too many for a moment, until the next answer.
+- "Undo" has no time limit. An undo of a log whose day became final meanwhile is refused by the server and said as
+  "A log was not counted".
+- Two tabs of one account can show a count that is short until the next reload (each tab adds only its own logs
+  on top of the server's day).
+
+**Not built yet** (slice 2): back-dating a log, a list of today's logs to delete older ones (only the last log of
+the visit can be undone), `lastSessionBefore` in the onboarding, and changing the plan.
 
 Confirming the address answers with a session, like a login. The core's `Session` has a method for it
 (`verifyEmail`), which adopts the answer the way `logIn` does. A refresh after the confirmation would not
@@ -1974,9 +2075,9 @@ do: a logout still owed to the server would end the new session.
 
 | Folder | What |
 |---|---|
-| `app/` | The shell (`AppShell.tsx`), the services, the consent versions (`consents.ts`), the words for errors (`problems.ts`), small hooks (one request at a time, the token of a link) |
-| `screens/` | One file per screen |
-| `ui/` | Small shared pieces: page frame, text field, checkbox, button, alert and status notices, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
+| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
+| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/` |
+| `ui/` | Small shared pieces: page frame, text field, checkbox, radios and select, button, alert and status notices, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
 | `i18n/` | The words in German and English (`de.ts`, `en.ts`), with the same keys (the compiler checks), i18next |
 
 **Rules for every screen.**

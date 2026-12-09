@@ -3,17 +3,19 @@ import { I18nextProvider, useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 
 import { createI18n, type Language } from '@/i18n';
+import { DashboardScreen } from '@/screens/DashboardScreen';
 import { ForgotPasswordScreen } from '@/screens/ForgotPasswordScreen';
-import { HomeScreen } from '@/screens/HomeScreen';
 import { LoginScreen } from '@/screens/LoginScreen';
 import { NotFoundScreen } from '@/screens/NotFoundScreen';
+import { OnboardingScreen } from '@/screens/OnboardingScreen';
 import { RegisterScreen } from '@/screens/RegisterScreen';
 import { ResetPasswordScreen } from '@/screens/ResetPasswordScreen';
 import { VerifyEmailScreen } from '@/screens/VerifyEmailScreen';
 import { Button } from '@/ui/Button';
-import { Alert, Status } from '@/ui/Notice';
-import { Page } from '@/ui/Page';
+import { Alert } from '@/ui/Notice';
+import { LoadingPage, Page } from '@/ui/Page';
 
+import { AccountGate } from './AccountGate';
 import { LinkTokenContext, ServicesContext, useServices, type HeldLinkToken } from './context';
 import { explain } from './problems';
 import type { Services } from './services';
@@ -79,20 +81,10 @@ function LinkTokenGate({ children }: { children: ReactNode }) {
   }, [token, location, navigate]);
 
   if (token !== null) {
-    return <Loading text={t('common.loading')} />;
+    return <LoadingPage text={t('common.loading')} />;
   }
 
   return <LinkTokenContext.Provider value={held}>{children}</LinkTokenContext.Provider>;
-}
-
-function Loading({ text }: { text: string }) {
-  return (
-    <main className="page page--loading">
-      <Status>
-        <p>{text}</p>
-      </Status>
-    </main>
-  );
 }
 
 type StartState = { state: 'restoring' } | { state: 'failed'; error: unknown } | { state: 'ready' };
@@ -129,12 +121,13 @@ function Start() {
   }, [session, attempt]);
 
   if (start.state === 'restoring') {
-    return <Loading text={t('common.loading')} />;
+    return <LoadingPage text={t('common.loading')} />;
   }
   if (start.state === 'failed') {
     return (
       <Page title={t('start.failedTitle')}>
-        <Alert>
+        {/* What failed to load is not an answer to something the user did: the focus stays at the heading. */}
+        <Alert takesFocus={false}>
           <p>{explain(start.error, t).message}</p>
         </Alert>
         <Button
@@ -168,7 +161,11 @@ function AppRoutes() {
 
   return (
     <Routes>
-      <Route path="/" element={forUsers(<HomeScreen />)} />
+      {/* The signed-in area: the account is loaded once for all of it (AccountGate). */}
+      <Route element={forUsers(<AccountGate />)}>
+        <Route path="/" element={<DashboardScreen />} />
+        <Route path="/onboarding" element={<OnboardingScreen />} />
+      </Route>
       <Route path="/login" element={forGuests(<LoginScreen />)} />
       <Route path="/register" element={forGuests(<RegisterScreen />)} />
       {/* Shown to everybody: the pages behind the mail links, and asking for a reset link. */}

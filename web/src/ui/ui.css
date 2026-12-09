@@ -313,6 +313,271 @@ a {
   background: var(--mint-soft);
 }
 
+/* Choices: radios in a fieldset (src/ui/Choice.tsx) */
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice > legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+.choice__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.choice__option {
+  position: relative;
+}
+
+/* The radio itself is hidden from sight, not from the keyboard or a screen reader: the label is the pill. */
+.choice__radio {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.choice__label {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch);
+  padding: 10px 18px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: var(--cloud);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.choice__radio:checked + .choice__label {
+  border-color: var(--action-bg);
+  border-width: 3px;
+  background: var(--mint-soft);
+}
+
+.choice__radio:focus-visible + .choice__label {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+select.field__input {
+  appearance: auto;
+}
+
+/* The dashboard (src/screens/DashboardScreen.tsx) */
+
+.section-title {
+  margin: 0 0 12px;
+  font-size: 1.125rem;
+  font-weight: 800;
+}
+
+.count {
+  padding: 20px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+  text-align: center;
+}
+
+.count__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.count__number {
+  margin: 4px 0;
+  font-size: 2.5rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.count__words {
+  margin: 0;
+}
+
+.logging {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* The one thing on the screen that has to be found at once: big, filled, the whole width. */
+.log-button {
+  width: 100%;
+  min-height: 96px;
+  font-size: 1.75rem;
+  box-shadow: 0 2px 6px var(--shadow-dex);
+}
+
+.products {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: 8px;
+}
+
+.products:empty {
+  display: none;
+}
+
+.checked-in {
+  margin: 0;
+  padding: 12px var(--space);
+  border-radius: var(--radius-small);
+  background: var(--mint-soft);
+  font-weight: 700;
+  text-align: center;
+}
+
+.rejections,
+.celebration,
+.open-days__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rejection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rejection .button {
+  flex-shrink: 0;
+}
+
+.celebration li {
+  font-weight: 700;
+}
+
+.open-days,
+.progress {
+  padding: 20px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+}
+
+.open-days__day {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 var(--space);
+}
+
+.stat {
+  padding: 10px 12px;
+  border-radius: var(--radius-small);
+  border-left: 6px solid var(--line);
+  background: var(--cloud);
+}
+
+/* Ember for streaks, gold for XP and levels (docs/BRAND.md): as marks, never as text. */
+.stat--streak {
+  border-left-color: var(--ember);
+}
+
+.stat--xp {
+  border-left-color: var(--gold);
+}
+
+.stat dt {
+  font-size: 0.875rem;
+  color: var(--ink-soft);
+}
+
+.stat dd {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+.xp {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.xp__label,
+.xp__value {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.xp__value {
+  color: var(--ink-soft);
+}
+
+.xp__bar {
+  height: 14px;
+  overflow: hidden;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--cloud);
+}
+
+.xp__fill {
+  height: 100%;
+  background: var(--gold);
+}
+
+/* A question that has to be answered before anything else (src/screens/dashboard/LogoutQuestion.tsx) */
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space);
+  background: var(--backdrop);
+}
+
+.dialog {
+  width: 100%;
+  max-width: var(--column);
+  padding: 20px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 2px 6px var(--shadow-dex);
+}
+
+.dialog p {
+  margin: 0 0 var(--space);
+}
+
+.dialog__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 /* Dex, until the artwork exists (src/ui/DexPlaceholder.tsx) */
 
 .dex-placeholder {

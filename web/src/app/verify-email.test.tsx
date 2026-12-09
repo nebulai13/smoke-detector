@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { BASE, givenNobodyIsSignedIn, givenSomebodyIsSignedIn, problem, recorded, renderApp, SESSION } from '@/test/app';
+import { BASE, givenAnAccount, givenNobodyIsSignedIn, givenSomebodyIsSignedIn, problem, recorded, renderApp, SESSION } from '@/test/app';
 import { server } from '@/test/server';
 
 // The page behind the confirmation link (HLD §6.2; FR-ACC-03): the link alone confirms nothing. The page
@@ -12,6 +12,8 @@ describe('the page behind the confirmation link', () => {
   beforeEach(() => {
     localStorage.clear();
     givenNobodyIsSignedIn();
+    // Whoever gets a session in these tests has an account with a plan and lands on the dashboard.
+    givenAnAccount();
   });
 
   it('FR-ACC-03: confirms the address with the token of the link and the password, and the user is signed in', async () => {
@@ -34,7 +36,7 @@ describe('the page behind the confirmation link', () => {
     await app.user.type(password, 'correct horse battery');
     await app.user.click(screen.getByRole('button', { name: 'Confirm and log in' }));
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
     expect(app.where()).toBe('/');
     expect(app.services.session.status()).toBe('signedIn');
     expect(confirmed.bodies).toEqual([expect.objectContaining({ token: 'the-token-of-the-link', password: 'correct horse battery', refreshIn: 'cookie' })]);
@@ -69,7 +71,7 @@ describe('the page behind the confirmation link', () => {
     await app.user.type(screen.getByLabelText('Password'), 'correct horse battery');
     await app.user.click(screen.getByRole('button', { name: 'Confirm and log in' }));
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
     expect(attempts).toBe(2);
     // The token left the address bar, not the page: the second try carries it too.
     expect(tried.bodies.map((body) => body.token)).toEqual(['the-token-of-the-link', 'the-token-of-the-link']);

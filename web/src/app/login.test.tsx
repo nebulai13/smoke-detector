@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { BASE, givenNobodyIsSignedIn, invalid, problem, recorded, renderApp, SESSION } from '@/test/app';
+import { BASE, givenAnAccount, givenNobodyIsSignedIn, invalid, problem, recorded, renderApp, SESSION } from '@/test/app';
 import { server } from '@/test/server';
 
 // The login screen (HLD §6.2; FR-ACC-04, NFR-05).
@@ -11,6 +11,8 @@ describe('the login screen', () => {
   beforeEach(() => {
     localStorage.clear();
     givenNobodyIsSignedIn();
+    // Whoever gets a session in these tests has an account with a plan and lands on the dashboard.
+    givenAnAccount();
   });
 
   async function fillIn(app: ReturnType<typeof renderApp>, email = 'anna@example.org', password = 'correct horse battery') {
@@ -32,7 +34,7 @@ describe('the login screen', () => {
     await fillIn(app);
     await app.user.click(screen.getByRole('button', { name: 'Log in' }));
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
     expect(app.where()).toBe('/');
     // The password as it was typed, nothing trimmed.
     expect(login.bodies).toEqual([expect.objectContaining({ email: 'anna@example.org', password: 'correct horse battery', refreshIn: 'cookie' })]);
@@ -66,6 +68,21 @@ describe('the login screen', () => {
     // What was typed stays, so that a typo can be corrected.
     expect(screen.getByLabelText('E-mail address')).toHaveValue('anna@example.org');
     expect(screen.getByRole('button', { name: 'Send the confirmation link again' })).toBeInTheDocument();
+  });
+
+  it('FR-ACC-04: the message of the last try is gone when the next one is stopped at a field', async () => {
+    server.use(http.post(`${BASE}/auth/login`, () => problem(401, 'invalid_credentials')));
+    const app = renderApp('/login');
+    await fillIn(app);
+    await app.user.click(screen.getByRole('button', { name: 'Log in' }));
+    await screen.findByRole('alert');
+
+    await app.user.clear(screen.getByLabelText('Password'));
+    await app.user.click(screen.getByRole('button', { name: 'Log in' }));
+
+    expect(screen.getByLabelText('Password')).toBeInvalid();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('The e-mail address or the password is not right.');
   });
 
   it('FR-ACC-03: the confirmation link is asked for again for the address that was typed, and the answer tells nothing', async () => {
@@ -154,7 +171,7 @@ describe('the login screen', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/no connection/i);
 
     await app.user.click(screen.getByRole('button', { name: 'Log in' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
   });
 
   it('a server that is down says so without any detail', async () => {
@@ -204,7 +221,7 @@ describe('the login screen', () => {
     expect(button).toBeDisabled();
     await app.user.click(button);
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Smoke Detector' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
     expect(attempts).toBe(1);
   });
 
