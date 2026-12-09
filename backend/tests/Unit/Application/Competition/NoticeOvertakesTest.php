@@ -175,6 +175,22 @@ final class NoticeOvertakesTest extends LeaguesUseCaseTestCase
         self::assertEquals(new LeagueStanding($this->bob->id, $this->anna->id, '2026-W46', true, false), $this->leagueStandings->find($this->bob->id, $this->anna->id, '2026-W46'));
     }
 
+    public function test_FR_COMP_08_the_own_stored_result_is_compared_over_the_days_final_for_the_friend_too(): void
+    {
+        // The same the other way round (an audit of 2026-12-09 asked for it): Bob's week is stored, 6 a day,
+        // 50 %. Anna's first six days are final without a session, and her Sunday with 84 is not: over the six
+        // days she is ahead of him, whatever his stored week says. It is her day that became final.
+        $this->givenDays($this->bob, '2026-11-09', [6, 6, 6, 6, 6, 6, 6]);
+        $this->givenResult($this->bob, 42);
+        $this->givenProgress($this->anna, '2026-11-15');
+        $this->givenDays($this->anna, '2026-11-09', [0, 0, 0, 0, 0, 0, 84]);
+
+        $this->dayFinalized($this->anna, '2026-11-14');
+
+        self::assertEquals(new LeagueStanding($this->anna->id, $this->bob->id, '2026-W46', false, false), $this->leagueStandings->find($this->anna->id, $this->bob->id, '2026-W46'));
+        self::assertEquals(new LeagueStanding($this->bob->id, $this->anna->id, '2026-W46', true, false), $this->leagueStandings->find($this->bob->id, $this->anna->id, '2026-W46'));
+    }
+
     public function test_FR_NOTIF_02_each_of_the_two_is_told_once_per_friend_and_week_however_often_the_lead_changes(): void
     {
         $this->givenFinal($this->anna, '2026-11-16', [6]);

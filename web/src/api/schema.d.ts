@@ -901,7 +901,7 @@ export interface paths {
          * The league of the user and their friends for one period (SRS FR-COMP-06, FR-COMP-08)
          * @description The user and their friends of today, ranked by reduction over a calendar period: more reduction, then more smoke-free days, then more check-ins; equal on all three share a rank. Somebody without a day that counts is listed last, without a rank.
          *
-         *     While the user's rank for the period is not stored yet (`final` is `false`), a friend is shown as ahead of the user, level or behind, without a rank and without a percentage: figures that move every day could be calculated back to daily counts. Of a friend only final days are shown and compared (two days old, not to be changed any more), and the comparison uses the user's own final days. The user's own figures follow the logs at once. The user's own rank and percentage are always there. Once `final` is `true`, everybody has a rank, and a friend with a final result over at least 7 days has a percentage.
+         *     While the user's rank for the period is not stored yet (`final` is `false`), a friend is shown as ahead of the user, level or behind, without a rank and without a percentage: figures that move every day could be calculated back to daily counts. Of a friend only final days are shown (two days old, not to be changed any more). The user and a friend are compared over the days that are final for both, each from the own first day in the period: a day that is final for one of the two only moves nothing. A friend without a day that is final for both has no standing and does not count for the user's rank. The user's own figures follow the logs at once. The user's own percentage is always there, the own rank once the user has a final day. Once `final` is `true`, everybody has a rank, and a friend with a final result over at least 7 days has a percentage.
          */
         get: operations["showLeague"];
         put?: never;
@@ -2067,9 +2067,9 @@ export interface components {
             award: components["schemas"]["LeagueAward"] | null;
         };
         LeagueEntry: {
-            /** @description While the league is not `final`: only the user's own entry has a rank, one more than the number of friends who are ahead, once the user has a final day. Once it is `final`: everybody with a final result. `null` otherwise. */
+            /** @description While the league is not `final`: only the user's own entry has a rank, one more than the number of friends who are ahead over the days final for both, once the user has a final day; a friend without a standing does not count. Once it is `final`: everybody with a final result. `null` otherwise. */
             rank: number | null;
-            /** @description Of a friend while the league is not `final`: where the friend stands against the user. Friends are not ranked against each other then: a rank among chosen friends could be turned back into a percentage. `null` for the user's own entry, once the league is `final`, and while one of the two has no day that counts. */
+            /** @description Of a friend while the league is not `final`: where the friend stands against the user. Friends are not ranked against each other then: a rank among chosen friends could be turned back into a percentage. `null` for the user's own entry, once the league is `final`, and while the two have no day that is final for both (such a friend can have figures all the same). */
             standing: components["schemas"]["Standing"] | null;
             user: components["schemas"]["PublicUser"];
             /** @description `true` for the user's own entry. */

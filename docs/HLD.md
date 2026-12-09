@@ -854,6 +854,11 @@ not hold up everybody else for ever.
   joined after the user's last final day) is listed with what is always shown of a friend, with no standing,
   after those who are behind and before the entries without figures. Such a friend does not count for the
   user's rank.
+- **A stored result against days still open on the other side.** A stored result holds the whole period. When
+  the other side has fewer final days, the member with the stored result is compared over the days up to the
+  cutoff, read again from the day records with the rules in force now. There is one rules version (§4.6). When
+  a second one comes, this read must use the version the stored result was scored with (`rules_version`), or
+  the two readings of the same days could differ.
 - **Friends are not ranked against each other while the result is not final.** An audit showed why: somebody
   can add accounts of their own as friends, give each a result they choose, and read every day where a real
   friend stands among them. With 48 such accounts that is the friend's reduction to two percentage points,
