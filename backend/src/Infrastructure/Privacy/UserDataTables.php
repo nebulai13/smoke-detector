@@ -60,6 +60,9 @@ final readonly class UserDataTables
             new UserDataTable('duels', 'duels', new DuelsExporter($this->sql), new DuelsOfUser($this->sql)),
             // Leagues (HLD §4.9). A result belongs to its user alone. A friend's stored rank stays.
             new UserDataTable('league_results', 'leagueResults', new LeagueResultsExporter($this->sql), new RowsOfUser($this->sql, 'league_results')),
+            // "Overtaken in a league" (HLD §4.15 "Part 3c"). A standing names two users, the one whose view it is
+            // and the friend: it goes with either account. The export lists the user's own views only.
+            new UserDataTable('league_overtakes', 'leagueStandings', new LeagueStandingsExporter($this->sql), new RowsOfEitherUser($this->sql, 'league_overtakes', 'user_id', 'friend_id')),
             // Badges (HLD §4.10). A badge belongs to its user alone.
             new UserDataTable('user_badges', 'badges', new BadgesExporter($this->sql), new RowsOfUser($this->sql, 'user_badges')),
             // Health milestones for friends, and the settings (HLD §4.11). Each row belongs to its user alone.
@@ -85,6 +88,8 @@ final readonly class UserDataTables
             // export lists a device without its token: that is a credential for pushing to it.
             new UserDataTable('devices', 'devices', new DevicesExporter($this->sql), new RowsOfUser($this->sql, 'devices')),
             new UserDataTable('notification_settings', 'notificationSettings', new NotificationSettingsExporter($this->sql), new RowsOfUser($this->sql, 'notification_settings')),
+            // The reminders the cron job has dealt with (HLD §4.15 "Part 3b"). Each row belongs to its user alone.
+            new UserDataTable('reminders_sent', 'remindersSent', new RemindersSentExporter($this->sql), new RowsOfUser($this->sql, 'reminders_sent')),
             // The notifications that wait to be sent (HLD §4.15 "The outbox"): each row is for one user.
             // The eraser also deletes those of other users that are about the user (the id in params).
             // Last, so that its scan of the table holds its locks for the shortest time. The export lists

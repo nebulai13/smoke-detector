@@ -162,6 +162,10 @@ final class UserDataTablesTest extends IntegrationTestCase
         'league_results.participants' => 'leagueResults.*.participants',
         'league_results.xp' => 'leagueResults.*.xp',
         'league_results.ranked_at' => 'leagueResults.*.rankedAt',
+        'league_overtakes.friend_id' => 'leagueStandings.*.friendId',
+        'league_overtakes.period' => 'leagueStandings.*.period',
+        'league_overtakes.friend_ahead' => 'leagueStandings.*.friendAhead',
+        'league_overtakes.told' => 'leagueStandings.*.told',
         'user_badges.badge_key' => 'badges.*.key',
         'user_badges.awarded_at' => 'badges.*.awardedAt',
         'user_milestones.milestone_key' => 'healthMilestones.*.key',
@@ -201,6 +205,8 @@ final class UserDataTablesTest extends IntegrationTestCase
         'notification_settings.quiet_until' => 'notificationSettings.quietHours.until',
         'notifications_outbox.type' => 'queuedNotifications.*.type',
         'notifications_outbox.created_at' => 'queuedNotifications.*.createdAt',
+        'reminders_sent.type' => 'remindersSent.*.type',
+        'reminders_sent.local_date' => 'remindersSent.*.date',
     ];
 
     /** Stored columns that are deliberately not in the export, and why. */
@@ -254,6 +260,8 @@ final class UserDataTablesTest extends IntegrationTestCase
         'notifications_outbox.expires_at' => 'Until when the sender tries: the schedule of the cron job, which says nothing about the user.',
         'notifications_outbox.not_before' => 'When the sender tries next: the schedule of the cron job, which says nothing about the user.',
         'notifications_outbox.attempts' => 'How often a push service failed: the state of the sender, which says nothing about the user.',
+        'reminders_sent.user_id' => 'The user\'s own id, which is profile.id.',
+        'league_overtakes.user_id' => 'The user\'s own id, which is profile.id. Only the user\'s own views are exported, not what the friend\'s view says about the user.',
         'nudges.day' => 'The local day of the sender: the date of createdAt in the zone of the sender\'s account. It only keeps a nudge to one per friend and day and says nothing more.',
     ];
 
@@ -399,6 +407,12 @@ final class UserDataTablesTest extends IntegrationTestCase
                         'countedDays' => 7, 'rulesVersion' => 'v1', 'scoredAt' => '2026-11-10T23:00:20Z', 'rank' => 2, 'participants' => 4, 'xp' => 100, 'rankedAt' => '2026-11-11T23:01:05Z',
                     ],
                 ],
+                // Who was ahead of the user in the weekly league when it was last looked at, and whether the user was
+                // told: the user's own view, by week, then friend.
+                'leagueStandings' => [
+                    ['period' => '2026-W46', 'friendId' => TestData::uuid(11), 'friendAhead' => false, 'told' => false],
+                    ['period' => '2026-W47', 'friendId' => TestData::uuid(11), 'friendAhead' => true, 'told' => true],
+                ],
                 // The user's badges with their time, in the order of the badge cases.
                 'badges' => [
                     ['key' => 'first_check_in', 'awardedAt' => '2026-11-04T23:00:20Z'],
@@ -442,6 +456,12 @@ final class UserDataTablesTest extends IntegrationTestCase
                     'checkInReminder' => true, 'reminderTime' => '07:15', 'streakAtRisk' => false, 'duels' => true, 'leagues' => true,
                     'reactions' => true, 'nudges' => false, 'badges' => true, 'quietHours' => ['from' => '21:30', 'until' => '06:05'],
                 ],
+                // Which reminders of which day are dealt with (sent, or not needed), by day and type.
+                'remindersSent' => [
+                    ['type' => 'check_in_reminder', 'date' => '2026-11-16'],
+                    ['type' => 'streak_at_risk', 'date' => '2026-11-16'],
+                    ['type' => 'check_in_reminder', 'date' => '2026-11-17'],
+                ],
                 // Which notifications wait to be sent, and since when, the oldest first. Not whom they are about.
                 'queuedNotifications' => [
                     ['type' => 'badge_earned', 'createdAt' => '2026-11-17T11:40:00Z'],
@@ -467,7 +487,7 @@ final class UserDataTablesTest extends IntegrationTestCase
         self::assertSame(
             [
                 'consents' => [], 'planHistory' => [], 'baselineHistory' => [], 'timeZoneHistory' => [], 'smokeLogs' => [], 'days' => [], 'xpEvents' => [],
-                'sessions' => [], 'mailLinks' => [], 'queuedMails' => [], 'friends' => [], 'blockedUsers' => [], 'duels' => [], 'leagueResults' => [], 'badges' => [],
+                'sessions' => [], 'mailLinks' => [], 'queuedMails' => [], 'friends' => [], 'blockedUsers' => [], 'duels' => [], 'leagueResults' => [], 'leagueStandings' => [], 'badges' => [],
                 'healthMilestones' => [], 'settings' => ['milestoneSharing' => 'from_two_weeks', 'showInFriendsFeed' => true], 'reactionsSent' => [], 'feedEvents' => [],
                 'nudgesSent' => [], 'nudgesReceived' => [], 'devices' => [],
                 // Always there, like the settings: who never chose has the defaults.
@@ -475,6 +495,7 @@ final class UserDataTablesTest extends IntegrationTestCase
                     'checkInReminder' => true, 'reminderTime' => '20:00', 'streakAtRisk' => true, 'duels' => true, 'leagues' => true,
                     'reactions' => true, 'nudges' => true, 'badges' => true, 'quietHours' => ['from' => '22:00', 'until' => '08:00'],
                 ],
+                'remindersSent' => [],
                 'queuedNotifications' => [],
             ],
             $export,

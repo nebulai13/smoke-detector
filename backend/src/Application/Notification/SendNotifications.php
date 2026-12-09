@@ -12,6 +12,7 @@ use RuntimeException;
 use SmokeDetector\Application\Account\User;
 use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Account\UserRepository;
+use SmokeDetector\Application\Competition\Duels;
 use SmokeDetector\Application\Friends\FriendLinks;
 use SmokeDetector\Application\TransactionRunner;
 use SmokeDetector\Domain\Notification\QuietHours;
@@ -37,11 +38,17 @@ use Throwable;
  *    - its account is gone: deleted (the row goes with the account anyway);
  *    - its type switched off in the user's settings: deleted, not kept for when it is switched on again;
  *    - in the user's quiet hours, in the user's local time: set to wait until they end, with no try
- *      counted; deleted instead when it would be too old by then;
+ *      counted; deleted instead when it would be too old by then. Not the check-in reminder: the user
+ *      chose its time (HLD §4.15 "Part 3b");
  *    - about a friend (NotificationType::params() names `friendId`): the friend's account must exist and
  *      the two must be friends now (an accepted friendship), otherwise it is deleted without a word. The
  *      row holds the id only; the text gets the name the friend has now. After the quiet hours, so that a
  *      notification that waits for the morning is checked in the morning;
+ *    - an invitation to a duel (type duel_invitation): its duel must exist and be an open proposal now
+ *      (Duel::isOpenAt), otherwise it is deleted without a word: the proposal may have been taken back,
+ *      declined, accepted, deleted with a friendship that ended, or its time may be over (audit of
+ *      2026-12-02). Checked after the friendship, also after the quiet hours. The start and the result of
+ *      a duel are sent whatever became of the duel;
  *    - no device, or none of a platform this server can send to: deleted. What it was about is still in
  *      the app. A platform without a sender (no credentials) counts as if its devices did not exist, and
  *      its devices stay, because the credentials may come.
@@ -115,6 +122,7 @@ final readonly class SendNotifications
         private UserRepository $users,
         private UserNotificationSettings $settings,
         private FriendLinks $links,
+        private Duels $duels,
         private Devices $devices,
         private NotificationTexts $texts,
         private PushSenders $senders,
@@ -212,7 +220,12 @@ final readonly class SendNotifications
             return $this->drop($notification);
         }
 
-        $quietUntil = self::endOfQuietHours($settings->quietHours, $now->setTimezone(new DateTimeZone($user->timeZone->name)));
+        // The check-in reminder comes at the time the user chose, also inside the quiet hours (decided by the
+        // owner on 2026-12-02): it is worth sending only until the end of the day, so waiting for the morning
+        // would mean never.
+        $quietUntil = $notification->type === NotificationType::CheckInReminder
+            ? null
+            : self::endOfQuietHours($settings->quietHours, $now->setTimezone(new DateTimeZone($user->timeZone->name)));
         if ($quietUntil !== null) {
             if ($quietUntil >= $notification->expiresAt) {
                 return $this->drop($notification);
@@ -231,6 +244,12 @@ final readonly class SendNotifications
                 return $this->drop($notification);
             }
             $friendName = $friend->displayName->value;
+        }
+
+        if ($notification->type === NotificationType::DuelInvitation && !$this->proposalIsOpen($notification, $now)) {
+            // The proposal was taken back, answered, deleted with a friendship that ended, or its time is
+            // over: nobody is asked to answer what cannot be answered any more. Not an error.
+            return $this->drop($notification);
         }
 
         $targets = [];
@@ -292,6 +311,16 @@ final readonly class SendNotifications
         $link = $this->links->between($notification->userId, $friendId);
 
         return $link !== null && $link->isAccepted() ? $friend : null;
+    }
+
+    /**
+     * Whether the duel an invitation names still exists and is an open proposal at $now.
+     */
+    private function proposalIsOpen(QueuedNotification $notification, DateTimeImmutable $now): bool
+    {
+        $duel = $this->duels->find($notification->params['duelId'] ?? '');
+
+        return $duel !== null && $duel->isOpenAt($now);
     }
 
     /**

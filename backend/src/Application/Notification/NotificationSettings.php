@@ -16,7 +16,7 @@ final readonly class NotificationSettings
     public function __construct(
         /** The daily reminder to check in. */
         public bool $checkInReminder,
-        /** When the reminder comes, local time, in steps of 15 minutes. It may lie in the quiet hours: then it comes when they end. */
+        /** When the reminder comes, local time, in steps of 15 minutes. It may lie in the quiet hours: the reminder comes at that time all the same (HLD §4.15 "Part 3b"). */
         public TimeOfDay $reminderTime,
         /** No check-in by 21:00 local time. */
         public bool $streakAtRisk,

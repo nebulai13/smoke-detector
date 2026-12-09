@@ -130,6 +130,10 @@ final readonly class UserDataFixture
         $this->fillMilestonesAndSettings($user);
         $this->fillFeed($user, $number);
         $this->fillDevicesAndNotificationSettings($user, $number);
+        // Which reminders of which day are dealt with (HLD §4.15 "Part 3b"), inserted out of order.
+        $this->insert('reminders_sent', [$user, 'check_in_reminder', '2026-11-17']);
+        $this->insert('reminders_sent', [$user, 'streak_at_risk', '2026-11-16']);
+        $this->insert('reminders_sent', [$user, 'check_in_reminder', '2026-11-16']);
     }
 
     /**
@@ -238,6 +242,11 @@ final readonly class UserDataFixture
         // The user nudged the friend, and was delivered; the friend nudged the user, who had checked in.
         $this->insert('nudges', [$user, $friend->value, '2026-11-16', '2026-11-16 18:00:00', 1]);
         $this->insert('nudges', [$friend->value, $user, '2026-11-17', '2026-11-17 07:30:00', 0]);
+        // Who was ahead in the weekly league when it was last looked at, as each of the two saw it, in two weeks
+        // (inserted out of order). The user was told this week that the friend moved ahead.
+        $this->insert('league_overtakes', [$user, $friend->value, '2026-W47', 1, 1]);
+        $this->insert('league_overtakes', [$friend->value, $user, '2026-W47', 0, 0]);
+        $this->insert('league_overtakes', [$user, $friend->value, '2026-W46', 0, 0]);
     }
 
     /**

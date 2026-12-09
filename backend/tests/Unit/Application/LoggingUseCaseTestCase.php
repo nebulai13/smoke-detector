@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace SmokeDetector\Tests\Unit\Application;
 
+use SmokeDetector\Application\Notification\QueuedNotification;
+use SmokeDetector\Application\Notification\QueueNotifications;
 use SmokeDetector\Application\Account\TimeZone;
 use SmokeDetector\Application\Account\User;
 use SmokeDetector\Application\Badge\AwardBadges;
 use SmokeDetector\Application\Badge\AwardedBadge;
 use SmokeDetector\Application\Competition\LeagueScores;
+use SmokeDetector\Application\Competition\NoticeOvertakes;
+use SmokeDetector\Application\Friends\FriendLinks;
 use SmokeDetector\Application\Day\CheckIn;
 use SmokeDetector\Application\Day\DayRecord;
 use SmokeDetector\Application\Day\DayResult;
@@ -36,10 +40,14 @@ use SmokeDetector\Domain\Streak\StreakState;
 use SmokeDetector\Tests\Support\InMemory\InMemoryBadgeRecords;
 use SmokeDetector\Tests\Support\InMemory\InMemoryDayRecords;
 use SmokeDetector\Tests\Support\Fake\SequenceFeedIds;
+use SmokeDetector\Tests\Support\Fake\SequentialIdGenerator;
 use SmokeDetector\Tests\Support\InMemory\InMemoryDuels;
 use SmokeDetector\Tests\Support\InMemory\InMemoryFeedEvents;
+use SmokeDetector\Tests\Support\InMemory\InMemoryFriendLinks;
 use SmokeDetector\Tests\Support\InMemory\InMemoryLeagueResults;
+use SmokeDetector\Tests\Support\InMemory\InMemoryLeagueStandings;
 use SmokeDetector\Tests\Support\InMemory\InMemoryMilestoneRecords;
+use SmokeDetector\Tests\Support\InMemory\InMemoryNotificationOutbox;
 use SmokeDetector\Tests\Support\InMemory\InMemoryNudges;
 use SmokeDetector\Tests\Support\InMemory\InMemoryReactions;
 use SmokeDetector\Tests\Support\InMemory\InMemorySmokeLogs;
@@ -70,6 +78,10 @@ abstract class LoggingUseCaseTestCase extends AccountUseCaseTestCase
     protected InMemoryNudges $nudges;
     /** Here and not with the duel tests: the badges of the duels are awarded from what is stored of them. */
     protected InMemoryDuels $duels;
+    protected InMemoryNotificationOutbox $notifications;
+    protected InMemoryLeagueStandings $leagueStandings;
+    /** Of their own: the ids of duels and awards in the tests stay what they were. */
+    protected SequentialIdGenerator $notificationIds;
 
     protected function setUp(): void
     {
@@ -86,6 +98,9 @@ abstract class LoggingUseCaseTestCase extends AccountUseCaseTestCase
         $this->reactions = new InMemoryReactions($this->transactions);
         $this->nudges = new InMemoryNudges($this->transactions);
         $this->duels = new InMemoryDuels($this->progressRecords, $this->transactions);
+        $this->notifications = new InMemoryNotificationOutbox($this->transactions);
+        $this->leagueStandings = new InMemoryLeagueStandings($this->transactions);
+        $this->notificationIds = new SequentialIdGenerator();
     }
 
     protected function syncLogs(): SyncLogs
@@ -126,6 +141,27 @@ abstract class LoggingUseCaseTestCase extends AccountUseCaseTestCase
             $this->awardBadges(),
             new AwardMilestones($this->milestoneRecords, $this->smokeLogs, $this->dayRecords, $this->publishToFeed()),
             $this->publishToFeed(),
+            $this->noticeOvertakes(),
+        );
+    }
+
+    /**
+     * What tells a user that a friend moved ahead of them in the weekly league (HLD §4.15 "Part 3c"). Here
+     * nobody has friends; the test cases with friends hand theirs in.
+     */
+    protected function noticeOvertakes(?FriendLinks $links = null): NoticeOvertakes
+    {
+        return new NoticeOvertakes(
+            $this->transactions,
+            $this->users,
+            $links ?? new InMemoryFriendLinks($this->transactions),
+            $this->calendars(),
+            $this->dayRecords,
+            $this->progressRecords,
+            $this->leagueResults,
+            $this->leagueStandings,
+            $this->queueNotifications(),
+            $this->logger,
         );
     }
 
@@ -145,7 +181,32 @@ abstract class LoggingUseCaseTestCase extends AccountUseCaseTestCase
      */
     protected function awardBadges(): AwardBadges
     {
-        return new AwardBadges($this->badgeRecords, $this->duels, $this->publishToFeed());
+        return new AwardBadges($this->badgeRecords, $this->duels, $this->publishToFeed(), $this->queueNotifications());
+    }
+
+    /**
+     * What writes the notifications of the events into the outbox (HLD §4.15 "Part 3").
+     */
+    protected function queueNotifications(): QueueNotifications
+    {
+        return new QueueNotifications($this->notifications, $this->notificationIds);
+    }
+
+    /**
+     * @return list<array{string, string, array<string, string>, string, string}> Type, receiver, ids, when it was written and until when it is worth sending, of every waiting notification, in the order they were written.
+     */
+    protected function queued(): array
+    {
+        return array_map(
+            static fn (QueuedNotification $notification): array => [
+                $notification->type->value,
+                $notification->userId->value,
+                $notification->params,
+                $notification->createdAt->format('Y-m-d H:i:s'),
+                $notification->expiresAt->format('Y-m-d H:i:s'),
+            ],
+            $this->notifications->all(),
+        );
     }
 
     /**

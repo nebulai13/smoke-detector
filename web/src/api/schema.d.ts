@@ -384,7 +384,7 @@ export interface paths {
         get: operations["getMyNotificationSettings"];
         /**
          * Change the notification settings (SRS FR-NOTIF-03, FR-ACC-09)
-         * @description Replaces all of them: every member is required. The times are local times of the user. A notification that is due in the quiet hours waits until they end; the reminder time may lie in them. Quiet hours that begin and end at the same time are no quiet hours.
+         * @description Replaces all of them: every member is required. The times are local times of the user. A notification that is due in the quiet hours waits until they end, except the check-in reminder: the reminder time may lie in them, and the reminder then comes at that time all the same. Quiet hours that begin and end at the same time are no quiet hours.
          */
         put: operations["saveMyNotificationSettings"];
         post?: never;
@@ -1232,6 +1232,8 @@ export interface components {
             duels: components["schemas"]["ExportedDuel"][];
             /** @description The user's final results of the league periods, oldest first. */
             leagueResults: components["schemas"]["ExportedLeagueResult"][];
+            /** @description For "overtaken in a league": the user's view of each friend in the weekly leagues, whether the friend was ahead when the final days of both were last compared, and whether the user was told that week that the friend moved ahead. By week, then by friend id. */
+            leagueStandings: components["schemas"]["ExportedLeagueStanding"][];
             /** @description The badges of the user, in the order of `BadgeKey`. */
             badges: components["schemas"]["Badge"][];
             /** @description The health milestones the user has reached at some time, as stored for what friends may see, in the order of `HealthMilestoneKey`. */
@@ -1248,8 +1250,22 @@ export interface components {
             /** @description The devices registered for push notifications, the one registered longest ago first. Without the token: it is a credential for pushing to the device and is never sent to any client. */
             devices: components["schemas"]["ExportedDevice"][];
             notificationSettings: components["schemas"]["NotificationSettings"];
+            /** @description Which reminder of which of the user's own days the server has dealt with, oldest day first: queued as a push notification, or not needed because the user had checked in (or had no streak to lose). It keeps a reminder to once a day. Only the last few days: older entries are deleted. */
+            remindersSent: components["schemas"]["ExportedReminderSent"][];
             /** @description The push notifications to the user that wait to be sent, oldest first. Usually empty: a notification goes out within a minute or two and is deleted from the server then. One can wait longer for the end of the quiet hours. */
             queuedNotifications: components["schemas"]["ExportedQueuedNotification"][];
+        };
+        ExportedReminderSent: {
+            /**
+             * @description The daily check-in reminder, or the warning that a check-in streak is at risk.
+             * @enum {string}
+             */
+            type: "check_in_reminder" | "streak_at_risk";
+            /**
+             * Format: date
+             * @description The user's own day the reminder belongs to.
+             */
+            date: string;
         };
         ExportedQueuedNotification: {
             /**
@@ -2085,6 +2101,16 @@ export interface components {
                 you: boolean;
                 xp: number;
             }[];
+        };
+        ExportedLeagueStanding: {
+            /** @description The key of the week, such as `2026-W47`. */
+            period: string;
+            /** Format: uuid */
+            friendId: string;
+            /** @description Whether the friend was ahead (level is not ahead) when the final days were last compared. */
+            friendAhead: boolean;
+            /** @description Whether the user was told that week that this friend moved ahead. Once per friend and week. */
+            told: boolean;
         };
         /** @description The user's own final result of a period, as it was scored, and the rank once it is decided. */
         ExportedLeagueResult: {

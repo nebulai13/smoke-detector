@@ -7,7 +7,9 @@ namespace SmokeDetector\Tests\Support\InMemory;
 use DateTimeImmutable;
 use LogicException;
 use RuntimeException;
+use SmokeDetector\Application\Account\UserId;
 use SmokeDetector\Application\Notification\NotificationOutbox;
+use SmokeDetector\Application\Notification\NotificationType;
 use SmokeDetector\Application\Notification\QueuedNotification;
 
 /**
@@ -38,6 +40,18 @@ final class InMemoryNotificationOutbox implements NotificationOutbox, InMemorySt
             throw new LogicException('Duplicate notification id.');
         }
         $this->notifications[$notification->id] = $notification;
+    }
+
+    public function isWaiting(UserId $userId, NotificationType $type): bool
+    {
+        $this->transactions?->assertActive('NotificationOutbox::isWaiting()');
+        foreach ($this->notifications as $notification) {
+            if ($notification->userId->equals($userId) && $notification->type === $type) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function claimDue(DateTimeImmutable $now, int $limit, DateTimeImmutable $leaseUntil): array

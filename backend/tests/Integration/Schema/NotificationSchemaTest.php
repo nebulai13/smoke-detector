@@ -98,9 +98,78 @@ final class NotificationSchemaTest extends IntegrationTestCase
         self::assertSame(['PRIMARY'], $this->uniqueIndexes('notifications_outbox'));
     }
 
+    public function test_FR_NOTIF_02_the_reminders_that_are_dealt_with_have_the_columns_and_the_key_of_the_design(): void
+    {
+        self::assertSame(
+            [
+                'user_id' => ['uuid', 'NO', null],
+                // The NotificationType: check_in_reminder or streak_at_risk.
+                'type' => ['varchar(32)', 'NO', self::BIN],
+                // The user's own day the reminder belongs to.
+                'local_date' => ['date', 'NO', null],
+            ],
+            $this->columns('reminders_sent'),
+        );
+        // One row per user, type and day: the key is what keeps two runs from reminding twice. Its first
+        // column serves the foreign key.
+        self::assertSame(
+            [
+                'PRIMARY' => ['user_id', 'type', 'local_date'],
+                // Every run reads the rows of three days and deletes the old ones: without it, each run would
+                // read, and for the delete lock, the whole table (an audit of 2026-12-02).
+                'reminders_sent_date' => ['local_date'],
+            ],
+            $this->indexes('reminders_sent'),
+        );
+    }
+
+    public function test_FR_NOTIF_02_the_league_standings_have_the_columns_and_the_key_of_the_design(): void
+    {
+        self::assertSame(
+            [
+                // Whose view it is: the one who is told when the friend moves ahead.
+                'user_id' => ['uuid', 'NO', null],
+                'friend_id' => ['uuid', 'NO', null],
+                // The key of the week, such as "2026-W47".
+                'period' => ['varchar(8)', 'NO', self::BIN],
+                // Whether the friend was ahead when the final days of both were last compared.
+                'friend_ahead' => ['tinyint(1)', 'NO', null],
+                // Whether the user was told this week that this friend moved ahead: once is enough.
+                'told' => ['tinyint(1)', 'NO', null],
+            ],
+            $this->columns('league_overtakes'),
+        );
+        self::assertSame(
+            [
+                'PRIMARY' => ['user_id', 'friend_id', 'period'],
+                // For the foreign key to the friend.
+                'league_overtakes_friend' => ['friend_id'],
+            ],
+            $this->indexes('league_overtakes'),
+        );
+    }
+
+    public function test_FR_ACC_08_a_league_standing_goes_with_either_of_its_two_accounts(): void
+    {
+        self::assertSame(
+            [
+                ['column' => 'friend_id', 'refers_to' => 'users', 'on_delete' => 'CASCADE'],
+                ['column' => 'user_id', 'refers_to' => 'users', 'on_delete' => 'CASCADE'],
+            ],
+            $this->sql()->rows(
+                'SELECT k.COLUMN_NAME AS `column`, k.REFERENCED_TABLE_NAME AS refers_to, r.DELETE_RULE AS on_delete '
+                . 'FROM information_schema.KEY_COLUMN_USAGE k '
+                . 'JOIN information_schema.REFERENTIAL_CONSTRAINTS r '
+                . 'ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME '
+                . "WHERE k.TABLE_SCHEMA = DATABASE() AND k.TABLE_NAME = 'league_overtakes' AND k.REFERENCED_TABLE_NAME IS NOT NULL "
+                . 'ORDER BY k.COLUMN_NAME',
+            ),
+        );
+    }
+
     public function test_FR_ACC_08_the_rows_of_the_tables_go_with_their_account(): void
     {
-        foreach (['devices', 'notification_settings', 'notifications_outbox'] as $table) {
+        foreach (['devices', 'notification_settings', 'notifications_outbox', 'reminders_sent'] as $table) {
             self::assertSame(
                 [['column' => 'user_id', 'refers_to' => 'users', 'on_delete' => 'CASCADE']],
                 $this->sql()->rows(
