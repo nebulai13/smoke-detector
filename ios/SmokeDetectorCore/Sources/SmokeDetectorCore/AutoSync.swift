@@ -21,17 +21,49 @@ public enum AppEvent: Sendable, Equatable {
 
 /// Runs `sync` at once, and again on `connectionRestored` and `becameActive`, until it is stopped. A failed sync is
 /// passed to `onError` (or dropped quietly) and does not stop the next one. A failing `onError` stops nothing either.
+///
+/// Every trigger starts a sync of its own and does not wait for the one before, as on the web: a sync that hangs
+/// until its time limit does not hold back the next event, and the logbook makes overlapping syncs one run.
 public final class AutoSync: Sendable {
+    private let listening: Task<Void, Never>
+    private let stopped: Protected<Bool>
+
     public init(
         events: AsyncStream<AppEvent>,
         sync: @escaping @Sendable () async throws -> Void,
         onError: (@Sendable (any Error) -> Void)? = nil
     ) {
-        // NOT BUILT YET
+        let stopped = Protected(false)
+        self.stopped = stopped
+        let run: @Sendable () -> Void = {
+            Task {
+                do {
+                    try await sync()
+                } catch {
+                    onError?(error)
+                }
+            }
+        }
+        listening = Task {
+            run()
+            for await event in events {
+                // Checked for every event: an event the stream still held when `stop()` was called starts nothing.
+                if stopped.withLock({ $0 }) {
+                    break
+                }
+                switch event {
+                case .connectionRestored, .becameActive:
+                    run()
+                case .enteredBackground:
+                    break
+                }
+            }
+        }
     }
 
     /// Stops listening. A sync already running is not cancelled.
     public func stop() {
-        // NOT BUILT YET
+        stopped.withLock { $0 = true }
+        listening.cancel()
     }
 }
