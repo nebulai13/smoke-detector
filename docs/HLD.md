@@ -2971,7 +2971,6 @@ light and of dark mode, one per colour scheme.
 - Starting the app without a connection: opening offline loads the app, but the shell restores the session
   from the server first (§6.2, "The shell"); without a connection it says so and offers "Try again". Logging
   after a start without a connection needs the shell to start from what the device knows.
-- Web Push in the browser (the worker has no `push` handler yet).
 - Artwork for the icons (see above), and an `apple-touch-icon`.
 
 ---
