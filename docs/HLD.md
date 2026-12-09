@@ -3038,6 +3038,35 @@ light and of dark mode, one per colour scheme.
   gets the new version at its next navigation or reload).
 - Artwork for the icons (see above), and an `apple-touch-icon`.
 
+### 6.5 iOS client: the core (first part of step 9)
+
+**In progress.** The core of the iOS app without screens is a Swift package, `ios/SmokeDetectorCore`: Swift and
+Foundation only, no dependencies, iOS 17 and macOS 14, Swift 6. It has the same parts as the web core (§6.1):
+`Session`, `API` (bound to one account with `api(for:)`), `APIProblem` / `NetworkError`, `Logbook` and `AutoSync`.
+So far the parts are declared and their tests are written (ported one by one from the web core's tests, plus tests
+for what is new on a device); the code that makes them pass comes next. `ios/README.md` has the commands and the
+table of ported tests.
+
+How it differs from the web core:
+
+- **The refresh token is no cookie.** The app asks for `refreshIn: body` (contract), keeps the token behind a
+  `TokenStore` protocol (the Keychain, in the app) and sends it in the body of refresh and logout. Every refresh
+  stores the new token in place of the old one. The token is removed on a delivered logout, on `end()` and when a
+  renewal is refused. A logout that could not be delivered keeps it until the next start delivers the logout; until
+  then nothing renews the session with it. The access token stays in memory only. No token is ever printed.
+- **Storage and network are behind protocols:** `LogbookStore` (SwiftData in the app; an in-memory store for the
+  tests) and `HTTPTransport` (`URLSession` in the app; a fake server in the tests). The note "a logout is owed" is a
+  `DeviceFlags` flag (`UserDefaults`).
+- **No tabs:** nothing across tabs. One logbook per user per process, so the foreground and a background refresh
+  (`BGAppRefreshTask`) take turns. Log ids are UUIDv7.
+- The calls are typed by hand (`Endpoint`) for now, not generated with `swift-openapi-generator` (§6): the core is
+  meant to have no dependencies.
+
+**What was checked where.** The package and its tests build and run on Linux (Docker image `swift:6.1-noble`).
+Not checked yet, because it needs a Mac: the build for iOS, the app in `ios/App` (an XcodeGen `project.yml`, no
+committed `.xcodeproj`, and a placeholder screen), the Keychain, SwiftData, `URLSession` against a real server and
+the background refresh.
+
 ---
 
 ## 7. Cross-cutting concerns
