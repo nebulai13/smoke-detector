@@ -130,6 +130,50 @@ describe('session', () => {
     expect(session.accessToken()).toBeNull();
   });
 
+  it('FR-ACC-03: confirming the e-mail address signs the user in with the session of the answer', async () => {
+    let body: unknown;
+    server.use(
+      http.post(`${BASE}/auth/verify-email`, async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(SESSION);
+      }),
+    );
+    const session = createSession({ baseUrl: BASE });
+    const statuses: string[] = [];
+    session.onChange((status) => statuses.push(status));
+
+    await session.verifyEmail({ token: 'the-token-of-the-link', password: ' correct horse ' });
+
+    // The password as it was typed, no device label that was not given, the refresh token as a cookie.
+    expect(body).toEqual({ token: 'the-token-of-the-link', password: ' correct horse ', refreshIn: 'cookie' });
+    expect(session.status()).toBe('signedIn');
+    expect(session.accessToken()).toBe('access-1');
+    expect(statuses).toEqual(['signedIn']);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('FR-ACC-03: a confirmation the server refuses is passed on as its problem, and nobody is signed in', async () => {
+    server.use(http.post(`${BASE}/auth/verify-email`, () => problem(401, 'invalid_credentials')));
+    const session = createSession({ baseUrl: BASE });
+
+    await expect(session.verifyEmail({ token: 'the-token-of-the-link', password: 'a wrong one' })).rejects.toMatchObject({ status: 401, type: 'invalid_credentials' });
+
+    expect(session.status()).not.toBe('signedIn');
+    expect(session.accessToken()).toBeNull();
+  });
+
+  it('FR-ACC-03: a confirmation takes the place of a logout that was still to be delivered, like a login', async () => {
+    localStorage.setItem(LOGOUT_OWED_KEY, '1');
+    server.use(http.post(`${BASE}/auth/verify-email`, () => HttpResponse.json(SESSION)));
+    const session = createSession({ baseUrl: BASE });
+
+    await session.verifyEmail({ token: 'the-token-of-the-link', password: 'correct horse battery' });
+
+    // The answer replaced the cookie the logout was owed for.
+    expect(session.status()).toBe('signedIn');
+    expect(localStorage.getItem(LOGOUT_OWED_KEY)).toBeNull();
+  });
+
   it('NFR-05: a refresh replaces the access token', async () => {
     const tokens = ['access-1', 'access-2'];
     server.use(http.post(`${BASE}/auth/refresh`, () => HttpResponse.json({ ...SESSION, accessToken: tokens.shift() })));

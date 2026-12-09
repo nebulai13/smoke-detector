@@ -1,0 +1,379 @@
+/* The look of the shared pieces in src/ui. Mobile first: one phone-width column. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--cloud);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+a {
+  color: var(--link);
+  font-weight: 700;
+  text-underline-offset: 3px;
+}
+
+/* The page frame */
+
+.page {
+  display: flex;
+  justify-content: center;
+  padding: var(--space);
+  min-height: 100vh;
+}
+
+.page--loading {
+  align-items: center;
+}
+
+.page__card {
+  width: 100%;
+  max-width: var(--column);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+}
+
+.page__header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding-top: 24px;
+  text-align: center;
+}
+
+.page__title {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.page__title:focus {
+  outline: none;
+}
+
+.lead {
+  margin: 0;
+  font-size: 1.0625rem;
+}
+
+.muted {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* A closed panel (behind "Nothing arrived?") takes no room. */
+.stack:empty {
+  display: none;
+}
+
+.links {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.links p {
+  margin: 0;
+}
+
+.links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch);
+}
+
+/* Forms */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+  padding: 20px var(--space);
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field__label {
+  font-weight: 700;
+}
+
+.field__input {
+  min-height: var(--touch);
+  padding: 10px 14px;
+  border: 2px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--cloud);
+  color: var(--ink);
+  font: inherit;
+}
+
+.field__input:hover {
+  border-color: var(--ink-soft);
+}
+
+.field__input:focus-visible {
+  border-color: var(--air);
+}
+
+/* A problem: a darker, dashed edge and the words under the field. Never red (docs/BRAND.md). */
+.field__input[aria-invalid='true'] {
+  border-color: var(--problem);
+  border-style: dashed;
+}
+
+.field__hint,
+.field__error {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--ink-soft);
+}
+
+.field__error {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.field__error::before {
+  content: '↳ ';
+}
+
+.consents {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.consents__title {
+  padding: 0;
+  margin-bottom: 4px;
+  font-weight: 800;
+}
+
+.consents__note {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--ink-soft);
+}
+
+.check {
+  display: grid;
+  grid-template-columns: var(--touch) 1fr;
+  align-items: start;
+  column-gap: 4px;
+  padding: 8px 8px 8px 0;
+  border-radius: var(--radius-small);
+  background: var(--mint-soft);
+}
+
+.check--invalid {
+  outline: 2px dashed var(--problem);
+}
+
+.check__box {
+  width: 24px;
+  height: 24px;
+  margin: 12px auto;
+  accent-color: var(--action-bg);
+}
+
+/* The box itself is 24px. The label belongs to it, so a click anywhere on the label ticks the box: the clickable
+   row is at least var(--touch) high. */
+.check__label {
+  min-height: var(--touch);
+  padding: 12px 4px 4px 0;
+  font-size: 0.9375rem;
+}
+
+.check__error {
+  grid-column: 2;
+  padding-bottom: 4px;
+}
+
+/* Buttons */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch);
+  padding: 12px 22px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+.button--primary {
+  background: var(--action-bg);
+  color: var(--action-fg);
+}
+
+.button--primary:active {
+  background: var(--action-bg-pressed);
+  transform: scale(0.98);
+}
+
+.button--secondary {
+  background: transparent;
+  border-color: var(--action-bg);
+  color: var(--link);
+}
+
+.button--quiet {
+  background: transparent;
+  color: var(--link);
+}
+
+.button:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+/* Notices: never red (docs/BRAND.md) */
+
+.notice {
+  padding: 12px var(--space);
+  border-radius: var(--radius-small);
+  border-left: 6px solid var(--problem);
+  background: var(--notice-bg);
+}
+
+.notice p {
+  margin: 0;
+}
+
+.notice > * + *,
+.notice p + p {
+  margin-top: 8px;
+}
+
+/* An alert takes the focus (src/ui/Notice.tsx); the ring shows where the keyboard is. */
+.notice:focus {
+  outline: none;
+}
+
+.notice:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The live region of a page (LiveStatus in src/ui/Notice.tsx) is there while it is empty, so that what is put into
+   it later is read out. Empty, it takes no room: the gap of the column before it is taken back. */
+.page__card > .live:empty {
+  margin-top: calc(-1 * var(--space));
+}
+
+.stack > .live:empty {
+  margin-top: -12px;
+}
+
+.notice--status {
+  border-left-color: var(--air);
+  background: var(--mint-soft);
+}
+
+/* Dex, until the artwork exists (src/ui/DexPlaceholder.tsx) */
+
+.dex-placeholder {
+  position: relative;
+  display: inline-block;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 4px solid var(--air);
+  box-shadow: 0 2px 6px var(--shadow-dex);
+  animation: dex-pulse 3s ease-in-out infinite;
+}
+
+.dex-placeholder__eye {
+  position: absolute;
+  top: 34%;
+  width: 12%;
+  height: 12%;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.dex-placeholder__eye:first-child {
+  left: 30%;
+}
+
+.dex-placeholder__eye:nth-child(2) {
+  right: 30%;
+}
+
+.dex-placeholder__mouth {
+  position: absolute;
+  left: 30%;
+  bottom: 22%;
+  width: 40%;
+  height: 20%;
+  border: 3px solid var(--air);
+  border-top: 0;
+  border-radius: 0 0 999px 999px;
+}
+
+@keyframes dex-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--glow-dex);
+  }
+  50% {
+    box-shadow: 0 0 0 8px var(--glow-dex-gone);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (min-width: 40rem) {
+  .page__header {
+    padding-top: 48px;
+  }
+}

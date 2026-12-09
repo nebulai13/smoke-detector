@@ -1,0 +1,141 @@
+import type { TFunction } from 'i18next';
+
+import { ApiProblem, NetworkError } from '@/core/api/errors';
+
+// What went wrong, in the words of the app (FR-I18N-01). The one place that turns an error of a request into
+// text: decided by status, `type` and the `code` of a field, never by the server's `title`, `message` or
+// `detail` (English, for developers, and possibly telling more than a user should read).
+
+export { ApiProblem, NetworkError };
+
+/** The fields the screens have, with words of their own for each code of the contract. */
+export type FieldName = 'email' | 'displayName' | 'password';
+
+export type FieldErrors = Partial<Record<FieldName, string>>;
+
+/** The errors without the one of a field (it is being corrected). */
+export function without(errors: FieldErrors, field: FieldName): FieldErrors {
+  const rest = { ...errors };
+  delete rest[field];
+
+  return rest;
+}
+
+export interface Explained {
+  /** For an alert of the screen; `null` when the fields say it all. */
+  message: string | null;
+  /** Per field of the screen, shown at that field. */
+  fields: FieldErrors;
+}
+
+type T = TFunction<'translation'>;
+
+export const isProblem = (error: unknown, type: string): error is ApiProblem => error instanceof ApiProblem && error.type === type;
+
+/** Whole minutes to wait, rounded up, at least one. */
+export function minutesToWait(retryAfterSeconds: number): number {
+  return Math.max(1, Math.ceil(retryAfterSeconds / 60));
+}
+
+/**
+ * The longest wait the limits of one device can ask for (the contract's note "Login limits"): 15 minutes. A longer
+ * `Retry-After` on a login comes from the limit per address over all devices, which only somebody guessing from many
+ * places at once can reach. The owner of the address is locked out then too, and a password reset clears it.
+ */
+export const DEVICE_LIMIT_SECONDS = 15 * 60;
+
+/** Whether a refused login means "this address is locked for everybody for now" (see `DEVICE_LIMIT_SECONDS`). */
+export function isAddressLocked(error: unknown): error is ApiProblem & { retryAfterSeconds: number } {
+  return error instanceof ApiProblem && error.status === 429 && error.retryAfterSeconds !== undefined && error.retryAfterSeconds > DEVICE_LIMIT_SECONDS;
+}
+
+function fieldWords(t: T, field: FieldName, code: string): string {
+  switch (field) {
+    case 'email':
+      switch (code) {
+        case 'required':
+          return t('field.email.required');
+        case 'invalid_format':
+          return t('field.email.invalid_format');
+        case 'too_long':
+          return t('field.email.too_long');
+        default:
+          return t('field.other');
+      }
+    case 'displayName':
+      switch (code) {
+        case 'required':
+          return t('field.displayName.required');
+        case 'too_short':
+          return t('field.displayName.too_short');
+        case 'too_long':
+          return t('field.displayName.too_long');
+        case 'invalid_format':
+          return t('field.displayName.invalid_format');
+        default:
+          return t('field.other');
+      }
+    case 'password':
+      switch (code) {
+        case 'required':
+          return t('field.password.required');
+        case 'too_short':
+          return t('field.password.too_short');
+        case 'too_long':
+          return t('field.password.too_long');
+        case 'invalid_format':
+          return t('field.password.invalid_format');
+        default:
+          return t('field.other');
+      }
+  }
+}
+
+/**
+ * The words for an error of a request. `fields` names the fields the screen shows: a field error of the server
+ * on any other field is said in the alert instead, in general words.
+ */
+export function explain(error: unknown, t: T, fields: readonly FieldName[] = []): Explained {
+  if (error instanceof NetworkError) {
+    return { message: t('problem.noConnection'), fields: {} };
+  }
+  if (!(error instanceof ApiProblem)) {
+    return { message: t('problem.unexpected'), fields: {} };
+  }
+  if (error.status === 429 || error.type === 'rate_limited') {
+    const message =
+      error.retryAfterSeconds === undefined ? t('problem.rateLimitedLater') : t('problem.rateLimited', { count: minutesToWait(error.retryAfterSeconds) });
+
+    return { message, fields: {} };
+  }
+  if (error.type === 'invalid_credentials') {
+    return { message: t('problem.invalidCredentials'), fields: {} };
+  }
+  if (error.status >= 500) {
+    return { message: t('problem.server'), fields: {} };
+  }
+  if (error.status === 422 && error.errors !== undefined && error.errors.length > 0) {
+    const shown: FieldErrors = {};
+    let elsewhere = false;
+    for (const { field, code } of error.errors) {
+      const name = fields.find((candidate) => candidate === field);
+      if (name === undefined) {
+        elsewhere = true;
+      } else {
+        shown[name] ??= fieldWords(t, name, code);
+      }
+    }
+
+    return { message: elsewhere ? t('problem.unexpected') : t('problem.checkFields'), fields: shown };
+  }
+
+  return { message: t('problem.unexpected'), fields: {} };
+}
+
+/** Whether a 422 says that a consent text changed since the page was loaded (LEG-03). */
+export function isOutdatedConsent(error: unknown): boolean {
+  return (
+    error instanceof ApiProblem &&
+    (error.errors ?? []).some((fieldError) => fieldError.code === 'outdated_version' && fieldError.field.startsWith('consents.'))
+  );
+}

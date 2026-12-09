@@ -1,0 +1,83 @@
+/* The tokens of docs/BRAND.md (draft v0.1), light and dark. Screens use these, never raw colours: every colour of
+   the web app is written in this file and nowhere else (src/ui/tokens.test.ts checks ui.css).
+
+   Contrast (WCAG 2.1 AA, worked out by src/ui/tokens.test.ts from this file): text needs 4.5:1 against its
+   background, and what shows where to type or what is wrong (the edge of a field, the focus ring, the mark of a
+   problem) needs 3:1 against --surface and --cloud (WCAG 1.4.3 and 1.4.11).
+   - White text on --air is about 3.3:1 and too weak for normal text, so filled buttons use --air-deep in light
+     mode (5.3:1). Links use --air-deep in light mode for the same reason (--sky on --cloud is 2.5:1, --air-deep
+     5.1:1); in dark mode --sky is used as the brand says.
+   - Where a brand colour itself is too weak, the token keeps its hue and saturation and only its lightness is
+     moved, as little as reaches 3:1. Each adjusted token names the brand colour it comes from. */
+
+:root {
+  color-scheme: light dark;
+
+  --air: #12a07c;
+  --air-deep: #0b7a5e;
+  --sky: #3ba9e6;
+  --ember: #ff7a2f; /* streaks only */
+  --gold: #ffc23d; /* XP, levels, badges */
+  --ink: #1c2a33;
+  --cloud: #f5fbf9;
+  --neutral-over: #8a99a3; /* over-limit states: neutral, never red */
+
+  /* Derived for the screens */
+  --surface: #ffffff;
+  --mint-soft: #e3f5ef;
+  --ink-soft: #4a5a63;
+  /* From --neutral-over (#8a99a3, 2.8:1 on --cloud), a little darker: 3.2:1 on --surface, 3.1:1 on --cloud.
+     (The earlier #c9d6d2 was 1.5:1 and 1.4:1.) */
+  --line: #82929d;
+  /* From --neutral-over, darker, so that it stands out from --line (with a dashed edge): 4.8:1 on --surface,
+     4.6:1 on --cloud. The mark of a field with a problem: neutral, never red (BRAND.md). */
+  --problem: #64747f;
+  --action-bg: var(--air-deep);
+  --action-fg: #ffffff;
+  --action-bg-pressed: #08624b;
+  --link: var(--air-deep);
+  /* From --sky (#3ba9e6, 2.5:1 on --cloud), darker: 3.2:1 on --surface, 3.1:1 on --cloud. */
+  --focus: #1c97dc;
+  --notice-bg: #eef2f4;
+
+  /* Shadows and the glow of Dex (black, and the light --air, with some transparency), the same in both modes */
+  --shadow-soft: rgb(0 0 0 / 0.08);
+  --shadow-dex: rgb(0 0 0 / 0.1);
+  --glow-dex: rgb(18 160 124 / 0.25);
+  --glow-dex-gone: rgb(18 160 124 / 0);
+
+  --font: ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --radius: 16px;
+  --radius-small: 12px;
+  --space: 16px;
+  --touch: 48px; /* at least 44px */
+  --column: 28rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --air: #3dd4ac;
+    --air-deep: #7be6c8;
+    --sky: #6cc4f2;
+    --ember: #ff9a5c;
+    --gold: #ffd36e;
+    --ink: #e8f1f0;
+    --cloud: #0e191e;
+    --neutral-over: #7a8a94;
+
+    --surface: #15242a;
+    --mint-soft: #173a33;
+    --ink-soft: #a9bcbf;
+    /* From --neutral-over (#7a8a94), darker, so that it stays quieter than --problem: 3.1:1 on --surface,
+       3.4:1 on --cloud. (The earlier #2c4149 was 1.5:1 and 1.7:1.) */
+    --line: #606f78;
+    /* --neutral-over as the brand has it: 4.47:1 on --surface, 5.0:1 on --cloud. */
+    --problem: var(--neutral-over);
+    --action-bg: var(--air);
+    --action-fg: #0e191e;
+    --action-bg-pressed: var(--air-deep);
+    --link: var(--sky);
+    --focus: var(--sky);
+    --notice-bg: #1c2d34;
+  }
+}
