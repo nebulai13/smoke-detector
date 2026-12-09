@@ -49,7 +49,8 @@ final class WebPushKeyTest extends HttpTestCase
 
     public function test_NFR_05_without_a_session_there_is_no_answer(): void
     {
-        $response = $this->call('GET', '/devices/web-push-key');
+        // Without a token the request is not one the contract allows: that is the point here.
+        $response = $this->callInvalid('GET', '/devices/web-push-key');
 
         self::assertSame(401, $response->status());
         self::assertStringNotContainsString(PushTestKeys::vapid()['public'], $response->body());
