@@ -76,8 +76,11 @@ describe('starting without a connection', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'No connection' })).toBeInTheDocument();
     expect(screen.getByText('You can log now. It is sent when the connection is back.')).toBeInTheDocument();
-    // The product logged last on this device is the one offered.
-    expect(screen.getByRole('button', { name: '+1 Vape' })).toBeInTheDocument();
+    // Not even the product the account logged last (decided after an audit on 2026-12-09: it says what somebody
+    // smokes): the first product is offered, and the others can be chosen.
+    expect(screen.getByRole('button', { name: '+1 Cigarette' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+1 Vape' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('What do you log?')).toHaveValue('cigarette');
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
     // Nothing of the account: no name, no menu, no count of today, no number of logs waiting from before.
     expect(document.body).not.toHaveTextContent('Anna');
@@ -115,6 +118,67 @@ describe('starting without a connection', () => {
       expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
     });
     expect(await pendingOf(me.id)).toBe(1);
+  });
+
+  it('FR-LOG-02: another product can be chosen for the log, and nothing remembers the choice', async () => {
+    localStorage.setItem(LAST_ACCOUNT_KEY, me.id);
+    noConnection();
+    const app = renderApp('/');
+    await screen.findByRole('heading', { level: 1, name: 'No connection' });
+
+    await app.user.selectOptions(screen.getByLabelText('What do you log?'), 'vape');
+    await app.user.click(screen.getByRole('button', { name: '+1 Vape' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Logged in this visit: 1.');
+    expect(await pendingOf(me.id)).toBe(1);
+    expect(Object.keys(localStorage).filter((key) => key.includes('last-product'))).toEqual([]);
+  });
+
+  it('NFR-09: trying again while there is still no connection says so', async () => {
+    localStorage.setItem(LAST_ACCOUNT_KEY, me.id);
+    noConnection();
+    const app = renderApp('/');
+    await screen.findByRole('heading', { level: 1, name: 'No connection' });
+
+    await app.user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('Still no connection.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'No connection' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+  });
+
+  it('FR-LOG-02: when the browser says the connection is back, the app tries by itself', async () => {
+    localStorage.setItem(LAST_ACCOUNT_KEY, me.id);
+    noConnection();
+    renderApp('/');
+    await screen.findByRole('heading', { level: 1, name: 'No connection' });
+
+    givenAnAccount({ me });
+    server.use(http.post(`${BASE}/auth/refresh`, () => HttpResponse.json(session(me.id))));
+    window.dispatchEvent(new Event('online'));
+
+    expect(await screen.findByRole('region', { name: 'Today’s count' })).toBeInTheDocument();
+  });
+
+  it('FR-LOG-02: after the connection is back the app opens at its start, where the waiting logs are sent', async () => {
+    // An audit of 2026-12-09: the logs are sent by the start screen; opened at another address they would have waited.
+    localStorage.setItem(LAST_ACCOUNT_KEY, me.id);
+    noConnection();
+    const sent = givenLogsAreAccepted();
+    const app = renderApp('/settings');
+    await screen.findByRole('heading', { level: 1, name: 'No connection' });
+    await app.user.click(screen.getByRole('button', { name: '+1 Cigarette' }));
+    await screen.findByRole('status');
+
+    givenAnAccount({ me });
+    server.use(http.post(`${BASE}/auth/refresh`, () => HttpResponse.json(session(me.id))));
+    await app.user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByRole('region', { name: 'Today’s count' })).toBeInTheDocument();
+    expect(app.where()).toBe('/');
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
   });
 
   it('FR-LOG-02: when the connection is back and the session is the same account’s, the app opens and the logs go out', async () => {
