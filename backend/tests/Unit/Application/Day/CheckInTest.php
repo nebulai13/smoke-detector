@@ -146,6 +146,49 @@ final class CheckInTest extends LoggingUseCaseTestCase
         self::assertSame([[6, 6, 6, 6, 0], 510, [2, 210, 300], true], self::progress($theDayBefore->progress));
     }
 
+    public function test_FR_GAME_06_a_streak_that_a_later_missed_day_has_ended_is_not_celebrated(): void
+    {
+        // Decided by the owner on 2026-12-09. The 15th and the 16th are over and not checked in; today is the 17th.
+        $this->givenOnboarded($this->anna, '2026-11-10', '2026-11-15', streaks: [3, 3, 3, 3, 0], totalXp: 300, level: 2);
+
+        $result = $this->checkInOn('2026-11-15');
+
+        // The 15th takes the streak to 4, and the 16th, over and not checked in, ends it: the progress of the
+        // same answer says 0. "Streak: 4" next to it would be a celebration of something that is gone already.
+        // What the day itself was stays: checked in, under the limit, smoke-free.
+        self::assertSame(['checked_in', 'under_limit_day:4', 'smoke_free_day'], self::events($result->events));
+        self::assertSame([[0, 4, 0, 4, 0], 370, [2, 70, 300], true], self::progress($result->progress));
+
+        // Once the 16th is checked in too, nothing has ended the streak: both days celebrate it.
+        $yesterday = $this->checkInOn('2026-11-16');
+        self::assertSame(['checked_in', 'under_limit_day:5', 'smoke_free_day', 'streak_extended:5'], self::events($yesterday->events));
+        self::assertSame(['checked_in', 'under_limit_day:4', 'smoke_free_day', 'streak_extended:4'], self::events($this->checkInOn('2026-11-15')->events));
+    }
+
+    public function test_FR_GAME_06_a_streak_that_a_freeze_carries_over_a_later_missed_day_is_celebrated(): void
+    {
+        // As above, but a freeze is held: the 16th uses it, and the streak of the 15th is still there.
+        $this->givenOnboarded($this->anna, '2026-11-10', '2026-11-15', streaks: [3, 3, 3, 3, 1], totalXp: 300, level: 2);
+
+        $result = $this->checkInOn('2026-11-15');
+
+        self::assertSame(['checked_in', 'under_limit_day:4', 'smoke_free_day', 'streak_extended:4'], self::events($result->events));
+        self::assertSame([[4, 4, 0, 4, 0], 370, [2, 70, 300], true], self::progress($result->progress));
+    }
+
+    public function test_FR_GAME_06_a_milestone_and_the_freeze_that_carries_the_streak_over_the_next_missed_day_are_celebrated(): void
+    {
+        // The 15th would be day 7: a milestone and a freeze. The 16th is over and not checked in and uses that
+        // freeze: the streak is still there, and the 15th celebrates all of it.
+        $this->givenOnboarded($this->anna, '2026-11-10', '2026-11-15', streaks: [6, 6, 6, 6, 0], totalXp: 300, level: 2);
+
+        $kept = self::events($this->checkInOn('2026-11-15')->events);
+
+        self::assertContains('streak_extended:7', $kept);
+        self::assertContains('streak_milestone:7', $kept);
+        self::assertContains('freeze_earned:1', $kept);
+    }
+
     public function test_FR_GAME_04_a_freeze_covers_a_missed_open_day_in_the_projection(): void
     {
         $this->givenOnboarded($this->anna, '2026-11-10', '2026-11-16', streaks: [8, 8, 8, 8, 1], totalXp: 1000, level: 4);

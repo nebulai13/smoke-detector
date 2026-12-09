@@ -1490,7 +1490,7 @@ export interface components {
             deletedAt: string | null;
         };
         /**
-         * @description What a day gives the user to see and hear. `under_limit_day`: value = the new under-limit streak. `streak_extended`: the new check-in streak. `streak_milestone`: the milestone reached, in days. `freeze_earned` and `freeze_used`: the freezes held afterwards. `streak_broken`: the length the check-in streak had. `level_up`: the level reached, one event per level. `checked_in` and `smoke_free_day` have no value. New values may be added: an app ignores what it does not know.
+         * @description What a day gives the user to see and hear. `under_limit_day`: value = the new under-limit streak. `streak_extended`: the new check-in streak. `streak_milestone`: the milestone reached, in days. `freeze_earned` and `freeze_used`: the freezes held afterwards. `streak_broken`: the length the check-in streak had. `level_up`: the level reached, one event per level. `checked_in` and `smoke_free_day` have no value. New values may be added: an app ignores what it does not know. The answer of a check-in leaves out `streak_extended`, `streak_milestone` and `freeze_earned` of a day whose check-in streak has ended since: a later day is over, not checked in and not covered by a freeze. The `progress` of the same answer then shows the streak as 0, and checking that later day in (while it is open) brings both back.
          * @enum {string}
          */
         DayEventType: "checked_in" | "under_limit_day" | "smoke_free_day" | "streak_extended" | "streak_milestone" | "freeze_earned" | "freeze_used" | "streak_broken" | "level_up";
