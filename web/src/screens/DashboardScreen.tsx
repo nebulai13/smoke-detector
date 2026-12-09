@@ -37,7 +37,8 @@ export function DashboardScreen() {
   const day = useToday(me.id, toOnboarding);
   const [product, setProduct] = useState<ProductType>(() => lastProduct(me.id) ?? me.plan?.defaultProduct ?? 'cigarette');
   const [message, setMessage] = useState<string | null>(null);
-  const [events, setEvents] = useState<DayEvent[] | null>(null);
+  // The answer of the last check-in, with the day it was for.
+  const [checked, setChecked] = useState<{ date: string; events: DayEvent[] } | null>(null);
   const [question, setQuestion] = useState<number | null>(null);
   const checking = useBusy();
   const leaving = useBusy();
@@ -68,7 +69,7 @@ export function DashboardScreen() {
     await checking.run(async () => {
       setMessage(null);
       try {
-        setEvents(await day.checkIn(date));
+        setChecked({ date, events: await day.checkIn(date) });
       } catch (error) {
         if (isProblem(error, 'plan_required')) {
           // The server has no plan for this account: the onboarding, not an error.
@@ -117,6 +118,8 @@ export function DashboardScreen() {
   }
 
   const { today } = day;
+  // A later day than the one checked in that is still open (and not checked in): the first of them, as it is now.
+  const openLater = checked === null ? null : (day.openDays.filter((open) => open.date > checked.date).map((open) => open.date).sort()[0] ?? null);
 
   return (
     <Page title={t('dashboard.title')}>
@@ -161,7 +164,7 @@ export function DashboardScreen() {
           {t('dashboard.checkIn')}
         </Button>
       )}
-      <LiveStatus label={t('dashboard.celebration')}>{events === null ? null : <Celebration events={events} />}</LiveStatus>
+      <LiveStatus label={t('dashboard.celebration')}>{checked === null ? null : <Celebration events={checked.events} openLater={openLater} today={today?.date ?? null} />}</LiveStatus>
       {today === null ? null : <OpenDays today={today.date} days={day.openDays} busy={checking.busy} onCheckIn={(date) => void checkIn(date)} />}
       {day.progress === null ? null : <ProgressPanel progress={day.progress} />}
       <div className="links">

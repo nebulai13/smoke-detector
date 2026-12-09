@@ -2039,7 +2039,10 @@ its events in a status region "Checked in" (a type this version does not know is
 today's date is known, `GET /days` asks for the two days before it (worked out from the server's date string, never
 from the device's clock or zone); the days among them that are open and not checked in are offered under "Still
 open" ("Yesterday", the day before by its date, with day and month from `Intl` in UTC; English uses the British
-order, "30 November"). A failure of that request is silent.
+order, "30 November"). A failure of that request is silent. When a check-in of an earlier day answers without
+`streak_extended` and a later day is still open and not checked in (the server leaves the streak out when such a
+day has ended it), "Checked in" also says so and that checking that day in keeps the streak ("Yesterday is not
+checked in yet, and that ended your check-in streak. …", or the day by its date); otherwise nothing of the kind.
 
 **Nudges on the dashboard** (FR-SOC-03; §4.12). The dashboard asks `GET /nudges` when it opens and when the app comes
 to the front again (`app/useToday.ts`). While today is not checked in, a region "Nudges" above the check-in lists
