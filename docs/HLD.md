@@ -195,7 +195,7 @@ erDiagram
 | Friends | `GET/POST /me/invite`, `GET /friends`, `POST /friends/requests` (by invite code), `POST /friends/requests/{accept,decline,withdraw}`, `POST /friends/{remove,block,unblock}`, `GET /friends/blocked`. The other user's id is in the body (§4.7) |
 | Competition | `GET/POST /duels`, `POST /duels/{show,accept,decline,cancel}` with the duel id in the body (§4.8). `GET /leagues?type&period` and `GET /leagues/xp` (§4.9) |
 | Social | `GET /feed` (§4.12), `POST /feed/reactions` (§4.13), `POST /friends/nudge` and `GET /nudges` (§4.14). The ids are in the body (§4.7) |
-| Devices | `POST /devices` (register or update, the device id in the body), `POST /devices/remove`, `GET/PUT /me/notification-settings` (§4.15) |
+| Devices | `POST /devices` (register or update, the device id in the body), `POST /devices/remove`, `GET /devices/web-push-key`, `GET/PUT /me/notification-settings` (§4.15) |
 
 ### 4.5 Auth & account design (step 3)
 
@@ -1251,6 +1251,16 @@ token | subscription}`:
 | Again | registering the same id again replaces token and platform (tokens change). A token or endpoint that another account registered is moved to this one: one phone, one user at a time, so a user never gets the pushes of the previous user of the phone |
 | How many | at most 10 devices per user; the eleventh replaces the one registered longest ago |
 | Removing | `POST /devices/remove {deviceId}` (the app calls it at logout and when the user takes the permission back). Removing an id that is not the user's, or none, changes nothing and answers the same |
+
+**The server's Web Push key.** `GET /devices/web-push-key` (signed in, like the other device calls; answered with
+`Cache-Control: no-store` like every signed-in JSON answer) gives `{"publicKey": "<the VAPID public key>"}` from
+`push.webPush` of the settings, or `{"publicKey": null}` when that section is not configured (the app then offers no
+notifications in the browser). A browser needs this key as the `applicationServerKey` of its push subscription, which
+it then registers with `POST /devices`. The key may leave the server because it is the public half of the VAPID key
+pair (RFC 8292): it is the same for everybody, every push service sees it anyway, and it only lets a push service
+check that a message was signed with the private key. The private key and the contact (`subject`) never leave the
+server. A browser that subscribed with an older key gets nothing after the key changed: the app subscribes again when
+the answer differs from the key it subscribed with.
 
 A Web Push endpoint must be a public host name with a path: no IP address, no `localhost`, no name of one
 part, no port, no name and password. The server will send requests to it, so it must not be made to call

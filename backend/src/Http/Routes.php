@@ -58,6 +58,7 @@ use SmokeDetector\Http\Action\Nudge\ListNudgesAction;
 use SmokeDetector\Http\Action\Nudge\NudgeFriendAction;
 use SmokeDetector\Http\Action\Notification\RegisterDeviceAction;
 use SmokeDetector\Http\Action\Notification\RemoveDeviceAction;
+use SmokeDetector\Http\Action\Notification\ShowWebPushKeyAction;
 use SmokeDetector\Http\Middleware\AuthenticationMiddleware;
 
 /**
@@ -184,5 +185,7 @@ final readonly class Routes
         $routes->put('/me/notification-settings', SaveNotificationSettingsAction::class);
         $routes->post('/devices', RegisterDeviceAction::class);
         $routes->post('/devices/remove', RemoveDeviceAction::class);
+        // The server's public Web Push key, for a browser's subscription (the public half only).
+        $routes->get('/devices/web-push-key', ShowWebPushKeyAction::class);
     }
 }
