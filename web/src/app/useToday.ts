@@ -62,8 +62,6 @@ export interface Today {
   checkIn: (date: string) => Promise<DayEvent[]>;
   /** Tries to send what waits; answers how many items still wait. */
   sendBeforeLogout: () => Promise<number>;
-  /** Empties the logbook of this account on this device. */
-  clear: () => Promise<void>;
 }
 
 export function useToday(userId: string, onPlanRequired: () => void): Today {
@@ -424,10 +422,6 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
     return (await openLogbook()).pending();
   }, [openLogbook, quietSync]);
 
-  const clear = useCallback(async () => {
-    await (await openLogbook()).clear();
-  }, [openLogbook]);
-
   let delta = 0;
   for (const change of unsettled.current.values()) {
     delta += change.delta;
@@ -451,6 +445,5 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
     retry,
     checkIn,
     sendBeforeLogout,
-    clear,
   };
 }

@@ -70,7 +70,7 @@ export function HealthSection({ health, timeZone, language }: HealthSectionProps
           <p className="muted">{t('progressScreen.since', { date: date(value.since), time: timeAt(value.since, timeZone, language) })}</p>
           <p className="milestones__lead">{t('progressScreen.lead')}</p>
           {value.vapingOnly ? <p className="milestones__note">{t('progressScreen.vaping')}</p> : null}
-          <ul className="milestones">
+          <ul role="list" className="milestones">
             {value.milestones.map((milestone) => (
               <li key={milestone.key} className={milestone.reached ? 'milestone milestone--reached' : 'milestone'}>
                 <h3 className="milestone__when">{t(`milestones.after.${milestone.key}`)}</h3>

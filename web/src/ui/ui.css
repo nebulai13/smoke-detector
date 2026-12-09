@@ -661,14 +661,22 @@ select.field__input {
 
   /* Without icons the words carry the bar. They grow with the screen: 12px on a 320px screen, where "Freunde" and
      "Leagues" just fit five across (also in a wide font such as DejaVu Sans), up to 14px from about 390px. They are
-     never broken onto a second line. */
+     never broken onto a second line (the bar keeps its height). With enlarged text a word that does not fit its
+     share ends in "…" inside it, instead of running over its neighbours: a block with one line of the bar's height,
+     since a flex box does not cut its text with an ellipsis. */
   .main-nav__link {
+    display: block;
+    min-width: 0;
     padding: 4px 2px;
     border: none;
     border-radius: var(--radius-small);
     background: transparent;
     font-size: clamp(0.75rem, 3.6vw, 0.875rem);
+    line-height: calc(var(--touch) - 8px);
+    text-align: center;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* The current one: a filled block and heavier letters, so that it stands out without the colour alone. */

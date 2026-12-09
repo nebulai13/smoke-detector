@@ -53,7 +53,7 @@ export function IncomingChallenges({ duels, timeZone, working, locked, onAccept,
 
   return (
     <DuelSection title={t('duels.incomingTitle')}>
-      <ul className="people">
+      <ul role="list" className="people">
         {duels.map((duel) => {
           const name = nameFor(duel);
 
@@ -110,7 +110,7 @@ export function OutgoingChallenges({ duels, working, locked, onWithdraw }: Outgo
 
   return (
     <DuelSection title={t('duels.outgoingTitle')}>
-      <ul className="people">
+      <ul role="list" className="people">
         {duels.map((duel) => {
           const name = nameFor(duel);
 
@@ -192,7 +192,7 @@ export function RunningDuels({ duels, onShow }: RunningProps) {
   return (
     <DuelSection title={t('duels.runningTitle')}>
       <p className="muted">{t('duels.runningNote')}</p>
-      <ul className="people">
+      <ul role="list" className="people">
         {duels.map((duel) => {
           const name = nameFor(duel);
           const own = duel.mine?.reductionPercent ?? null;
@@ -261,7 +261,7 @@ export function FinishedDuels({ duels, onShow }: FinishedProps) {
 
   return (
     <DuelSection title={t('duels.finishedTitle')}>
-      <ul className="people">
+      <ul role="list" className="people">
         {duels.map((duel) => {
           const name = nameOf(duel);
           const own = duel.mine?.reductionPercent ?? null;

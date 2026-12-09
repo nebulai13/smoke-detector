@@ -18,7 +18,7 @@ export function MoreScreen() {
 
   return (
     <Page title={t('more.title')}>
-      <ul className="more-list">
+      <ul role="list" className="more-list">
         {entries.map((entry) => (
           <li key={entry.to}>
             <Link to={entry.to} className="more-link">

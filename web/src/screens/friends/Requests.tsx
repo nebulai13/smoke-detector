@@ -30,7 +30,7 @@ export function IncomingRequests({ requests, working, locked, onAccept, onDeclin
       <h2 id={heading} className="section-title">
         {t('friends.incomingTitle')}
       </h2>
-      <ul className="people">
+      <ul role="list" className="people">
         {requests.map(({ user }) => {
           const name = user.displayName;
 
@@ -100,7 +100,7 @@ export function OutgoingRequests({ requests, working, locked, onWithdraw }: Outg
       <h2 id={heading} className="section-title">
         {t('friends.outgoingTitle')}
       </h2>
-      <ul className="people">
+      <ul role="list" className="people">
         {requests.map(({ user }) => {
           const name = user.displayName;
 
@@ -151,7 +151,7 @@ export function BlockedList({ blocked, working, locked, onUnblock }: BlockedProp
         {t('friends.blockedTitle')}
       </h2>
       <p className="muted">{t('friends.blockedText')}</p>
-      <ul className="people">
+      <ul role="list" className="people">
         {blocked.map(({ user }) => {
           const name = user.displayName;
 

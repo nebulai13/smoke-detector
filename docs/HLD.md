@@ -2034,7 +2034,8 @@ the friends, duels, leagues, "More", feed, progress and settings screens share a
   user is.
 - *On a phone* (narrower than 40rem, 640px) the menu is a bar fixed at the bottom of the screen, where a thumb reaches
   it: the five links side by side in one row, equal shares, each 48px high (`--touch`), the words not broken (12px on
-  a 320px screen, growing to 14px at about 390px, so that "Freunde" and "Leagues" fit five across even in a wide font).
+  a 320px screen, growing to 14px at about 390px, so that "Freunde" and "Leagues" fit five across even in a wide font;
+  with enlarged text a word that does not fit its share ends in "…" inside it and never runs over its neighbour).
   There are no icons (no artwork). The current entry is a filled block with heavier letters, so it does not depend on
   colour alone. The bar keeps out of the safe area (`env(safe-area-inset-bottom)` below, the insets at the sides;
   `index.html` sets `viewport-fit=cover` so that a phone reports them). The page gets room at its end for the bar
@@ -2370,8 +2371,20 @@ shows no button for either. Avatar artwork.
 something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
 empties the logbook of the account on this device (`logbook.clear()`) and forgets what the app keeps for the
 account in `localStorage`, the product logged last and the badges shown (`forgetAccountOnDevice` in
-`app/deviceMemory.ts`), before `session.logOut()`. "Log out" on the onboarding forgets the same keys (its account
-has no logbook to empty that the dashboard would not have emptied).
+`app/deviceMemory.ts`), before `session.logOut()`. "Log out" on the onboarding does the same through the same
+function (`logOutHere` in `app/deviceMemory.ts`): an account whose plan is gone may have logged before. A logbook
+that cannot be opened does not stop either logout.
+
+**Changed after the audits of 2026-12-09** (`app/copilot-findings.test.tsx`).
+
+- The onboarding saves the plan (`PUT /me/plan`) through the API bound to its account (`services.apiFor(me.id)`),
+  so a plan never goes out with the token of somebody who logged in in another tab meanwhile. The account gate's
+  `GET /me` stays unbound on purpose: it asks whose the session is. The screens before signing in (login, register,
+  password, confirmation) have no account to bind to.
+- "Log out" on the onboarding empties the logbook too (above).
+- Every `<ul>` and `<ol>` says `role="list"`: Safari with VoiceOver drops a list (and its number of entries) when its
+  markers are styled away, and every list of the app is styled.
+- An address with a slash at its end (`/feed/`) marks the same entry of the main menu as without it.
 
 **Changed after the audits of 2026-12-02.**
 
@@ -2379,8 +2392,8 @@ has no logbook to empty that the dashboard would not have emptied).
    in another tab, this tab's next access token is theirs. `Session.userId()` says whose the token is (the JWT's
    `sub`, decoded without a check; `null` when it cannot be read, which changes nothing) and `onUserChange` tells
    when that changes. The account gate then loads `GET /me` again and builds the whole signed-in area anew for that
-   account (keyed by its id: its logbook, its last product). Every request of an account's dashboard, days, check-in
-   and logbook goes through an API bound to that account (`services.apiFor(userId)`), which refuses to send with
+   account (keyed by its id: its logbook, its last product). Every request of an account's dashboard, days, check-in,
+   logbook and screens (and its plan, since 2026-12-09) goes through an API bound to that account (`services.apiFor(userId)`), which refuses to send with
    another user's token, also after a renewal in the middle of a sync: the logs stay in that account's outbox and go
    out when it is signed in again.
 2. *A browser that keeps no data* (IndexedDB cannot be opened, e.g. some private windows). A log says "This browser
@@ -2607,12 +2620,15 @@ read counts as empty, and one that cannot be written (the storage is full) chang
   Built files carry a hash of their content in their name, so a file kept under that name is that file,
   whichever version kept it. A page is never answered from an earlier version's cache.
 - A page (a navigation) is answered with the app's `index.html`, never with its own address. With a connection:
-  this build's page from the network is shown and replaces the kept one. If no page is kept (the browser threw
-  the cache away, or it was never filled), the whole version is fetched and kept again instead; if that fails,
-  nothing is kept. The page is answered from the network meanwhile. There is one such fill at a time, shared by
-  every page that asks meanwhile, and after a fill that failed the worker does not try again until it is
-  started anew (the browser stops an idle worker), so a bad deploy or a full device does not fetch the whole
-  app at every navigation. **A page is never kept without its files.** The page of another build (it names built files
+  this build's page from the network is shown and replaces the kept one, but only when every other file of the
+  version is kept too: a kept page does not prove that its files are (the browser may lose single files). The
+  worker looks for each file of the list in the cache; a file that cannot be read counts as missing. If any is
+  missing (the browser threw the cache away, it was never filled, or it lost single files), the missing files
+  are fetched and kept again, with the page last; if that fails, nothing new is kept. The page is answered from
+  the network meanwhile. There is one such fill at a time, shared by every page that asks meanwhile, and after
+  a fill that failed the worker does not try again until it is started anew (the browser stops an idle worker),
+  so a bad deploy or a full device does not fetch the app at every navigation. (Changed after the audit of
+  2026-12-09: before, a kept page was taken for a whole cache.) **A page is never kept without its files.** The page of another build (it names built files
   this version does not have) gives the kept page, whose files are all on the device. A server error gives the
   kept page. Any other success (a maintenance page, a hotel portal) is shown as without a worker and never kept.
   Without a connection the kept page is shown.
@@ -2659,8 +2675,8 @@ script loaded later (a dynamic `import()`, a split chunk) must change this rule 
 
 - *Storage full:* keeping fails, answering does not; pages and files come from the network. An install that
   cannot keep its files fails and the running version stays.
-- *Cache thrown away by the browser:* files come from the network; the next page with a connection fetches and
-  keeps the whole version again.
+- *Cache thrown away by the browser, or single files lost:* files come from the network; the next page with a
+  connection fetches and keeps the missing files again.
 - *A broken deploy* (missing files, a page answered where a file should be, a maintenance page): the new
   version's install fails, the running version stays and keeps showing its own page. Once the deploy is
   repaired, the next update check (a navigation, or the app coming back to the front, at most once an hour)

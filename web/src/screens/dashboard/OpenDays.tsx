@@ -28,7 +28,7 @@ export function OpenDays({ today, days, busy, onCheckIn }: OpenDaysProps) {
       <h2 id={heading} className="section-title">
         {t('dashboard.openTitle')}
       </h2>
-      <ul className="open-days__list">
+      <ul role="list" className="open-days__list">
         {days.map((day) => {
           const named = day.date === yesterday ? null : dayAndMonth(day.date, i18n.language as Language);
 

@@ -19,7 +19,7 @@ export function Nudges({ nudgedBy }: { nudgedBy: PublicUser[] }) {
       <h2 id={heading} className="section-title">
         {t('dashboard.nudgesTitle')}
       </h2>
-      <ul className="nudges__list">
+      <ul role="list" className="nudges__list">
         {nudgedBy.map((user) => (
           <li key={user.userId}>{t('dashboard.nudgedBy', { name: user.displayName })}</li>
         ))}

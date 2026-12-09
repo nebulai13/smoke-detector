@@ -31,7 +31,7 @@ export function FeedItem({ entry, sentence, working, locked, earned, onReact }: 
       <li className="feed-entry">
         <p className="feed-entry__text">{sentence}</p>
         {reactions.length === 0 ? null : (
-          <ul className="feed-entry__reactions" aria-label={t('feed.reactions')}>
+          <ul role="list" className="feed-entry__reactions" aria-label={t('feed.reactions')}>
             {reactions.map(({ user, reaction }) => (
               // One reaction per user and entry (FR-SOC-02): the user is the key.
               <li key={user.userId}>

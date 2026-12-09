@@ -90,7 +90,8 @@ export async function answer(request: AskedFor, world: WorkerWorld): Promise<Res
 }
 
 /**
- * Fetches every file of the list (the page possibly already fetched: `page`) and keeps them, or fails.
+ * Fetches the files given (every file of the build unless told otherwise; the page possibly already fetched: `page`)
+ * and keeps them, or fails.
  *
  * - An answer that is not a success, or was redirected, fails it.
  * - An HTML answer where a script, a style sheet, the manifest or an image belongs fails it: a server that
@@ -102,9 +103,9 @@ export async function answer(request: AskedFor, world: WorkerWorld): Promise<Res
  * without its files. When keeping fails half way (the storage is full), what was kept of this version is
  * removed again.
  */
-async function fill(world: WorkerWorld, page: Response | null): Promise<void> {
+async function fill(world: WorkerWorld, page: Response | null, files: readonly string[] = world.files): Promise<void> {
   const fetched = await Promise.all(
-    world.files.map(async (file) => {
+    files.map(async (file) => {
       const url = new URL(file, world.scope).href;
       const response = file === SHELL_FILE && page !== null ? page : await world.fetch(url);
       if (!response.ok || response.redirected) {
@@ -138,8 +139,9 @@ async function fill(world: WorkerWorld, page: Response | null): Promise<void> {
  * sent anywhere new nor used as a key).
  *
  * - Without a connection: the kept page; with nothing kept, the page fails as without a worker.
- * - This build's page from the network: shown. It replaces the kept one; when none is kept (the browser threw
- *   the cache away, or it was never filled), the whole version is fetched and kept again, never the page alone.
+ * - This build's page from the network: shown. It replaces the kept one when every file of the build is kept too;
+ *   when files are missing (the browser threw the cache away, it was never filled, or it lost single files), the
+ *   missing ones are fetched and kept again with the page, never the page alone.
  * - The page of another build (it names built files this version does not have; a deploy happened, and the
  *   worker of that build has not taken over yet): the kept page, whose files are all on the device; with
  *   nothing kept, the network's.
@@ -180,12 +182,15 @@ async function answerPage(world: WorkerWorld): Promise<Response> {
 }
 
 /**
- * Keeps this build's page over the kept one, or, when none is kept, fills the whole cache again: one fill at a
- * time, shared by every page that finds the cache empty meanwhile, and none after a fill failed while this
- * worker runs (`WorkerMemory`). The page itself has been answered from the network already.
+ * Keeps this build's page over the kept one when every other file of the build is kept as well. A kept page alone
+ * does not prove that: the browser may have lost single files. Otherwise the cache is made whole: the files that are
+ * missing (a cache that cannot be read misses all of them) are fetched and kept, the page last. One fill at a time,
+ * shared by every page that finds the cache incomplete meanwhile, and none after a fill failed while this worker runs
+ * (`WorkerMemory`). The page itself has been answered from the network already.
  */
 async function renew(world: WorkerWorld, url: string, page: Response): Promise<void> {
-  if ((await keptPage(world, url)) !== undefined) {
+  const missing = await missingFiles(world);
+  if (missing.length === 0) {
     await world.caches.put(cacheNameOf(world.version), url, page);
 
     return;
@@ -200,7 +205,9 @@ async function renew(world: WorkerWorld, url: string, page: Response): Promise<v
     return;
   }
   // Decided and recorded without waiting in between, so a second page cannot start a fill of its own.
-  const filling = fill(world, page).catch((error: unknown) => {
+  // The page goes with the missing files every time: the fresh page replaces the kept one.
+  const missingWithPage = missing.includes(SHELL_FILE) ? missing : [...missing, SHELL_FILE];
+  const filling = fill(world, page, missingWithPage).catch((error: unknown) => {
     memory.fillFailed = true;
     throw error;
   });
@@ -241,6 +248,16 @@ async function answerEarlier(url: string, world: WorkerWorld): Promise<Response 
   }
 
   return null;
+}
+
+/** The files of the build the cache of this version does not hold; a file that cannot be read counts as missing. */
+async function missingFiles(world: WorkerWorld): Promise<string[]> {
+  const name = cacheNameOf(world.version);
+  const kept = await Promise.all(
+    world.files.map(async (file) => (await world.caches.match(name, new URL(file, world.scope).href).catch(() => undefined)) !== undefined),
+  );
+
+  return world.files.filter((_file, at) => kept[at] !== true);
 }
 
 function keptPage(world: WorkerWorld, url: string): Promise<Response | undefined> {

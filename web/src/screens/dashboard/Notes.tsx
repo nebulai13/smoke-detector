@@ -15,7 +15,7 @@ export function Rejections({ rejections, onDismiss }: { rejections: Rejected[]; 
   return (
     <div className="live" aria-live="polite">
       {rejections.length === 0 ? null : (
-        <ul className="rejections">
+        <ul role="list" className="rejections">
           {rejections.map((rejection) => (
             <li key={rejection.id} className="notice rejection">
               <p>{rejectionWords(rejection.reason, t)}</p>
@@ -86,7 +86,7 @@ export function Celebration({ events }: { events: DayEvent[] }) {
   const lines = events.map((event) => eventWords(event, t)).filter((line): line is string => line !== null);
 
   return (
-    <ul className="celebration">
+    <ul role="list" className="celebration">
       {lines.map((line, index) => (
         <li key={index}>{line}</li>
       ))}

@@ -16,12 +16,13 @@ const underMore = new Set(['/more', '/feed', '/progress', '/settings']);
 export function MainLayout() {
   const { t } = useTranslation();
   const { pathname } = useLocation();
-  const moreIsCurrent = underMore.has(pathname);
+  // `/feed/` is the same page as `/feed`: a slash at the end does not change the entry.
+  const moreIsCurrent = underMore.has(pathname.replace(/\/+$/, ''));
 
   return (
     <>
       <nav className="main-nav" aria-label={t('nav.label')}>
-        <ul className="main-nav__list">
+        <ul role="list" className="main-nav__list">
           <li>
             <NavLink to="/" end className="main-nav__link">
               {t('nav.today')}

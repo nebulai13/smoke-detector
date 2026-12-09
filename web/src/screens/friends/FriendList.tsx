@@ -46,7 +46,7 @@ export const FriendList = forwardRef<HTMLHeadingElement, FriendListProps>(functi
       {friends.length === 0 ? (
         <p className="muted">{t('friends.none')}</p>
       ) : (
-        <ul className="people">
+        <ul role="list" className="people">
           {friends.map((friend) => {
             const { userId, displayName: name } = friend.user;
             const nudge = nudged.get(userId);
@@ -74,7 +74,7 @@ export const FriendList = forwardRef<HTMLHeadingElement, FriendListProps>(functi
                     <span className="seen__lead" aria-hidden="true">
                       {t('friends.badgesLead')}
                     </span>
-                    <ul className="chips" aria-label={t('friends.badgesOf', { name })}>
+                    <ul role="list" className="chips" aria-label={t('friends.badgesOf', { name })}>
                       {badges.map((badge) => (
                         <li key={badge} className="chip chip--badge">
                           {t(`badges.name.${badge}`)}
@@ -88,7 +88,7 @@ export const FriendList = forwardRef<HTMLHeadingElement, FriendListProps>(functi
                     <span className="seen__lead" aria-hidden="true">
                       {t('friends.milestonesLead')}
                     </span>
-                    <ul className="chips" aria-label={t('friends.milestonesOf', { name })}>
+                    <ul role="list" className="chips" aria-label={t('friends.milestonesOf', { name })}>
                       {milestones.map((milestone) => (
                         <li key={milestone} className="chip chip--milestone">
                           {t(`milestones.time.${milestone}`)}

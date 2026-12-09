@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useAccount, useServices } from '@/app/context';
-import { forgetAccountOnDevice } from '@/app/deviceMemory';
+import { logOutHere } from '@/app/deviceMemory';
 import { useBusy } from '@/app/hooks';
 import { explain, isProblem } from '@/app/problems';
 import { lastProduct, rememberProduct } from '@/app/products';
@@ -26,7 +26,7 @@ import { TodayCount } from './dashboard/TodayCount';
 
 export function DashboardScreen() {
   const { t } = useTranslation();
-  const { session } = useServices();
+  const services = useServices();
   const { me, setMe } = useAccount();
   const toOnboarding = useCallback(() => {
     // The server has no plan for this account: the onboarding, not an error.
@@ -90,16 +90,9 @@ export function DashboardScreen() {
 
   async function leave() {
     setLeavingAnyway(true);
-    try {
-      await day.clear();
-    } catch {
-      // A logbook that cannot be opened (a browser that keeps no data) holds nothing to clear: it must not stop the
-      // logout.
-    }
-    // The product logged last and the badges celebrated say how this account smokes and what it earned: they do not
-    // stay on the device either.
-    forgetAccountOnDevice(me.id);
-    await session.logOut();
+    // The logbook is emptied; the product logged last and the badges celebrated say how this account smokes and what
+    // it earned: they do not stay on the device either.
+    await logOutHere(services, me.id);
   }
 
   /** How many logs still wait after a last try to send them; none when the logbook cannot even be opened. */

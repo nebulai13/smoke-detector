@@ -120,7 +120,7 @@ export function FeedScreen() {
       {entries === null ? null : told.length === 0 ? (
         <p className="lead">{t('feed.empty')}</p>
       ) : (
-        <ul className="feed" aria-label={t('feed.list')}>
+        <ul role="list" className="feed" aria-label={t('feed.list')}>
           {told.map(({ entry, sentence }) => (
             <FeedItem
               key={entry.id}

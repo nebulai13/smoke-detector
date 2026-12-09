@@ -71,7 +71,7 @@ export function BadgeSection({ badges, timeZone, language }: BadgeSectionProps) 
         <>
           {/* Only the badges this version knows are counted (the server may know more). */}
           <p className="muted">{t('progressScreen.earnedCount', { earned: value.earned.size, total: BADGE_KEYS.length })}</p>
-          <ul className="badges">
+          <ul role="list" className="badges">
             {BADGE_KEYS.map((key) => {
               const awardedAt = value.earned.get(key);
               const isNew = fresh.includes(key);
