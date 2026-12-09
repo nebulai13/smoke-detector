@@ -18,7 +18,6 @@ use SmokeDetector\Application\Friends\LockedPair;
 use SmokeDetector\Application\Notification\QueueNotifications;
 use SmokeDetector\Application\Time\LocalDate;
 use SmokeDetector\Application\TransactionRunner;
-use SmokeDetector\Domain\Competition\CompetitionScore;
 use SmokeDetector\Domain\Xp\LeaguePeriod;
 use Throwable;
 
@@ -26,7 +25,8 @@ use Throwable;
  * "Overtaken in a league" (HLD §4.15 "Part 3c"; SRS FR-NOTIF-02). Called by FinalizeDays once the days of a
  * user that a run made final are stored for good, outside any transaction, with the last of them: the user and
  * each friend are compared over the weekly league that holds the day, exactly as the league screen compares
- * them (LeagueComparison), and somebody a friend moved ahead of is told, once per friend and week.
+ * them (LeagueComparison): over the days that are final for both, so a day that is final for one of the two
+ * only moves nothing. Somebody a friend moved ahead of is told, once per friend and week.
  *
  * - One transaction per pair of friends, which locks both accounts first (LockedPair) and only then reads the
  *   friend's calendar, the two scores and the two stored views. A pair of which an account is gone is passed
@@ -35,14 +35,15 @@ use Throwable;
  *   costs a notification, never a day. Nothing is thrown, not even by a logger that fails.
  * - A week that ended more than NEWS_FOR_DAYS days before the user's today is not compared: it is no news.
  * - Each pair is written down from both sides: the user's view of the friend and the friend's view of the
- *   user. A friend without a plan, or a pair of which one has no score (no final day in the week), is not
+ *   user. A friend without a plan, or a pair without a day of the week that is final for both, is not
  *   compared and nothing is written.
  * - A view is touched only while its user's own league of the week is not final (the user's stored result
  *   has no award): the league screen of a final league shows nobody ahead or behind.
  * - The first look at a pair in a week tells nobody: nobody moved.
  * - A view whose friend was not ahead and now is, and whose user was not told this week, queues
  *   `league_overtaken` for that user, naming the friend; the view is then told for the rest of the week.
- *   Falling behind by an own day counts as being overtaken, too. Level is not ahead.
+ *   Falling behind by an own day counts as being overtaken, too. A lead shows once its day is final for
+ *   the second of the two, and is told then, whoever's day that is. Level is not ahead.
  * - A view that did not change is not written again.
  */
 final readonly class NoticeOvertakes
@@ -150,17 +151,15 @@ final readonly class NoticeOvertakes
             return;
         }
         $ownResult = $this->results->find($userId, $league);
-        $own = LeagueComparison::score($ownResult, $calendar, $league, $this->records, $this->progress);
         $theirResult = $this->results->find($friendId, $league);
-        $theirs = LeagueComparison::score($theirResult, $this->calendars->of($friendId), $league, $this->records, $this->progress);
-        if ($own === null || $theirs === null) {
+        $standing = LeagueComparison::standing($theirResult, $this->calendars->of($friendId), $ownResult, $calendar, $league, $this->records, $this->progress);
+        if ($standing === null) {
             return;
         }
 
         // The two views in any order: both accounts are locked, so any other transaction that writes a view of
         // the two (the other one's day, or an overlapping run) waits for this one to end before it reads them, and
         // the snapshot of this one begins with its first plain read, after the locks: no view is read stale.
-        $standing = LeagueComparison::standing($theirs, $own);
         $this->look($ownResult, $userId, $friendId, $league->key, $standing === DuelStanding::Ahead, $now);
         $this->look($theirResult, $friendId, $userId, $league->key, $standing === DuelStanding::Behind, $now);
     }
