@@ -70,6 +70,12 @@ export const de: Messages = {
   start: {
     failedTitle: 'Smoke Detector kann nicht starten',
   },
+  offline: {
+    title: 'Keine Verbindung',
+    about: 'Du kannst jetzt eintragen. Es wird gesendet, sobald die Verbindung wieder da ist.',
+    logged_one: 'In diesem Besuch eingetragen: {{count}}. Der Eintrag wartet auf diesem Gerät.',
+    logged_other: 'In diesem Besuch eingetragen: {{count}}. Die Einträge warten auf diesem Gerät.',
+  },
   account: {
     logOut: 'Abmelden',
   },

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { I18nextProvider, useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 
+import { NetworkError } from '@/core/api/errors';
 import { createI18n, type Language } from '@/i18n';
 import { DashboardScreen } from '@/screens/DashboardScreen';
 import { DuelsScreen } from '@/screens/DuelsScreen';
@@ -12,6 +13,7 @@ import { LeaguesScreen } from '@/screens/LeaguesScreen';
 import { LoginScreen } from '@/screens/LoginScreen';
 import { MoreScreen } from '@/screens/MoreScreen';
 import { NotFoundScreen } from '@/screens/NotFoundScreen';
+import { OfflineStartScreen } from '@/screens/OfflineStartScreen';
 import { OnboardingScreen } from '@/screens/OnboardingScreen';
 import { ProgressScreen } from '@/screens/ProgressScreen';
 import { RegisterScreen } from '@/screens/RegisterScreen';
@@ -25,6 +27,7 @@ import { LoadingPage, Page } from '@/ui/Page';
 import { AccountGate } from './AccountGate';
 import { LinkTokenContext, LoginNoteContext, ServicesContext, useServices, type HeldLinkToken, type LoginNoteHolder } from './context';
 import { codeOfHash, homeOf, InviteContext, useInvites, type HeldInvite, type Invites } from './invite';
+import { lastAccount } from './lastAccount';
 import { MainLayout } from './MainLayout';
 import { explain } from './problems';
 import type { Services } from './services';
@@ -159,9 +162,18 @@ function InviteLinkGate({ children }: { children: ReactNode }) {
   return <InviteContext.Provider value={invites}>{children}</InviteContext.Provider>;
 }
 
-type StartState = { state: 'restoring' } | { state: 'failed'; error: unknown } | { state: 'ready' };
+/**
+ * `offline`: the session could not be restored for lack of a connection, and the device remembers the account last
+ * signed in here (its id). While a retry from there is on its way, `restoring` keeps it, so the screen stays.
+ */
+type StartState = { state: 'restoring'; offline?: string } | { state: 'failed'; error: unknown } | { state: 'offline'; accountId: string } | { state: 'ready' };
 
-/** Finds out who is signed in, once per attempt (a second effect of React's strict mode asks nothing again). */
+/**
+ * Finds out who is signed in, once per attempt (a second effect of React's strict mode asks nothing again). Without a
+ * connection and with an account remembered on this device, the start offers to log for it (`OfflineStartScreen`;
+ * HLD §6.2 "Starting without a connection"); "Try again" and the browser's `online` event ask once more. A logout that
+ * is still owed never gets there: `restore()` answers `signedOut` then.
+ */
 function Start() {
   const { t } = useTranslation();
   const { session } = useServices();
@@ -181,9 +193,11 @@ function Start() {
         }
       },
       (error: unknown) => {
-        if (current) {
-          setStart({ state: 'failed', error });
+        if (!current) {
+          return;
         }
+        const accountId = error instanceof NetworkError ? lastAccount() : null;
+        setStart(accountId === null ? { state: 'failed', error } : { state: 'offline', accountId });
       },
     );
 
@@ -192,6 +206,28 @@ function Start() {
     };
   }, [session, attempt]);
 
+  const offlineAccount = start.state === 'offline' ? start.accountId : start.state === 'restoring' ? start.offline : undefined;
+  const retryOffline = useCallback(() => {
+    setStart((before) => (before.state === 'offline' ? { state: 'restoring', offline: before.accountId } : before));
+    setAttempt((count) => count + 1);
+  }, []);
+
+  // The connection is back: ask again by itself, as "Try again" does.
+  const waitingOffline = start.state === 'offline';
+  useEffect(() => {
+    if (!waitingOffline) {
+      return;
+    }
+    window.addEventListener('online', retryOffline);
+
+    return () => {
+      window.removeEventListener('online', retryOffline);
+    };
+  }, [waitingOffline, retryOffline]);
+
+  if (offlineAccount !== undefined) {
+    return <OfflineStartScreen accountId={offlineAccount} retry={retryOffline} retrying={start.state === 'restoring'} />;
+  }
   if (start.state === 'restoring') {
     return <LoadingPage text={t('common.loading')} />;
   }
