@@ -152,6 +152,7 @@ final class DeleteAccountTest extends HttpTestCase
                 'reactions' => true, 'nudges' => true, 'badges' => true, 'quietHours' => ['from' => '22:00', 'until' => '08:00'],
             ],
             'POST /devices' => ['deviceId' => TestData::uuid(4), 'platform' => 'android', 'token' => 'abc'],
+            'GET /devices/web-push-key' => null,
             'POST /devices/remove' => ['deviceId' => TestData::uuid(4)],
             'GET /me/badges' => null,
             'GET /me/health-milestones' => null,

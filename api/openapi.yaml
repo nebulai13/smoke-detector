@@ -971,6 +971,31 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /devices/web-push-key:
+    get:
+      operationId: getWebPushKey
+      tags: [Me]
+      summary: The server's public key for Web Push in a browser (SRS FR-NOTIF-01)
+      description: >
+        A browser needs this key to make a push subscription for this server (the `applicationServerKey`
+        of its push manager); the subscription is then registered with `POST /devices`. The key is public:
+        it is the public half of the server's VAPID key pair (RFC 8292), the same for everybody. `null`
+        when this server has no Web Push credentials: the app then offers no notifications in the browser.
+        A subscription made with one key gets nothing after the server's key changed: an app that kept
+        the key it subscribed with subscribes again when this answer differs.
+      responses:
+        "200":
+          description: The key, or `null`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebPushKey"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /devices/remove:
     post:
       operationId: removeDevice
@@ -3437,6 +3462,18 @@ components:
             token, 1 to 4096 characters out of letters, digits, `-`, `_` and `:`.
         subscription:
           $ref: "#/components/schemas/WebPushSubscription"
+    WebPushKey:
+      type: object
+      additionalProperties: false
+      required: [publicKey]
+      properties:
+        publicKey:
+          type: string
+          nullable: true
+          pattern: "^B[A-Za-z0-9_-]{86}$"
+          description: >
+            The 65 bytes of the uncompressed public point, base64url without padding (87 characters). `null`
+            when the server has no Web Push credentials.
     WebPushSubscription:
       type: object
       additionalProperties: false
