@@ -36,9 +36,10 @@ function givenLogsAreAccepted() {
 }
 
 describe('starting without a connection', () => {
-  const me = member({ displayName: 'Anna Example' });
+  let me = member({ displayName: 'Anna Example' });
 
   beforeEach(() => {
+    me = member({ displayName: 'Anna Example' });
     localStorage.clear();
   });
 
