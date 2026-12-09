@@ -125,6 +125,8 @@ export const de: Messages = {
     openDay: '{{day}}: {{smoked}} von {{limit}}',
     checkInYesterday: 'Check-in für gestern',
     checkInDay: 'Check-in für {{day}}',
+    streakEndedYesterday: 'Für gestern fehlt noch der Check-in, und das hat deine Check-in-Serie beendet. Hol ihn nach, solange der Tag offen ist, dann läuft die Serie weiter.',
+    streakEndedDay: 'Für den {{day}} fehlt noch der Check-in, und das hat deine Check-in-Serie beendet. Hol ihn nach, solange der Tag offen ist, dann läuft die Serie weiter.',
     ok: 'OK',
     nudgesTitle: 'Anstupser',
     nudgedBy: '{{name}} hat dich angestupst: Zeit für den Check-in.',

@@ -125,6 +125,8 @@ export const en = {
     openDay: '{{day}}: {{smoked}} of {{limit}}',
     checkInYesterday: 'Check in yesterday',
     checkInDay: 'Check in {{day}}',
+    streakEndedYesterday: 'Yesterday is not checked in yet, and that ended your check-in streak. Check in yesterday while it is open, and the streak goes on.',
+    streakEndedDay: '{{day}} is not checked in yet, and that ended your check-in streak. Check in {{day}} while it is open, and the streak goes on.',
     ok: 'OK',
     nudgesTitle: 'Nudges',
     nudgedBy: '{{name}} nudged you to check in.',

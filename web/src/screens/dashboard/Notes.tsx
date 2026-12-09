@@ -1,7 +1,9 @@
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
+import { addDays, dayAndMonth } from '@/app/dates';
 import type { DayEvent } from '@/app/useToday';
+import type { Language } from '@/i18n';
 import type { Rejected } from '@/core/logging/logbook';
 import { Button } from '@/ui/Button';
 
@@ -80,10 +82,24 @@ export function eventWords(event: DayEvent, t: TFunction<'translation'>): string
   }
 }
 
-/** The lines of a check-in, for the status region "Checked in". */
-export function Celebration({ events }: { events: DayEvent[] }) {
-  const { t } = useTranslation();
+/**
+ * The lines of a check-in, for the status region "Checked in".
+ *
+ * `openLater`: a day after the one checked in that is still open and not checked in (FR-GAME-06). The server leaves
+ * `streak_extended` out when such a day has ended the streak; then the lines also say which day it is and that
+ * checking it in keeps the streak. `today` is the server's today, to call the day before it "yesterday" (as "Still
+ * open" does).
+ */
+export function Celebration({ events, openLater = null, today = null }: { events: DayEvent[]; openLater?: string | null; today?: string | null }) {
+  const { t, i18n } = useTranslation();
   const lines = events.map((event) => eventWords(event, t)).filter((line): line is string => line !== null);
+  if (openLater !== null && !events.some((event) => event.type === 'streak_extended')) {
+    lines.push(
+      today !== null && openLater === addDays(today, -1)
+        ? t('dashboard.streakEndedYesterday')
+        : t('dashboard.streakEndedDay', { day: dayAndMonth(openLater, i18n.language as Language) }),
+    );
+  }
 
   return (
     <ul role="list" className="celebration">
