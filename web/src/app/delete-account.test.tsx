@@ -116,7 +116,10 @@ describe('deleting the account', () => {
     await app.user.click(deleteButton(region));
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Log in' })).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Your account and everything stored about you is deleted.');
+    // The word comes a moment after the screen (into a region that was there before it).
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Your account and everything stored about you is deleted.');
+    });
     // The password as typed, with the access token of the session.
     expect(asked).toEqual([{ password: 'correct horse battery', authorization: 'Bearer access-1' }]);
     // The server has ended every session already: no logout is sent, none is owed, and no new token is asked for.
@@ -351,6 +354,8 @@ describe('deleting the account', () => {
     // The login screen follows the language of the browser again, here English: the account's language is gone
     // with the account. The word about the deletion is still in the language it was asked in.
     await screen.findByRole('heading', { level: 1 });
-    expect(screen.getByRole('status')).toHaveTextContent('Dein Konto und alles, was über dich gespeichert war, ist gelöscht.');
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Dein Konto und alles, was über dich gespeichert war, ist gelöscht.');
+    });
   });
 });
