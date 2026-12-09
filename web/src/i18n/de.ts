@@ -603,6 +603,24 @@ export const de: Messages = {
       limit_one: 'Du kannst deine Daten 5-mal pro Stunde herunterladen. Der nächste Download geht in {{count}} Minute.',
       limit_other: 'Du kannst deine Daten 5-mal pro Stunde herunterladen. Der nächste Download geht in {{count}} Minuten.',
     },
+    // Konto löschen (FR-ACC-08).
+    delete: {
+      title: 'Konto löschen',
+      about:
+        'Wenn du dein Konto löschst, wird alles, was über dich gespeichert ist, sofort gelöscht und kann nicht wiederhergestellt werden: deine Einträge, dein Plan, dein Fortschritt, deine Freunde und deine Plätze in den Ligen. Laufende Duelle enden ohne Sieger, noch nicht angenommene Herausforderungen werden zurückgezogen.',
+      keep: 'Wenn du deine Daten behalten willst, lade sie vorher herunter (oben).',
+      password: 'Dein Passwort',
+      passwordHint: 'Damit wir wissen, dass du es bist.',
+      passwordRequired: 'Gib dein Passwort ein.',
+      confirm: 'Mir ist klar, dass mein Konto und alle meine Daten endgültig gelöscht werden.',
+      confirmRequired: 'Setze das Häkchen zur Bestätigung.',
+      submit: 'Mein Konto löschen',
+      wrongPassword: 'Das ist nicht dein Passwort. Es wurde nichts gelöscht.',
+      tooMany: 'Zu viele falsche Passwörter. Es wurde nichts gelöscht. Warte eine Viertelstunde und versuch es dann noch einmal.',
+      noAnswer: 'Keine Antwort vom Server. Dein Konto ist vielleicht gelöscht, vielleicht nicht. Lade die Seite neu, um es herauszufinden.',
+      serverFailed: 'Der Server konnte das Konto nicht löschen. Es wurde nichts gelöscht. Versuch es später noch einmal.',
+      done: 'Dein Konto und alles, was über dich gespeichert war, ist gelöscht.',
+    },
   },
   logout: {
     question: 'Trotzdem abmelden?',

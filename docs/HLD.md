@@ -1891,6 +1891,9 @@ TypeScript in `web/src/core/`, no React in it:
   with or without a connection. A new login replaces the cookie and clears the note. A logout the
   server answered with a failure is owed in the same way. While one is owed nothing renews the session,
   and the other tabs of the app are signed out as well.
+- **A session that is over on the server** (the account was deleted, the password was reset: the server has
+  ended every session of the account) ends with `Session.end()`: the token is forgotten at once, the status is
+  `signedOut`, and nothing is sent (§6.2 "Deleting the account").
 - Every request has a time limit (30 seconds). One that hangs counts as "no connection", so a sync can
   never hold its lock for ever.
 - A request that comes back unauthorized after the user logged out never renews the token.
@@ -2309,7 +2312,7 @@ account's time zone (`me.timeZone`) and language, never the device's.
 notification; sound and haptics (FR-GAME-06 names them; the web client stays silent); badge images; a memory of the shown badges shared between devices (each device celebrates a badge once).
 
 **The settings screen** (FR-ACC-07, FR-ACC-09, FR-GAME-09, FR-SOC-01, FR-NOTIF-03; slice 5a). `/settings`,
-"Settings" ("Einstellungen") last on the page "More" (§6.2 "The main menu"). Four regions, each saved by itself with its own button and
+"Settings" ("Einstellungen") last on the page "More" (§6.2 "The main menu"). Five regions, each saved by itself with its own button and
 its own lane (one request at a time), each saying what the server answered: nothing is shown as saved that the
 server did not take. A button that is disabled while its request is on its way gets the focus back after a success;
 after a problem the alert or the field takes it (NFR-09).
@@ -2354,6 +2357,7 @@ after a problem the alert or the field takes it (NFR-09).
   returned), or at once when the screen is left before that. The export lives only in that function: it is not kept in the state of
   the screen, not written to storage and not logged. "Your data was downloaded as a file." after it; at the limit of
   5 exports an hour the alert says when the next one is possible ("… in 30 minutes.").
+- *Delete account* (`DeleteSection.tsx`; FR-ACC-08), last: see "Deleting the account" below.
 
 "What friends see" and "Notifications" are loaded each by itself (`app/useSettings.ts`, with `useLoaded` in
 `app/useLoaded.ts`, which the progress screen uses too), each with "Loading" until it answers. One that cannot be
@@ -2363,9 +2367,57 @@ regions stay as they are.
 
 *Where ids travel.* Nowhere: every request is for the signed-in user; the address bar stays `/settings`.
 
-**Not built yet** (slice 5a): deleting the account (`DELETE /me`: it needs a change to the session code, which
-waits for the owner), and Web Push in this browser (the subscription, `POST /devices`, and the browser's permission). The screen
-shows no button for either. Avatar artwork.
+**Deleting the account** (FR-ACC-08; slice 5a, with the change to the session code approved by the owner on
+2026-12-08; `app/delete-account.test.tsx`). The last region of the settings, "Delete account" ("Konto löschen"):
+what deleting means (everything stored about the user is deleted at once and cannot be restored; running duels end
+without a winner; to keep the data, download it first), the field "Your password" (`type="password"`,
+`autocomplete="current-password"`), a checkbox "I understand that my account and all my data are deleted for good."
+and the button "Delete my account". Without the password ("Enter your password.") or without the tick ("Tick the box
+to confirm.") nothing is sent, and the words are said at the field and the box. Then `DELETE /me` with
+`{password}`, exactly as typed, through the API bound to the account; the button is disabled while it is on its way.
+
+- *204:* the word for the login is taken in the account's language ("Your account and everything stored about you
+  is deleted."), the device forgets what it kept for the account (its keys in `localStorage` through
+  `forgetAccountOnDevice`, and its logbook: `services.removeLogbook` empties and closes the database this page has
+  open and deletes it with `indexedDB.deleteDatabase`; a database that cannot be deleted stops nothing), and the
+  session ends with `Session.end()`. The guard of the signed-in area then leads to the login, which shows the word in
+  a status region, in the language the deletion was asked in (`lang` on it), while the login itself speaks the
+  browser's language again: the account's language is gone with the account. The word is handed over in memory
+  (`LoginNoteContext`, held by the shell), not in the address or the history, so a reload does not say it again.
+- *401 `invalid_credentials`:* "That is not your password. Nothing was deleted." The field is emptied, the tick stays,
+  the user stays signed in. A wrong password is no expired session: the API layer renews the token only for
+  `unauthorized`, so nothing is asked again and nothing is sent twice.
+- *429:* "Too many wrong passwords. Nothing was deleted. Wait a quarter of an hour and try again." (wrong passwords
+  count as failed logins, §4.5).
+- *5xx:* "The server could not delete the account. Nothing was deleted. Try again later."
+- *No answer:* "No answer from the server. Your account may or may not be deleted. Load the page again to find
+  out." Nothing is forgotten on a guess: the session and the device stay as they are.
+
+*`Session.end()`.* The server has ended every session of the account already, so there is nothing to log out of:
+`end()` sends nothing, forgets the token at once, sets `signedOut`, tells the listeners and raises the generation, so
+that an answer on its way (a refresh) cannot sign anybody in again. It leaves no "logout owed" flag (and clears one
+from before): an owed logout would be sent at every start, and the start would never ask for a token again. The
+reset page uses it too: a password reset in a tab that was signed in ends the session there at once, instead of
+asking for a new token to find out (an answer that never came left the tab looking signed in with a token the server
+refuses).
+
+*The password* lives in the field only. The field is not controlled by React (so the password is not mirrored into
+the page as an attribute); it is read when the form is sent and emptied after a wrong one. It is never written to
+the state of the screen, to storage, to the address, to a log or to the console.
+
+*Known limits.*
+
+- Other tabs of the account are not told: they notice at their next request (refused, the renewal refused too,
+  signed out). Their keys in `localStorage` are gone already; a logbook database another tab still holds open is
+  deleted by the browser once that tab closes it (the deletion waits for it), and until then may get new logs that
+  can never be sent.
+- An answer that never came leaves it open whether the account exists. Loading the page again finds out: the
+  restore of the session is refused when the account is gone.
+- A reset of the password in a tab that is signed in with another account than the one of the link ends that
+  session here as well; the next login brings it back.
+
+**Not built yet** (slice 5a): Web Push in this browser (the subscription, `POST /devices`, and the browser's
+permission); the screen shows no button for it. Avatar artwork.
 
 **Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
 something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
@@ -2466,8 +2518,8 @@ that cannot be opened does not stop either logout.
 - An open table of the days of a duel is not loaded again when the duels are.
 - A stale answer to "Show the days" (`duel_not_found`) loads the duels again only when no change of the screen is on
   its way.
-- Only a logout started in this tab (on the dashboard or the onboarding) forgets the account's keys in
-  `localStorage` (the product logged last, the badges shown) and empties its logbook. A session that ends by itself
+- Only a logout started in this tab (on the dashboard or the onboarding), or deleting the account in this tab,
+  forgets the account's keys in `localStorage` (the product logged last, the badges shown) and empties its logbook. A session that ends by itself
   (a refused renewal) or a logout in another tab leaves them on the device until the next logout of that account
   in this browser. Cleaning up there would need a change to the session module (`core/session`), which is not made.
 

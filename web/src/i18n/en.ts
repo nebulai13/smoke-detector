@@ -626,6 +626,25 @@ export const en = {
       limit_one: 'You can download your data 5 times an hour. The next download is possible in {{count}} minute.',
       limit_other: 'You can download your data 5 times an hour. The next download is possible in {{count}} minutes.',
     },
+    // Deleting the account (FR-ACC-08). "Nothing was deleted" only where the server said so; without an answer the
+    // screen does not guess.
+    delete: {
+      title: 'Delete account',
+      about:
+        'If you delete your account, everything stored about you is deleted at once and cannot be restored: your logs, your plan, your progress, your friends and your places in the leagues. Running duels end without a winner, and challenges not yet accepted are withdrawn.',
+      keep: 'To keep your data, download it first (above).',
+      password: 'Your password',
+      passwordHint: 'To be sure it is you.',
+      passwordRequired: 'Enter your password.',
+      confirm: 'I understand that my account and all my data are deleted for good.',
+      confirmRequired: 'Tick the box to confirm.',
+      submit: 'Delete my account',
+      wrongPassword: 'That is not your password. Nothing was deleted.',
+      tooMany: 'Too many wrong passwords. Nothing was deleted. Wait a quarter of an hour and try again.',
+      noAnswer: 'No answer from the server. Your account may or may not be deleted. Load the page again to find out.',
+      serverFailed: 'The server could not delete the account. Nothing was deleted. Try again later.',
+      done: 'Your account and everything stored about you is deleted.',
+    },
   },
   logout: {
     question: 'Log out anyway?',

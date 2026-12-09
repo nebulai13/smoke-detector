@@ -1,8 +1,8 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
-import { useServices } from '@/app/context';
+import { LoginNoteContext, useServices } from '@/app/context';
 import { useBusy, useFocusFirstInvalid } from '@/app/hooks';
 import { useInvites } from '@/app/invite';
 import { explain, isAddressLocked, isProblem, minutesToWait, without, type FieldErrors } from '@/app/problems';
@@ -26,6 +26,10 @@ export function LoginScreen() {
   const { t } = useTranslation();
   const { session, api } = useServices();
   const invites = useInvites();
+  // The word another screen left for this one (an account deleted), taken once. It is in the page with the page: the
+  // session ended in the same step, so there is no moment before it to put an empty live region in.
+  const notes = useContext(LoginNoteContext);
+  const [note] = useState(() => notes.current);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fields, setFields] = useState<FieldErrors>({});
@@ -37,6 +41,11 @@ export function LoginScreen() {
   const login = useBusy();
   const resend = useBusy();
   useFocusFirstInvalid(form, checked);
+
+  useEffect(() => {
+    // Said once: the next login screen of this tab does not say it again.
+    notes.current = null;
+  }, [notes]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -107,7 +116,14 @@ export function LoginScreen() {
         </Alert>
       )}
       {/* In the page from the start, so that the words put into it later are read out. */}
-      <LiveStatus>{resent ? <p>{t('login.resent')}</p> : null}</LiveStatus>
+      <LiveStatus>
+        {resent ? (
+          <p>{t('login.resent')}</p>
+        ) : note === null ? null : (
+          // In the language of the account that was deleted, which may not be the language of this page.
+          <p lang={note.lang}>{note.accountDeleted}</p>
+        )}
+      </LiveStatus>
       {offerResend ? (
         <Button variant="secondary" busy={resend.busy} onClick={() => void resendLink()}>
           {t('login.resend')}

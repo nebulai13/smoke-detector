@@ -5,7 +5,8 @@ import { forgetShownBadges } from './shownBadges';
 // Everything the app keeps per account on the device (NFR-03): in `localStorage` the product logged last
 // (`products.ts`) and the badges shown (`shownBadges.ts`), and in IndexedDB the logbook. One function forgets the keys,
 // so that a new key of an account is added here once and every logout forgets it; `logOutHere` is the one way a
-// logout started in this tab (the dashboard, the onboarding) empties the logbook too.
+// logout started in this tab (the dashboard, the onboarding) empties the logbook too. Deleting the account
+// (`screens/settings/DeleteSection.tsx`) forgets the keys here as well and deletes the logbook's database.
 //
 // A session that ends by itself (a refused renewal) or a logout in another tab does not run it, so then the keys stay
 // until the next logout of that account here (HLD §6.2, "Known limits"). The session module is deliberately not

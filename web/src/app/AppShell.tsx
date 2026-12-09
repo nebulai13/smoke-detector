@@ -23,7 +23,7 @@ import { Alert } from '@/ui/Notice';
 import { LoadingPage, Page } from '@/ui/Page';
 
 import { AccountGate } from './AccountGate';
-import { LinkTokenContext, ServicesContext, useServices, type HeldLinkToken } from './context';
+import { LinkTokenContext, LoginNoteContext, ServicesContext, useServices, type HeldLinkToken, type LoginNoteHolder } from './context';
 import { codeOfHash, homeOf, InviteContext, useInvites, type HeldInvite, type Invites } from './invite';
 import { MainLayout } from './MainLayout';
 import { explain } from './problems';
@@ -41,6 +41,7 @@ export interface AppShellProps {
 
 export function AppShell({ services, language }: AppShellProps) {
   const i18n = useMemo(() => createI18n(language), [language]);
+  const [loginNote] = useState<LoginNoteHolder>(() => ({ current: null }));
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -49,11 +50,13 @@ export function AppShell({ services, language }: AppShellProps) {
   return (
     <I18nextProvider i18n={i18n}>
       <ServicesContext.Provider value={services}>
-        <LinkTokenGate>
-          <InviteLinkGate>
-            <Start />
-          </InviteLinkGate>
-        </LinkTokenGate>
+        <LoginNoteContext.Provider value={loginNote}>
+          <LinkTokenGate>
+            <InviteLinkGate>
+              <Start />
+            </InviteLinkGate>
+          </LinkTokenGate>
+        </LoginNoteContext.Provider>
       </ServicesContext.Provider>
     </I18nextProvider>
   );
