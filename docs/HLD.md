@@ -3040,12 +3040,12 @@ light and of dark mode, one per colour scheme.
 
 ### 6.5 iOS client: the core (first part of step 9)
 
-**In progress.** The core of the iOS app without screens is a Swift package, `ios/SmokeDetectorCore`: Swift and
-Foundation only, no dependencies, iOS 17 and macOS 14, Swift 6. It has the same parts as the web core (§6.1):
-`Session`, `API` (bound to one account with `api(for:)`), `APIProblem` / `NetworkError`, `Logbook` and `AutoSync`.
-So far the parts are declared and their tests are written (ported one by one from the web core's tests, plus tests
-for what is new on a device); the code that makes them pass comes next. `ios/README.md` has the commands and the
-table of ported tests.
+**Built; checked on Linux only.** The core of the iOS app without screens is a Swift package,
+`ios/SmokeDetectorCore`: Swift and Foundation only, no dependencies, iOS 17 and macOS 14, Swift 6 language mode
+with strict concurrency (no warnings). It has the same parts as the web core (§6.1): `Session`, `API` (bound to one
+account with `api(for:)`), `APIProblem` / `NetworkError`, `Logbook` and `AutoSync`. Its 100 tests (ported one by
+one from the web core's tests, plus tests for what is new on a device) pass, and were not changed to make them
+pass. `ios/README.md` has the commands, the table of ported tests and the concurrency decisions.
 
 How it differs from the web core:
 
@@ -3053,7 +3053,9 @@ How it differs from the web core:
   `TokenStore` protocol (the Keychain, in the app) and sends it in the body of refresh and logout. Every refresh
   stores the new token in place of the old one. The token is removed on a delivered logout, on `end()` and when a
   renewal is refused. A logout that could not be delivered keeps it until the next start delivers the logout; until
-  then nothing renews the session with it. The access token stays in memory only. No token is ever printed.
+  then nothing renews the session with it. The logout is noted as owed before it is sent (the web: after the
+  answer), so an app ended while it is in the air still delivers it. A token store that cannot be read is "cannot
+  tell", never "signed out". The access token stays in memory only. No token or password is ever printed.
 - **Storage and network are behind protocols:** `LogbookStore` (SwiftData in the app; an in-memory store for the
   tests) and `HTTPTransport` (`URLSession` in the app; a fake server in the tests). The note "a logout is owed" is a
   `DeviceFlags` flag (`UserDefaults`).
@@ -3061,11 +3063,18 @@ How it differs from the web core:
   (`BGAppRefreshTask`) take turns. Log ids are UUIDv7.
 - The calls are typed by hand (`Endpoint`) for now, not generated with `swift-openapi-generator` (§6): the core is
   meant to have no dependencies.
+- **Shared state behind locks, not actors**, because `Session.status`, `Session.end()` and
+  `Services.logbook(for:)` answer synchronously. The session's check "is this answer still for this session?"
+  (`generation`) and its write to the Keychain are one locked step. A request that hangs is given up after its time
+  limit without waiting for the transport (a task of its own, raced against a timer).
 
-**What was checked where.** The package and its tests build and run on Linux (Docker image `swift:6.1-noble`).
-Not checked yet, because it needs a Mac: the build for iOS, the app in `ios/App` (an XcodeGen `project.yml`, no
-committed `.xcodeproj`, and a placeholder screen), the Keychain, SwiftData, `URLSession` against a real server and
-the background refresh.
+**What was checked where.** The package and its tests build and run on Linux (Docker image `swift:6.1-noble`):
+all 100 tests pass, five runs in a row and on a single CPU. Not checked yet, because it needs a Mac: that the
+package builds for iOS and macOS and its tests pass there (Apple's Foundation differs from the Linux one in
+details such as `URLSession` and JSON decoding), `URLSessionTransport` against a real server (no cookie sent or
+kept, cancellation, redirects), the app in `ios/App` (an XcodeGen `project.yml`, no committed `.xcodeproj`, and a
+placeholder screen), the Keychain `TokenStore`, the SwiftData `LogbookStore`, `DeviceFlags` on `UserDefaults`,
+the auto-sync events (`NWPathMonitor`, `scenePhase`) and the background refresh.
 
 ---
 

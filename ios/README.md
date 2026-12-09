@@ -1,9 +1,10 @@
 # iOS client
 
 Step 9 of the build plan, first part: the core of the app without screens, as a Swift package, and its tests,
-ported from the web core (HLD §6.1, §6.5). **State: the tests are written and fail; the core is declared but not
-built** (every body throws `NotBuiltYet`). The next part builds the core until every test passes, without
-changing the tests.
+ported from the web core (HLD §6.1, §6.5). **State: the core is built and all 100 tests pass on Linux** (Docker,
+`swift:6.1-noble`; five runs in a row, and on one CPU, without a failure). The tests were not changed to get
+there. Not checked yet: anything on an Apple platform (see "What cannot be verified on Linux"). The screens come
+next.
 
 ## Layout
 
@@ -21,7 +22,7 @@ ios/
       Logbook.swift             Logbook, protocol LogbookStore, InMemoryLogbookStore
       AutoSync.swift            AutoSync, AppEvent
       Services.swift            Services: session, api, api(for:), logbook(for:)
-      NotBuiltYet.swift         the error of every body that is not built yet (removed once nothing uses it)
+      Protected.swift           a value behind a lock (Session, Logbook, Services and AutoSync share state through it)
     Tests/SmokeDetectorCoreTests/
       Support/                  FakeTransport (the fake server), FakeTokenStore, FakeFlags, JSONValue, helpers
       *Tests.swift              see the table below
@@ -36,7 +37,7 @@ Keychain `TokenStore`, `DeviceFlags` on `UserDefaults`, the SwiftData `LogbookSt
 
 ## Build and test
 
-### On Linux (how step 9 is built so far)
+### On Linux (how step 9 is built and tested so far)
 
 Docker with the image `swift:6.1-noble`:
 
@@ -64,7 +65,9 @@ simulator and press ⌘U.
 
 - That the package builds for iOS and macOS (only Linux is built here; the core uses nothing Apple-only, and
   `URLSession` is imported from `FoundationNetworking` where it lives on Linux).
-- `URLSessionTransport` against a real server (the tests use a fake transport and open no socket).
+- `URLSessionTransport` against a real server (the tests use a fake transport and open no socket). It is compiled
+  here and kept small on purpose: an ephemeral `URLSession` without cookies and without a cache. That it really
+  sends no cookie, that a cancelled task stops the request, and how it handles a redirect are for a Mac to check.
 - Everything in `App/`: SwiftUI, XcodeGen, the Keychain, SwiftData, `BGAppRefreshTask`, `NWPathMonitor`, APNs.
 - That the logbook survives a real restart of the app (the tests use `InMemoryLogbookStore`; the SwiftData store
   needs its own tests on a Mac).
@@ -94,14 +97,32 @@ Each point is also written in the doc comments of the code.
   `swift-openapi-generator` as HLD §6 plans: the generator is a build plugin with package dependencies, and the
   core is meant to have none. To be revisited when the screens need many more operations.
 - **Time limit** is a `Duration` (default 30 s). The core gives a request up after it even when the transport does
-  not stop (the tests use a fake request that ignores cancellation).
+  not stop (the tests use a fake request that ignores cancellation): the transport runs in a task of its own,
+  raced against a timer, and the loser is cancelled but not awaited.
+- **A logout is noted as owed before it is sent** (the web notes it after the answer). An app that is ended while
+  the logout is in the air delivers it at the next start, instead of renewing the session the user ended. A
+  delivered logout clears the note.
+- **A `TokenStore` that cannot be read** is "cannot tell", not "signed out": `restore()` and `refresh()` throw its
+  error and the status stays as it was. A store that refuses the token of a login makes the login throw (nobody is
+  signed in). `logOut()` and `end()` never throw; when the store cannot be read at a logout, the logout is noted as
+  owed.
 
-### Placeholders while the core is not built
+### Concurrency
 
-Accessors that cannot throw answer with a placeholder chosen so that no test passes by accident
-(`Session.status` is `.signedIn`, `Session.accessToken` and `AccessToken.userId(of:)` are `"not built yet"`,
-`Session.generation` is `-1`, descriptions are `"not built yet"`). Each is marked `// NOT BUILT YET`.
-`Services.init` already does its wiring (it makes the session and the APIs), so that the tests can make one.
+- `Session`, `Logbook`, `Services` and `AutoSync` are `final class`es whose state sits behind an `NSLock`
+  (`Protected`), not actors: `Session.status`, `Session.end()` and `Services.logbook(for:)` answer synchronously,
+  as on the web. `Mutex` (Synchronization) would need iOS 18. Nothing is awaited while a lock is held, and no
+  listener or callback is called inside one (session listeners run right after the lock is released).
+- The `Session` writes to the `TokenStore` and the `DeviceFlags` under its lock, in the same step as the check of
+  `generation`: a late refresh answer cannot write over the token of a newer login, and `end()` cannot slip in
+  between. The cost: a slow Keychain call holds the session's lock for its duration.
+- One refresh and one sync at a time: the one in the air is a `Task` kept in the locked state, and whoever asks
+  meanwhile awaits the same task.
+- `Logbook`: settling a batch and `clear()` take turns (a small first-come-first-served lock across `await`s), so
+  an answer that arrives at the moment of a logout cannot bring back rejections that `clear()` removed. The network
+  request itself is never made inside a turn.
+- `InMemoryLogbookStore` is an actor, so each call is one atomic step. The SwiftData store must give the same
+  guarantee (one `ModelContext` on one actor).
 
 ## The tests, ported from the web
 
