@@ -20,6 +20,8 @@ use SmokeDetector\Application\TransactionRunner;
  * Possible for today and every earlier day that is not final. The time of the first check-in is
  * stored; a second one changes nothing. The answer is the day, what it gives to celebrate and the
  * progress, all from the projection (FR-GAME-06): stored progress changes only at finalization.
+ * The events leave out the streak of the day when a later missed day has ended it since
+ * (`Projection::celebratedOn`).
  */
 final readonly class CheckIn
 {
@@ -68,7 +70,7 @@ final readonly class CheckIn
 
             $projection = Projection::of($calendar, $stored, $this->days->between($userId, $stored->nextDay, $today), $today);
 
-            return new CheckInResult($calendar->dayView($date, $record, $stored->nextDay), $projection->eventsOn($date), $projection->view());
+            return new CheckInResult($calendar->dayView($date, $record, $stored->nextDay), $projection->celebratedOn($date), $projection->view());
         });
     }
 }
