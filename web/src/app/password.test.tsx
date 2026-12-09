@@ -2,7 +2,8 @@ import { screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { BASE, givenNobodyIsSignedIn, invalid, problem, recorded, renderApp } from '@/test/app';
+import { LOGOUT_OWED_KEY } from '@/core/session/session';
+import { BASE, SESSION, givenAnAccount, givenNobodyIsSignedIn, invalid, problem, recorded, renderApp } from '@/test/app';
 import { server } from '@/test/server';
 
 // Resetting a forgotten password (HLD §6.2; FR-ACC-05): asking for the link, and the page behind the link.
@@ -83,6 +84,34 @@ describe('the page behind the reset link', () => {
     expect(confirmed.bodies).toEqual([{ token: 'the-token-of-the-link', password: ' a new long password ' }]);
     await app.user.click(screen.getByRole('link', { name: 'To the login' }));
     expect(app.where()).toBe('/login');
+  });
+
+  it('FR-ACC-05: in a tab that was signed in, the reset ends the session here at once, also without a connection afterwards', async () => {
+    // Found by an audit on 2026-12-09: the app asked for a new token to find out, and an answer that never came
+    // left the tab looking signed in with a token the server refuses.
+    let refreshes = 0;
+    server.use(
+      http.post(`${BASE}/auth/refresh`, () => {
+        refreshes += 1;
+
+        return refreshes === 1 ? HttpResponse.json(SESSION) : HttpResponse.error();
+      }),
+      http.post(`${BASE}/auth/password-reset/confirm`, () => HttpResponse.json({ status: 'password_reset' })),
+    );
+    givenAnAccount();
+    const app = renderApp('/reset-password?token=the-token-of-the-link');
+
+    await app.user.type(await screen.findByLabelText('New password'), 'a new long password');
+    await app.user.click(screen.getByRole('button', { name: 'Set the new password' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Your new password is set. You are logged out on every device.');
+    expect(app.services.session.status()).toBe('signedOut');
+    expect(app.services.session.accessToken()).toBeNull();
+    // The server has ended every session: there is nothing to ask and nothing to log out of.
+    expect(refreshes).toBe(1);
+    expect(localStorage.getItem(LOGOUT_OWED_KEY)).toBeNull();
+    await app.user.click(screen.getByRole('link', { name: 'To the login' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Log in' })).toBeInTheDocument();
   });
 
   it('FR-ACC-05: a password that is too short is said at the field before anything is sent', async () => {
