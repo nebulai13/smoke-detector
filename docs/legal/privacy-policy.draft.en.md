@@ -33,12 +33,15 @@ E-mail for privacy questions: [[E-MAIL ADDRESS FOR PRIVACY REQUESTS]]
 - What you log about your smoking is **health data**. We process it only because you explicitly
   agreed to it, and only to run the app for you.
 - Your friends see **results** (reduction in percent, streaks, level, XP, badges and, as far as your
-  setting allows, health milestones). They never see your single entries, your counts, your daily
-  limit or your baseline. Section 5 says exactly what they see, and what they can still work out.
+  setting allows, health milestones), and in a league or duel some figures per day: whether a final
+  day was checked in and whether it was smoke-free. They never see your single entries, the number of
+  sessions of a day, your daily limit or your baseline. Section 5 says exactly what they see, and what
+  they can still work out.
 - Everything is stored by our hosting provider in Germany. There is no advertising, no analytics and
   no tracking.
-- You can download all your data and delete your account at any time in the settings. Deleting is
-  immediate and is also how you withdraw your consent.
+- You can download your data and delete your account in the settings. Deleting is immediate and is
+  also how you withdraw your consent (section 12 names the cases where it can be blocked for up to an
+  hour).
 
 ## 3. What the app does, in one paragraph
 
@@ -118,6 +121,10 @@ what friends see.
 
 ## 5. What your friends see — and what they do not see
 
+**Who can become your friend.** Anybody who has your invite code (or link) can send you a request; you
+decide whether to accept it. There are no public profiles and no search for users. You can replace your
+code at any time, and the old one stops working at once.
+
 **Somebody with an open friend request** sees your display name and avatar, nothing else.
 
 **Your friends see:** display name, avatar, level, XP (also the XP of the current week), your two streaks
@@ -133,16 +140,30 @@ a result over at least 7 days, your reduction in whole percent.
 days, and for each day one of four levels (smoke-free, well under the baseline, under, not under). While
 the duel runs: who is ahead. Once it is decided: the reduction of both sides in whole percent.
 
-**Nobody else sees** your single entries, your counts, your daily limit, your baseline, your streak
-freezes, your time zone or the time of any entry. A friend sees only days that are final (two days old).
+**Reactions and nudges.** When a friend reacts to one of your feed entries, you see who reacted and
+with which reaction; nobody else sees it. When you react, you see your own reaction and the owner of the
+entry sees your name, avatar and reaction. When you nudge a friend, the friend sees your name and avatar
+(until they check in that day), but only if they had not checked in yet; you are not told whether it was
+delivered.
 
-**What friends can still work out.** We built the app so that friends cannot calculate your counts. But
-some things can be worked out by somebody who looks closely and often:
+**Nobody sees** your single entries, the number of sessions of a day, your daily limit, your baseline,
+your streak freezes, your time zone or the time of any entry. A friend sees only days that are final (two
+days old).
+
+**But some figures are per day.** A smoke-free day is a day with no session, so the figures above are not
+only totals:
 
 - A league shows your smoke-free days and check-ins of the running period. Somebody who looks every day
-  can tell, for each of your days, whether you checked in and whether it was smoke-free.
-- In a duel your opponent sees the level of each of your final days (see above).
+  can tell, for each of your final days, whether you checked in and whether it was smoke-free.
+- In a duel your opponent sees the level of each of your final days (see above), including "smoke-free".
+
+**What friends can still work out.** We built the app so that friends cannot calculate the number of
+sessions of your days. But some things can be worked out by somebody who looks closely and often:
+
 - A final percentage narrows down what your baseline may be, without fixing it.
+- "Ahead, level or behind" is one comparison per final day. Somebody who logs made-up values of their own
+  for weeks, and waits two days for each answer, can narrow your reduction of a week down to about one
+  session.
 - A health milestone that newly appears tells roughly when you last smoked (for example, "2 weeks"
   appears about 14 days after it). You can choose "none" in the settings.
 - Entries in the feed appear about two days after the day they are about.
@@ -156,6 +177,12 @@ If you allow notifications on a device (the permission of the operating system o
 the app registers that device with our server. We store: a device id made by the app (it names the
 installation, not you), the platform (iOS, Android, web), the push token or Web Push subscription, and when
 it was registered and updated. At most 10 devices per account.
+
+A device is removed when you log out on it or switch notifications off there, when the push service reports
+it as gone, when an 11th device replaces it, and when you delete your account. It is **not** removed when a
+session ends by itself (it ran out, or the password was reset): in the web app it stays registered until a
+push to it fails, and the browser can show notifications of that account until the app is started there
+again. [[TO BE CONFIRMED for the iPhone and Android apps, which are not built yet.]]
 
 **Kinds of notification:** daily check-in reminder, streak at risk (no check-in by 21:00), duel invitation,
 start and result, overtaken in a league, reaction received, nudge received, badge earned. Each kind can be
@@ -208,11 +235,17 @@ expiry and, for the confirmation, the number of wrong passwords typed with it.
 **Protection against abuse (rate limits).** To stop password guessing and mail flooding we count attempts
 per e-mail address, per account and per client address (your IP address; for IPv6 the /64 network). We do
 not store the address itself, only a keyed hash of it, with the time window and the number of attempts.
-This also happens for addresses that have no account. These counters are deleted after 2 days, and those
-of your e-mail address and account when you delete your account.
+This also happens for addresses that have no account. These counters are deleted after 2 days. When you
+delete your account, those of your e-mail address and of your account are deleted right after the account;
+if that step fails, the 2-day clean-up removes them. Counters of a client address alone (over all e-mail
+addresses) are not yours alone and stay until the 2 days are over. The counters are not in your data
+export (section 12).
 
-**Server logs.** Our application writes a log file. It is designed to name neither people nor e-mail
-addresses nor links. The web server of our hosting provider also writes an access log, which as a rule
+**Server logs.** Our application writes a log file. Most of its lines are designed to name neither people
+nor e-mail addresses nor links. One exception: when a request fails with an unexpected server error, the log
+line holds the error message as the software produced it, with the method and path of the request (never
+its query string or the arguments of the calls). Such a message can contain data of the request, for example
+a value the database refused. The web server of our hosting provider also writes an access log, which as a rule
 holds the IP address, the time and the address that was requested; the address of a page opened from a
 mail link contains that link's one-time code.
 
@@ -232,8 +265,8 @@ account.
 | Links in mails | Confirmation 24 hours, reset 1 hour; then removed by the clean-up [[NOT DECIDED: exact time]] |
 | Queued mails | Until the mail server takes them; at most 24 hours |
 | Queued notifications | Until sent, or at most until the end of the local day / 24 hours / 72 hours (section 6) |
-| Rate-limit counters | 2 days |
-| Device registration for notifications | Until you log out on that device, switch notifications off, the push service reports the device as gone, an 11th device replaces it, or you delete the account |
+| Rate-limit counters | 2 days; those of your e-mail address and account also right after a deletion (section 8) |
+| Device registration for notifications | Until you log out on that device, switch notifications off, the push service reports the device as gone, an 11th device replaces it, or you delete the account (not when a session ends by itself, section 6) |
 | Server logs | [[NOT DECIDED]] |
 | Backups of the database by the hosting provider | [[UNKNOWN — see open point P-1]] |
 
@@ -291,9 +324,9 @@ database of the app.
 
 | Right | How |
 |---|---|
-| Access and a copy (Art. 15 GDPR), data portability (Art. 20 GDPR) | In the web app: More → Settings → "Your data" → "Download my data". You get everything stored about you as one JSON file (without password and token hashes and without push tokens). At most 5 downloads per hour |
+| Access and a copy (Art. 15 GDPR), data portability (Art. 20 GDPR) | In the web app: More → Settings → "Your data" → "Download my data". You get your data as one JSON file. Not in it: password and token hashes, push tokens, and the rate-limit counters (section 8), which are keyed hashes and not stored under your account [[OWNER/LAWYER: open point P-21]]. At most 5 downloads per hour |
 | Rectification (Art. 16 GDPR) | In the settings: name, avatar, language, time zone. Logged sessions: while their day is open (48 hours). The e-mail address cannot be changed in the app: write to [[CONTACT]] |
-| Erasure (Art. 17 GDPR) | In the web app: More → Settings → "Delete account", with your password. Immediate and final |
+| Erasure (Art. 17 GDPR) | In the web app: More → Settings → "Delete account", with your password. Immediate and final. A wrong password counts as a failed login: after many wrong passwords for your address from a few different client addresses (also somebody else's), deleting and logging in are blocked for up to an hour; then write to [[CONTACT]] or try again later |
 | Withdrawal of consent (Art. 7(3) GDPR) | The app cannot work without your consent to the processing of smoking data, so withdrawing it means deleting your account (as above). Processing until then stays lawful |
 | Restriction (Art. 18 GDPR), objection (Art. 21 GDPR, against processing on our legitimate interest, section 8) | Write to [[CONTACT]] |
 | Complaint | You can complain to a data protection authority: [[COMPETENT SUPERVISORY AUTHORITY, NAME AND ADDRESS]] |
@@ -357,8 +390,8 @@ should promise, with the section of the design that it comes from.*
 - **P-2. Server logs.** The application log has no rotation yet ("not built yet", HLD §7), so no retention.
   The web server access log is the hosting's; its content and retention are not in the documents. It can hold
   the one-time code of a mail link (HLD §4.5 "Mail", §6.2 "Mail links") and every IP address. The application
-  log is designed to name no user, address or link (HLD §4.5 "Mail", §4.6, §4.15), but there is no
-  written rule that covers every log line.
+  log's cron and sender lines are designed to name no user, address or link (HLD §4.5 "Mail", §4.6,
+  §4.15), but there is no written rule that covers every log line, and see P-22.
 - **P-3. What friends can work out.** The consent text (`draft-2`) says friends see "never single entries,
   counts". True for counts, but HLD §4.9 "Known limits" says a league, watched daily, tells for each day
   whether it was checked in and whether it was **smoke-free** (a count of zero); HLD §4.8 shows the opponent
@@ -413,3 +446,17 @@ should promise, with the section of the design that it comes from.*
   data of users, mentioned for completeness.
 - **P-20. Web Push key** and Firebase project: using FCM requires a Google Firebase project (HLD §4.15
   `push.fcm`). Check whether Google acts as a processor and whether a further agreement is needed.
+- **P-21. Rate-limit counters are not in the export.** `rate_limits` is not registered in
+  `backend/src/Infrastructure/Privacy/UserDataTables.php`, and HLD §4.5 lists it nowhere in the export. Its
+  keys are keyed hashes (HMAC) of the e-mail address, the user id or the client address (HLD §4.3), kept 2
+  days, and HLD §4.3 already treats a key "as personal data". Decide whether Art. 15 covers them and whether
+  the export (or the policy) must say more. The draft now says they are not in the export.
+- **P-22. Exception messages in the application log.** `backend/src/Http/Error/ErrorHandler.php` logs, for
+  every 5xx, `exception::class: getMessage()` of the exception and of every previous one, unredacted, with
+  method and path (no query string, no call arguments). A database exception message can quote a value of the
+  request (for example a duplicate key). So "the log names nobody" cannot be promised; the draft says
+  "designed to" and names the exception. Decide: redact messages, or state it and set a retention (P-2).
+- **P-23. Counter cleanup after deletion is best-effort.** `backend/src/Application/Privacy/DeleteAccount.php`
+  deletes the counters of the e-mail address and the user id after the commit, each step on its own; a
+  failure is not reported to the user and the 2-day clean-up removes the rest. Counters of a client address
+  alone stay. The draft says so in section 8.

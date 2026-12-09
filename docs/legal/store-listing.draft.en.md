@@ -44,7 +44,8 @@
 > • Earn XP, levels, streaks and badges.
 >
 > **Better with friends**
-> • Add friends with your invite code. No strangers, no public profiles.
+> • Add friends with your invite code: you decide whose request you accept. No public profiles, no
+>   search for strangers.
 > • Challenge one friend to a duel: a week, a month, 3 or 6 months.
 > • Or take on all your friends in weekly, monthly, quarterly and half-year leagues.
 > • Fair for everybody: each of you is measured against your own starting point, so it's about who cuts
@@ -52,8 +53,9 @@
 > • Cheer your friends on, or give them a nudge to check in.
 >
 > **Your data stays yours**
-> • Friends see results like your reduction in percent, your streaks and badges. Never your single
->   entries, your counts or your limit.
+> • Friends see results like your reduction in percent, your streaks and badges, and in leagues and
+>   duels which of your days were checked in and smoke-free. Never your single entries, how much you
+>   smoked on a day, or your limit.
 > • No ads. No analytics. No tracking. Your data is stored in Germany.
 > • Download or delete all your data in the settings, any time.
 >
@@ -69,13 +71,13 @@
 
 Sources in the documents: two taps and offline (SRS FR-LOG-01/02); goal and pace (FR-ACC-06, FR-PLAN-01);
 streak not broken by going over (FR-GAME-02); duels and leagues (FR-COMP-01/06); measured against the own
-baseline (SRS §1.3); invite code, no strangers (FR-FRND-01, SRS §2.2); what friends see (FR-FRND-03); no
+baseline (SRS §1.3); invite code, accepting, no public profiles or discovery (FR-FRND-01, SRS §2.2, HLD §4.7); what friends see (FR-FRND-03); no
 analytics, no trackers (NFR-07); stored in Germany (NFR-08); export and deletion (FR-ACC-07/08); milestones
 (FR-GAME-09, Appendix C); not medical (LEG-04).
 
-> Note: "Never your single entries, your counts or your limit" is true; but see privacy policy draft,
-> section 5 and open point P-3: a league watched daily shows whether each day was checked in and smoke-free.
-> The store text must not promise more than the privacy policy.
+> Note: the friends bullet follows the privacy policy draft, section 5 (HLD §4.8, §4.9 "Known limits"):
+> leagues show smoke-free days and check-ins, which watched daily tell each final day; a duel shows a level
+> per final day. The store text must not promise more than the privacy policy.
 
 ## 3. What's new (first release)
 
@@ -95,7 +97,7 @@ Reasoning to give in the questionnaires:
 - Questions about **medical or treatment information**: the app shows general health information
   (milestones, sources WHO and CDC) and no treatment advice. [[OWNER: choose the option]]
 - No user-generated text, no chat, no free-text messages (SRS §6 "Free-text chat / DMs" out of scope;
-  FR-SOC-02 preset reactions only), no public profiles, no contact with strangers.
+  FR-SOC-02 preset reactions only), no public profiles, no search for strangers (friends only by invite code and acceptance).
 - No purchases, no ads, no gambling (SRS §6: payments out of scope).
 - Where the questionnaire gives a lower rating than 18+, set the higher age where the store allows it
   (Google Play: target audience "18 and over" only). [[OWNER: confirm in both consoles]]
@@ -104,8 +106,9 @@ Reasoning to give in the questionnaires:
 claims. The app makes **no** medical claims: no diagnosis, no therapy, no promise of a result.
 [[OWNER/LAWYER: fill in the declarations when the apps exist]]
 
-**Health disclaimer (LEG-04)** — in the description (above), in onboarding and on the milestone screen of
-the app:
+**Health disclaimer (LEG-04)** — in the description (above) and on the milestone screen of the app. LEG-04
+also requires it in onboarding: the web onboarding has no disclaimer yet; it will be added (a code change)
+before release, and the native apps must have it there too. Until then, do not claim it is in onboarding.
 
 > This is general information, not medical advice. It says nothing about your own health. Smoke Detector is
 > not a medical device.

@@ -19,7 +19,7 @@ würde**; der englische ist eine Übersetzung, für die englische App und Store-
 
 | File / Datei | What it is / Was es ist |
 |---|---|
-| `privacy-policy.draft.de.md`, `.en.md` | Privacy policy, written from what the system really does (SRS, HLD). Ends with "Open points for the owner and the lawyer" (P-1 to P-20): placeholders, assumptions, and where the system may not match what a policy should promise / Datenschutzerklärung, aus dem, was das System wirklich tut; am Ende „Offene Punkte" |
+| `privacy-policy.draft.de.md`, `.en.md` | Privacy policy, written from what the system really does (SRS, HLD). Ends with "Open points for the owner and the lawyer" (P-1 to P-23): placeholders, assumptions, and where the system may not match what a policy should promise / Datenschutzerklärung, aus dem, was das System wirklich tut; am Ende „Offene Punkte" |
 | `impressum.draft.de.md`, `.en.md` | Skeleton of the legal notice for a private person in Austria: placeholders only, and which provisions are typically checked / Gerüst des Impressums: nur Platzhalter, und welche Vorschriften üblicherweise geprüft werden |
 | `store-listing.draft.de.md`, `.en.md` | App Store and Google Play texts, age-rating reasoning, health disclaimer, screenshot list, answers for the privacy questionnaires / Store-Texte, Altersfreigabe, Gesundheitshinweis, Screenshots, Datenschutz-Fragebögen |
 
@@ -33,7 +33,7 @@ Platzhalter sehen so aus: `[[NAME DES VERANTWORTLICHEN]]`.
 1. **Review** of all texts by the owner and a lawyer — the consent texts in the app as well
    (`web/src/i18n/{de,en}.ts`, block `consent`, version `draft-2`). Issue **#40** (text reviews).
 2. **Legal step** (HLD §10, step 11): decide which provisions apply, fill every placeholder, decide every open
-   point P-1 to P-20 of the privacy policy. Issue **#56**.
+   point P-1 to P-23 of the privacy policy. Issue **#56**.
 3. **Data processing agreement** with the hosting provider (SRS LEG-02).
 4. **Consent versions.** When the reviewed consent texts differ from `draft-2`, they need a new version in
    `web/src/app/consents.ts`, in both languages, in the server's settings, and new fingerprints in

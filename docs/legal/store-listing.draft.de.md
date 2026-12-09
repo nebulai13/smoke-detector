@@ -35,7 +35,7 @@
 > du vorankommst, piept Dex vor Freude.
 >
 > **So geht's**
-> • Eine Rauchpause mit zwei Tipps eintragen: Zigarette, Selbstgedrehte, Zigarre, Pfeife, Shisha, Vape
+> • Eine Rauchpause mit zweimal Tippen eintragen: Zigarette, Selbstgedrehte, Zigarre, Pfeife, Shisha, Vape
 >   oder Tabakerhitzer. Klappt auch ohne Verbindung.
 > • Du bekommst ein Tageslimit, das mit dir sinkt. Weniger rauchen oder ganz aufhören: Ziel und Tempo
 >   wählst du.
@@ -44,7 +44,8 @@
 > • Sammle XP, Level, Serien und Abzeichen.
 >
 > **Mit Freunden macht's mehr Spaß**
-> • Füge Freunde mit deinem Einladungscode hinzu. Keine Fremden, keine öffentlichen Profile.
+> • Füge Freunde mit deinem Einladungscode hinzu: Du entscheidest, wessen Anfrage du annimmst. Keine
+>   öffentlichen Profile, keine Suche nach Fremden.
 > • Fordere eine Freundin oder einen Freund zum Duell: eine Woche, einen Monat, 3 oder 6 Monate.
 > • Oder tritt gegen alle deine Freunde in Wochen-, Monats-, Quartals- und Halbjahresligen an.
 > • Fair für alle: Jede und jeder wird am eigenen Startwert gemessen. Es geht darum, wer am meisten
@@ -52,8 +53,9 @@
 > • Feuere deine Freunde an oder stups sie zum Check-in an.
 >
 > **Deine Daten bleiben deine**
-> • Freunde sehen Ergebnisse wie deine Reduktion in Prozent, deine Serien und Abzeichen. Nie deine
->   einzelnen Einträge, deine Anzahlen oder dein Limit.
+> • Freunde sehen Ergebnisse wie deine Reduktion in Prozent, deine Serien und Abzeichen, und in Ligen
+>   und Duellen, welche deiner Tage eingecheckt und rauchfrei waren. Nie deine einzelnen Einträge, wie
+>   viel du an einem Tag geraucht hast, oder dein Limit.
 > • Keine Werbung. Keine Analyse-Werkzeuge. Kein Tracking. Deine Daten liegen in Deutschland.
 > • Lade alle deine Daten herunter oder lösche sie, jederzeit in den Einstellungen.
 >
@@ -67,15 +69,16 @@
 > [[OWNER: „Wenn du Hilfe beim Aufhören möchtest, sprich mit deiner Ärztin oder deinem Arzt." ergänzen —
 > ein Vorschlag des Verfassers, nicht aus den Dokumenten]]
 
-Quellen in den Dokumenten: zwei Tipps und offline (SRS FR-LOG-01/02); Ziel und Tempo (FR-ACC-06,
+Quellen in den Dokumenten: zweimal Tippen und offline (SRS FR-LOG-01/02); Ziel und Tempo (FR-ACC-06,
 FR-PLAN-01); Serie bricht nicht durch Überschreiten (FR-GAME-02); Duelle und Ligen (FR-COMP-01/06); am
-eigenen Normalwert gemessen (SRS §1.3); Einladungscode, keine Fremden (FR-FRND-01, SRS §2.2); was Freunde
+eigenen Normalwert gemessen (SRS §1.3); Einladungscode, Annehmen, keine öffentlichen Profile oder Suche (FR-FRND-01, SRS §2.2, HLD §4.7); was Freunde
 sehen (FR-FRND-03); keine Analyse, keine Tracker (NFR-07); Speicherung in Deutschland (NFR-08); Export und
 Löschung (FR-ACC-07/08); Meilensteine (FR-GAME-09, Anhang C); nicht medizinisch (LEG-04).
 
-> Hinweis: „Nie deine einzelnen Einträge, deine Anzahlen oder dein Limit" stimmt; siehe aber den Entwurf der
-> Datenschutzerklärung, Abschnitt 5 und offener Punkt P-3: Eine Liga, täglich angesehen, zeigt, ob jeder Tag
-> eingecheckt und rauchfrei war. Der Store-Text darf nicht mehr versprechen als die Datenschutzerklärung.
+> Hinweis: Der Punkt zu Freunden folgt dem Entwurf der Datenschutzerklärung, Abschnitt 5 (HLD §4.8, §4.9
+> „Known limits"): Ligen zeigen rauchfreie Tage und Check-ins, die täglich angesehen jeden endgültigen Tag
+> verraten; ein Duell zeigt eine Stufe je endgültigem Tag. Der Store-Text darf nicht mehr versprechen als die
+> Datenschutzerklärung.
 
 ## 3. Neuigkeiten (erste Version)
 
@@ -96,7 +99,7 @@ Begründung für die Fragebögen:
   Gesundheitsinformationen (Meilensteine, Quellen WHO und CDC) und keine Behandlungsratschläge.
   [[OWNER: Option wählen]]
 - Kein Text von Nutzern, kein Chat, keine Freitext-Nachrichten (SRS §6: Chat außerhalb des Umfangs;
-  FR-SOC-02 nur vorgegebene Reaktionen), keine öffentlichen Profile, kein Kontakt mit Fremden.
+  FR-SOC-02 nur vorgegebene Reaktionen), keine öffentlichen Profile, keine Suche nach Fremden (Freunde nur über Einladungscode und Annehmen).
 - Keine Käufe, keine Werbung, kein Glücksspiel (SRS §6: Bezahlung außerhalb des Umfangs).
 - Wo der Fragebogen eine niedrigere Freigabe als 18 ergibt, das höhere Alter setzen, wo der Store es
   erlaubt (Google Play: Zielgruppe nur „18 und älter"). [[OWNER: in beiden Konsolen bestätigen]]
@@ -106,8 +109,10 @@ Store prüft Gesundheitsaussagen. Die App macht **keine** medizinischen Aussagen
 Therapie, kein versprochenes Ergebnis. [[OWNER/ANWÄLTIN/ANWALT: die Erklärungen ausfüllen, wenn es die Apps
 gibt]]
 
-**Gesundheitshinweis (LEG-04)** — in der Beschreibung (oben), im Onboarding und auf dem Meilenstein-Bildschirm
-der App:
+**Gesundheitshinweis (LEG-04)** — in der Beschreibung (oben) und auf dem Meilenstein-Bildschirm der App.
+LEG-04 verlangt ihn auch im Onboarding: Das Onboarding der Web-App hat noch keinen; er wird vor der
+Veröffentlichung ergänzt (eine Codeänderung), und die Apps brauchen ihn dort ebenso. Bis dahin nicht
+behaupten, dass er im Onboarding steht.
 
 > Das sind allgemeine Informationen, kein medizinischer Rat. Sie sagen nichts über deine eigene
 > Gesundheit. Smoke Detector ist kein Medizinprodukt.

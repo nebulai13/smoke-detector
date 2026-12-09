@@ -39,13 +39,15 @@ E-Mail für Datenschutzfragen: [[E-MAIL-ADRESSE FÜR DATENSCHUTZANFRAGEN]]
 - Was du über dein Rauchen einträgst, sind **Gesundheitsdaten**. Wir verarbeiten sie nur, weil du
   ausdrücklich eingewilligt hast, und nur, um die App für dich zu betreiben.
 - Deine Freunde sehen **Ergebnisse** (Reduktion in Prozent, Serien, Level, XP, Abzeichen und, soweit
-  deine Einstellung es erlaubt, Gesundheits-Meilensteine). Sie sehen nie deine einzelnen Einträge, deine
-  Anzahlen, dein Tageslimit oder deinen Normalwert. Abschnitt 5 sagt genau, was sie sehen und was sie
-  trotzdem herausfinden können.
+  deine Einstellung es erlaubt, Gesundheits-Meilensteine) und in Liga und Duell manches pro Tag: ob ein
+  endgültiger Tag eingecheckt und ob er rauchfrei war. Sie sehen nie deine einzelnen Einträge, die Zahl der
+  Rauchpausen eines Tages, dein Tageslimit oder deinen Normalwert. Abschnitt 5 sagt genau, was sie sehen und
+  was sie trotzdem herausfinden können.
 - Alles wird bei unserem Hosting-Anbieter in Deutschland gespeichert. Es gibt keine Werbung, keine
   Analyse-Werkzeuge und kein Tracking.
-- Du kannst jederzeit in den Einstellungen alle deine Daten herunterladen und dein Konto löschen. Das
-  Löschen wirkt sofort und ist zugleich der Widerruf deiner Einwilligung.
+- Du kannst in den Einstellungen deine Daten herunterladen und dein Konto löschen. Das Löschen wirkt sofort
+  und ist zugleich der Widerruf deiner Einwilligung (Abschnitt 12 nennt die Fälle, in denen es bis zu einer
+  Stunde gesperrt sein kann).
 
 ## 3. Was die App tut, in einem Absatz
 
@@ -129,6 +131,10 @@ lit. a DSGVO, deren Text nennt, was Freunde sehen.
 
 ## 5. Was deine Freunde sehen — und was nicht
 
+**Wer deine Freundin oder dein Freund werden kann.** Wer deinen Einladungscode (oder -link) hat, kann dir
+eine Anfrage schicken; du entscheidest, ob du sie annimmst. Es gibt keine öffentlichen Profile und keine
+Suche nach Nutzern. Du kannst deinen Code jederzeit ersetzen; der alte gilt dann sofort nicht mehr.
+
 **Wer dir eine offene Freundschaftsanfrage geschickt hat** (oder umgekehrt), sieht deinen Anzeigenamen und
 deinen Avatar, sonst nichts.
 
@@ -146,17 +152,30 @@ gezählten Tage und für jeden Tag eine von vier Stufen (rauchfrei, deutlich unt
 nicht darunter). Während das Duell läuft: wer vorne liegt. Wenn es entschieden ist: die Reduktion beider
 Seiten in ganzen Prozent.
 
-**Niemand sonst sieht** deine einzelnen Einträge, deine Anzahlen, dein Tageslimit, deinen Normalwert, deinen
-Serienschutz, deine Zeitzone oder die Uhrzeit eines Eintrags. Freunde sehen nur Tage, die endgültig (zwei
-Tage alt) sind.
+**Reaktionen und Anstupser.** Reagiert eine Freundin oder ein Freund auf einen deiner Feed-Einträge, siehst
+du, wer mit welcher Reaktion reagiert hat; sonst niemand. Reagierst du, siehst du deine eigene Reaktion, und
+wem der Eintrag gehört, sieht deinen Namen, Avatar und deine Reaktion. Stupst du jemanden an, sieht die
+Person deinen Namen und Avatar (bis sie an dem Tag eincheckt), aber nur, wenn sie noch nicht eingecheckt
+hatte; dir wird nicht gesagt, ob er zugestellt wurde.
 
-**Was Freunde trotzdem herausfinden können.** Wir haben die App so gebaut, dass Freunde deine Anzahlen nicht
-berechnen können. Manches kann aber herausfinden, wer genau und oft hinschaut:
+**Niemand sieht** deine einzelnen Einträge, die Zahl der Rauchpausen eines Tages, dein Tageslimit, deinen
+Normalwert, deinen Serienschutz, deine Zeitzone oder die Uhrzeit eines Eintrags. Freunde sehen nur Tage,
+die endgültig (zwei Tage alt) sind.
+
+**Manche Angaben gelten aber pro Tag.** Ein rauchfreier Tag ist ein Tag ohne Rauchpause; die Angaben oben
+sind also nicht nur Summen:
 
 - Eine Liga zeigt deine rauchfreien Tage und Check-ins des laufenden Zeitraums. Wer täglich hinschaut, kann
-  für jeden deiner Tage sagen, ob du eingecheckt hast und ob er rauchfrei war.
-- In einem Duell sieht dein Gegenüber die Stufe jedes deiner endgültigen Tage (siehe oben).
+  für jeden deiner endgültigen Tage sagen, ob du eingecheckt hast und ob er rauchfrei war.
+- In einem Duell sieht dein Gegenüber die Stufe jedes deiner endgültigen Tage (siehe oben), auch „rauchfrei".
+
+**Was Freunde trotzdem herausfinden können.** Wir haben die App so gebaut, dass Freunde die Zahl der
+Rauchpausen deiner Tage nicht berechnen können. Manches kann aber herausfinden, wer genau und oft hinschaut:
+
 - Ein endgültiger Prozentwert grenzt ein, wie hoch dein Normalwert sein kann, ohne ihn festzulegen.
+- „Vorne, gleichauf oder hinten" ist ein Vergleich pro endgültigem Tag. Wer wochenlang erfundene eigene Werte
+  einträgt und jeweils zwei Tage auf die Antwort wartet, kann deine Reduktion einer Woche auf etwa eine
+  Rauchpause genau eingrenzen.
 - Ein Gesundheits-Meilenstein, der neu erscheint, verrät ungefähr, wann du zuletzt geraucht hast (zum
   Beispiel erscheint „2 Wochen" etwa 14 Tage danach). In den Einstellungen kannst du „keine" wählen.
 - Einträge im Feed erscheinen etwa zwei Tage nach dem Tag, um den es geht.
@@ -170,6 +189,13 @@ Wenn du auf einem Gerät Benachrichtigungen erlaubst (die Erlaubnis des Betriebs
 Zustimmung), meldet die App dieses Gerät bei unserem Server an. Wir speichern: eine Geräte-Kennung, die die
 App erzeugt (sie bezeichnet die Installation, nicht dich), die Plattform (iOS, Android, Web), das Push-Token
 oder das Web-Push-Abonnement und wann es angemeldet und aktualisiert wurde. Höchstens 10 Geräte pro Konto.
+
+Ein Gerät wird entfernt, wenn du dich darauf abmeldest oder dort Benachrichtigungen ausschaltest, wenn der
+Push-Dienst es als nicht mehr vorhanden meldet, wenn ein 11. Gerät es ersetzt und wenn du dein Konto löschst.
+Es wird **nicht** entfernt, wenn eine Sitzung von selbst endet (abgelaufen, oder das Passwort wurde
+zurückgesetzt): In der Web-App bleibt es angemeldet, bis ein Push daran scheitert, und der Browser kann
+Benachrichtigungen dieses Kontos zeigen, bis die App dort wieder gestartet wird. [[FÜR DIE iPHONE- UND
+ANDROID-APP ZU BESTÄTIGEN, sie sind noch nicht gebaut.]]
 
 **Arten von Benachrichtigungen:** tägliche Check-in-Erinnerung, Serie in Gefahr (kein Check-in bis 21:00),
 Duell-Einladung, -Start und -Ergebnis, in der Liga überholt, Reaktion erhalten, Anstupser erhalten,
@@ -229,11 +255,16 @@ Ablauf gespeichert und, bei der Bestätigung, mit der Zahl der damit eingegebene
 zählen wir Versuche pro E-Mail-Adresse, pro Konto und pro Client-Adresse (deine IP-Adresse; bei IPv6 das
 /64-Netz). Wir speichern nicht die Adresse selbst, nur einen mit einem Schlüssel gebildeten Hash davon, mit
 dem Zeitfenster und der Zahl der Versuche. Das geschieht auch für Adressen, zu denen es kein Konto gibt.
-Diese Zähler werden nach 2 Tagen gelöscht, die deiner E-Mail-Adresse und deines Kontos auch, wenn du dein
-Konto löschst.
+Diese Zähler werden nach 2 Tagen gelöscht. Wenn du dein Konto löschst, werden die Zähler deiner
+E-Mail-Adresse und deines Kontos gleich danach gelöscht; scheitert dieser Schritt, entfernt sie die
+Bereinigung nach 2 Tagen. Zähler einer Client-Adresse allein (über alle E-Mail-Adressen) gehören nicht dir
+allein und bleiben, bis die 2 Tage um sind. Die Zähler sind nicht in deinem Datenexport (Abschnitt 12).
 
-**Server-Protokolle.** Unsere Anwendung schreibt eine Protokolldatei. Sie ist so gebaut, dass sie weder
-Personen noch E-Mail-Adressen noch Links nennt. Der Webserver unseres Hosting-Anbieters schreibt außerdem
+**Server-Protokolle.** Unsere Anwendung schreibt eine Protokolldatei. Die meisten Zeilen sind so gebaut, dass
+sie weder Personen noch E-Mail-Adressen noch Links nennen. Eine Ausnahme: Scheitert eine Anfrage an einem
+unerwarteten Serverfehler, enthält die Protokollzeile die Fehlermeldung, wie die Software sie erzeugt hat, mit
+Methode und Pfad der Anfrage (nie ihre Query-Parameter oder die Argumente der Aufrufe). Eine solche Meldung
+kann Daten der Anfrage enthalten, zum Beispiel einen Wert, den die Datenbank abgelehnt hat. Der Webserver unseres Hosting-Anbieters schreibt außerdem
 ein Zugriffsprotokoll, das in der Regel die IP-Adresse, den Zeitpunkt und die aufgerufene Adresse enthält;
 die Adresse einer Seite, die aus einem Mail-Link geöffnet wird, enthält den Einmal-Code dieses Links.
 
@@ -254,8 +285,8 @@ Dienstes und deines Kontos.
 | Links in Mails | Bestätigung 24 Stunden, Zurücksetzen 1 Stunde; danach entfernt sie die Bereinigung [[NICHT ENTSCHIEDEN: genaue Frist]] |
 | Wartende Mails | Bis der Mailserver sie übernimmt; höchstens 24 Stunden |
 | Wartende Benachrichtigungen | Bis zum Senden, höchstens bis zum Ende des lokalen Tages / 24 Stunden / 72 Stunden (Abschnitt 6) |
-| Zähler der Begrenzungen | 2 Tage |
-| Anmeldung eines Geräts für Benachrichtigungen | Bis du dich auf dem Gerät abmeldest, Benachrichtigungen ausschaltest, der Push-Dienst das Gerät als nicht mehr vorhanden meldet, ein 11. Gerät es ersetzt oder du das Konto löschst |
+| Zähler der Begrenzungen | 2 Tage; die deiner E-Mail-Adresse und deines Kontos auch gleich nach einer Löschung (Abschnitt 8) |
+| Anmeldung eines Geräts für Benachrichtigungen | Bis du dich auf dem Gerät abmeldest, Benachrichtigungen ausschaltest, der Push-Dienst das Gerät als nicht mehr vorhanden meldet, ein 11. Gerät es ersetzt oder du das Konto löschst (nicht, wenn eine Sitzung von selbst endet, Abschnitt 6) |
 | Server-Protokolle | [[NICHT ENTSCHIEDEN]] |
 | Sicherungen der Datenbank beim Hosting-Anbieter | [[UNBEKANNT — siehe offener Punkt P-1]] |
 
@@ -316,9 +347,9 @@ die Push-Dienste (Abschnitt 6) und die Mail auf dem Weg zu deinem Mail-Anbieter.
 
 | Recht | Wie |
 |---|---|
-| Auskunft und Kopie (Art. 15 DSGVO), Datenübertragbarkeit (Art. 20 DSGVO) | In der Web-App: Mehr → Einstellungen → „Deine Daten" → „Meine Daten herunterladen". Du bekommst alles, was über dich gespeichert ist, als eine JSON-Datei (ohne Passwort- und Token-Hashes und ohne Push-Tokens). Höchstens 5 Downloads pro Stunde |
+| Auskunft und Kopie (Art. 15 DSGVO), Datenübertragbarkeit (Art. 20 DSGVO) | In der Web-App: Mehr → Einstellungen → „Deine Daten" → „Meine Daten herunterladen". Du bekommst deine Daten als eine JSON-Datei. Nicht darin: Passwort- und Token-Hashes, Push-Tokens und die Zähler der Begrenzungen (Abschnitt 8), die Hashes mit Schlüssel sind und nicht unter deinem Konto gespeichert werden [[OWNER/ANWÄLTIN/ANWALT: offener Punkt P-21]]. Höchstens 5 Downloads pro Stunde |
 | Berichtigung (Art. 16 DSGVO) | In den Einstellungen: Name, Avatar, Sprache, Zeitzone. Einträge: solange ihr Tag offen ist (48 Stunden). Die E-Mail-Adresse lässt sich in der App nicht ändern: schreib an [[KONTAKT]] |
-| Löschung (Art. 17 DSGVO) | In der Web-App: Mehr → Einstellungen → „Konto löschen", mit deinem Passwort. Sofort und endgültig |
+| Löschung (Art. 17 DSGVO) | In der Web-App: Mehr → Einstellungen → „Konto löschen", mit deinem Passwort. Sofort und endgültig. Ein falsches Passwort zählt als fehlgeschlagene Anmeldung: Nach vielen falschen Passwörtern für deine Adresse von einigen verschiedenen Client-Adressen (auch von jemand anderem) sind Löschen und Anmelden bis zu einer Stunde gesperrt; dann schreib an [[KONTAKT]] oder versuch es später |
 | Widerruf der Einwilligung (Art. 7 Abs. 3 DSGVO) | Ohne deine Einwilligung in die Verarbeitung der Rauchdaten kann die App nicht arbeiten; der Widerruf ist deshalb die Löschung deines Kontos (wie oben). Die Verarbeitung bis dahin bleibt rechtmäßig |
 | Einschränkung (Art. 18 DSGVO), Widerspruch (Art. 21 DSGVO, gegen die Verarbeitung aufgrund unseres berechtigten Interesses, Abschnitt 8) | Schreib an [[KONTAKT]] |
 | Beschwerde | Du kannst dich bei einer Datenschutzbehörde beschweren: [[ZUSTÄNDIGE AUFSICHTSBEHÖRDE, NAME UND ANSCHRIFT]] |
@@ -384,7 +415,8 @@ Datenschutzerklärung versprechen sollte, mit dem Abschnitt des Entwurfs, aus de
   keine Frist. Das Zugriffsprotokoll des Webservers gehört dem Hosting; Inhalt und Frist stehen in keinem
   Dokument. Es kann den Einmal-Code eines Mail-Links enthalten (HLD §4.5 „Mail", §6.2 „Mail links") und jede
   IP-Adresse. Das Anwendungsprotokoll ist so entworfen, dass es keinen Nutzer, keine Adresse und keinen Link
-  nennt (HLD §4.5 „Mail", §4.6, §4.15), aber es gibt keine schriftliche Regel, die jede Protokollzeile erfasst.
+  nennt (das gilt für die Zeilen der Cron-Schritte und der Sender, HLD §4.5 „Mail", §4.6, §4.15), aber es gibt
+  keine schriftliche Regel, die jede Protokollzeile erfasst; siehe auch P-22.
 - **P-3. Was Freunde herausfinden können.** Der Einwilligungstext (`draft-2`) sagt, Freunde sehen „nie einzelne
   Einträge, Anzahlen". Für Anzahlen stimmt das, aber HLD §4.9 „Known limits" sagt, dass eine Liga, täglich
   angesehen, für jeden Tag verrät, ob eingecheckt wurde und ob er **rauchfrei** war (eine Anzahl von null);
@@ -445,3 +477,20 @@ Datenschutzerklärung versprechen sollte, mit dem Abschnitt des Entwurfs, aus de
   personenbezogenen Daten der Nutzer, der Vollständigkeit halber erwähnt.
 - **P-20. Firebase-Projekt:** FCM braucht ein Google-Firebase-Projekt (HLD §4.15 `push.fcm`). Zu prüfen, ob
   Google dabei Auftragsverarbeiter ist und ob ein weiterer Vertrag nötig ist.
+- **P-21. Die Zähler der Begrenzungen sind nicht im Export.** `rate_limits` ist in
+  `backend/src/Infrastructure/Privacy/UserDataTables.php` nicht registriert, und HLD §4.5 nennt es im Export
+  nirgends. Die Schlüssel sind Hashes mit Schlüssel (HMAC) der E-Mail-Adresse, der Nutzerkennung oder der
+  Client-Adresse (HLD §4.3), 2 Tage gespeichert, und HLD §4.3 behandelt einen Schlüssel schon „as personal
+  data". Zu entscheiden: ob Art. 15 sie erfasst und ob der Export (oder die Erklärung) mehr sagen muss. Der
+  Entwurf sagt jetzt, dass sie nicht im Export sind.
+- **P-22. Fehlermeldungen im Anwendungsprotokoll.** `backend/src/Http/Error/ErrorHandler.php` protokolliert bei
+  jedem 5xx `exception::class: getMessage()` der Ausnahme und jeder vorangehenden, ungekürzt, mit Methode und
+  Pfad (ohne Query-String, ohne Aufrufargumente). Die Meldung einer Datenbank-Ausnahme kann einen Wert der
+  Anfrage zitieren (z. B. einen doppelten Schlüssel). „Das Protokoll nennt niemanden" lässt sich also nicht
+  versprechen; der Entwurf sagt „so gebaut" und nennt die Ausnahme. Zu entscheiden: Meldungen schwärzen, oder es
+  sagen und eine Frist setzen (P-2).
+- **P-23. Das Löschen der Zähler nach einer Kontolöschung ist „so gut es geht".**
+  `backend/src/Application/Privacy/DeleteAccount.php` löscht die Zähler der E-Mail-Adresse und der
+  Nutzerkennung nach dem Commit, jeden Schritt für sich; ein Fehler wird dem Nutzer nicht gemeldet, und die
+  Bereinigung nach 2 Tagen entfernt den Rest. Zähler einer Client-Adresse allein bleiben. Der Entwurf sagt das in
+  Abschnitt 8.
