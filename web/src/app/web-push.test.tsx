@@ -31,6 +31,7 @@ const KEY = `B${'A'.repeat(86)}`;
 const DEVICE_ID_KEY = 'smoke-detector.device-id';
 /** Whose choice the subscription of this browser is: the account that pressed the button here. */
 const PUSH_ACCOUNT_KEY = 'smoke-detector.push-account';
+const ME = '0193a000-0000-7000-8000-00000000a0a0';
 const SOMEBODY_ELSE = '0193a000-0000-7000-8000-00000000b0b0';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -120,7 +121,7 @@ function givenTheServer(given: { key?: string | null; register?: () => Response;
   return seen;
 }
 
-async function openSettings(me: Me = member()) {
+async function openSettings(me: Me = member({ id: ME })) {
   givenSomebodyIsSignedIn({ me });
   const app = renderApp('/settings');
   const german = me.locale === 'de';
@@ -197,7 +198,7 @@ describe('notifications in the browser', () => {
     ]);
     expect(within(region).getByRole('button', { name: 'Turn off notifications in this browser' })).toBeInTheDocument();
     // The device remembers whose choice this was (an id, nothing else): nobody else inherits it.
-    expect(localStorage.getItem(PUSH_ACCOUNT_KEY)).toBe(member().id);
+    expect(localStorage.getItem(PUSH_ACCOUNT_KEY)).toBe(ME);
   });
 
   it('FR-NOTIF-01: when the browser does not allow it, nothing is subscribed or registered, and the screen says where to change it', async () => {
@@ -243,7 +244,7 @@ describe('notifications in the browser', () => {
     // Tokens change, and somebody else may have used this browser: whoever is signed in gets the notifications.
     givenABrowserWithPush({ permission: 'granted', subscribed: true });
     localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
-    localStorage.setItem(PUSH_ACCOUNT_KEY, member().id);
+    localStorage.setItem(PUSH_ACCOUNT_KEY, ME);
     const seen = givenTheServer();
 
     const { region } = await openSettings();
@@ -258,7 +259,7 @@ describe('notifications in the browser', () => {
   it('FR-NOTIF-01: turning them off removes the device from the server and ends the subscription', async () => {
     const calls = givenABrowserWithPush({ permission: 'granted', subscribed: true });
     localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
-    localStorage.setItem(PUSH_ACCOUNT_KEY, member().id);
+    localStorage.setItem(PUSH_ACCOUNT_KEY, ME);
     const seen = givenTheServer();
     const { app, region } = await openSettings();
     await within(region).findByText('Notifications are on in this browser.');
@@ -276,9 +277,9 @@ describe('notifications in the browser', () => {
   it('FR-NOTIF-01, NFR-03: logging out removes the device first, so that nobody gets the notifications of who was here before', async () => {
     const calls = givenABrowserWithPush({ permission: 'granted', subscribed: true });
     localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
-    localStorage.setItem(PUSH_ACCOUNT_KEY, member().id);
+    localStorage.setItem(PUSH_ACCOUNT_KEY, ME);
     const seen = givenTheServer();
-    givenSomebodyIsSignedIn();
+    givenSomebodyIsSignedIn({ me: member({ id: ME }) });
     const app = renderApp('/');
     await screen.findByRole('region', { name: 'Today’s count' });
 
@@ -294,10 +295,10 @@ describe('notifications in the browser', () => {
   it('FR-NOTIF-01: logging out works all the same when the device cannot be removed, and the subscription is ended', async () => {
     const calls = givenABrowserWithPush({ permission: 'granted', subscribed: true });
     localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
-    localStorage.setItem(PUSH_ACCOUNT_KEY, member().id);
+    localStorage.setItem(PUSH_ACCOUNT_KEY, ME);
     givenTheServer();
     server.use(http.post(`${BASE}/devices/remove`, () => HttpResponse.error()));
-    givenSomebodyIsSignedIn();
+    givenSomebodyIsSignedIn({ me: member({ id: ME }) });
     const app = renderApp('/');
     await screen.findByRole('region', { name: 'Today’s count' });
 
@@ -317,7 +318,7 @@ describe('notifications in the browser', () => {
     localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
     localStorage.setItem(PUSH_ACCOUNT_KEY, SOMEBODY_ELSE);
     const seen = givenTheServer();
-    givenSomebodyIsSignedIn();
+    givenSomebodyIsSignedIn({ me: member({ id: ME }) });
     renderApp('/');
     await screen.findByRole('region', { name: 'Today’s count' });
 
@@ -343,9 +344,9 @@ describe('notifications in the browser', () => {
   it('FR-NOTIF-01: at the start of the app the own subscription is registered again, without opening the settings', async () => {
     givenABrowserWithPush({ permission: 'granted', subscribed: true });
     localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
-    localStorage.setItem(PUSH_ACCOUNT_KEY, member().id);
+    localStorage.setItem(PUSH_ACCOUNT_KEY, ME);
     const seen = givenTheServer();
-    givenSomebodyIsSignedIn();
+    givenSomebodyIsSignedIn({ me: member({ id: ME }) });
     renderApp('/');
     await screen.findByRole('region', { name: 'Today’s count' });
 
@@ -360,9 +361,9 @@ describe('notifications in the browser', () => {
     let release: () => void = () => undefined;
     givenABrowserWithPush({ permission: 'granted', subscribed: true, tellsKey: true });
     localStorage.setItem(DEVICE_ID_KEY, '0193a000-0000-7000-8000-0000000000d1');
-    localStorage.setItem(PUSH_ACCOUNT_KEY, member().id);
+    localStorage.setItem(PUSH_ACCOUNT_KEY, ME);
     const seen = givenTheServer({ keyAfter: new Promise<void>((resolve) => (release = resolve)) });
-    givenSomebodyIsSignedIn();
+    givenSomebodyIsSignedIn({ me: member({ id: ME }) });
     const app = renderApp('/');
     await screen.findByRole('region', { name: 'Today’s count' });
 
@@ -379,7 +380,7 @@ describe('notifications in the browser', () => {
 
   it('FR-NOTIF-01: logging out in a browser without notifications asks the server for nothing about devices', async () => {
     const seen = givenTheServer();
-    givenSomebodyIsSignedIn();
+    givenSomebodyIsSignedIn({ me: member({ id: ME }) });
     const app = renderApp('/');
     await screen.findByRole('region', { name: 'Today’s count' });
 
