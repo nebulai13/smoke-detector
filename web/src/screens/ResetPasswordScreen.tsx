@@ -10,8 +10,9 @@ import { Alert, LiveStatus } from '@/ui/Notice';
 import { Page } from '@/ui/Page';
 import { TextField } from '@/ui/TextField';
 
-// The page behind the reset link (FR-ACC-05). A successful reset ends every session of the account; when this
-// browser had one, it finds that out at once (its refresh is refused) instead of at the next request.
+// The page behind the reset link (FR-ACC-05). A successful reset ends every session of the account on the server;
+// when this tab was signed in, its session ends here at once (`Session.end()`), without asking the server again: an
+// answer that never came would leave the tab looking signed in with a token the server refuses.
 
 type State = 'form' | 'done' | 'expired';
 
@@ -61,8 +62,8 @@ export function ResetPasswordScreen() {
         await api.POST('/auth/password-reset/confirm', { body: { token: linkToken, password } });
         setState('done');
         if (session.status() === 'signedIn') {
-          // The reset ended this session on the server too: the refusal of the refresh signs out here.
-          void session.refresh().catch(() => undefined);
+          // The reset ended this session on the server too: there is nothing to renew and nothing to log out of.
+          session.end();
         }
       } catch (error) {
         if (isDeadLink(error)) {

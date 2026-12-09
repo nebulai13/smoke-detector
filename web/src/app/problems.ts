@@ -9,7 +9,16 @@ import { ApiProblem, NetworkError } from '@/core/api/errors';
 export { ApiProblem, NetworkError };
 
 /** The fields the screens have, with words of their own for each code of the contract. */
-export type FieldName = 'email' | 'displayName' | 'password' | 'startingBaseline' | 'target';
+export type FieldName =
+  | 'email'
+  | 'displayName'
+  | 'password'
+  | 'startingBaseline'
+  | 'target'
+  | 'timeZone'
+  | 'reminderTime'
+  | 'quietHours.from'
+  | 'quietHours.until';
 
 export type FieldErrors = Partial<Record<FieldName, string>>;
 
@@ -134,6 +143,14 @@ function fieldWords(t: T, field: FieldName, code: string): string {
         default:
           return t('field.other');
       }
+    case 'timeZone':
+      // `invalid_value`: a zone newer than the server's tz database (the contract says to fall back to a neighbour).
+      return code === 'invalid_value' ? t('field.timeZone.invalid_value') : t('field.other');
+    case 'reminderTime':
+      return code === 'invalid_format' ? t('field.reminderTime.invalid_format') : t('field.other');
+    case 'quietHours.from':
+    case 'quietHours.until':
+      return code === 'invalid_format' ? t('field.quietTime.invalid_format') : t('field.other');
   }
 }
 
@@ -248,6 +265,45 @@ export function explainLeagues(error: unknown, t: T): string {
   }
 
   return explain(error, t).message ?? t('problem.unexpected');
+}
+
+/**
+ * Whether an error is the daily limit of reactions and nudges together (FR-SOC-04, HLD §4.12): on these two requests
+ * a 429 means that limit, which ends with the day in UTC. It is said as such, not as a wait in minutes.
+ */
+const isSocialLimit = (error: unknown): boolean => error instanceof ApiProblem && error.status === 429;
+
+/**
+ * The words for an error of a reaction in the feed (FR-SOC-02, FR-SOC-04): the daily limit and the feed's own problem
+ * types, `explain()` for everything else.
+ */
+export function explainFeed(error: unknown, t: T): string {
+  if (isSocialLimit(error)) {
+    return t('social.limit');
+  }
+  if (isProblem(error, 'feed_entry_not_found')) {
+    return t('feed.problem.entryGone');
+  }
+  if (isProblem(error, 'own_feed_entry')) {
+    return t('feed.problem.ownEntry');
+  }
+
+  return explain(error, t).message ?? t('problem.unexpected');
+}
+
+/** Whether an error says that the feed shown is out of date (the entry is not in the user's feed any more). */
+export const isStaleFeed = (error: unknown): boolean => isProblem(error, 'feed_entry_not_found');
+
+/**
+ * The words for a nudge that was not taken (FR-SOC-03, FR-SOC-04): the daily limit, and `explainFriends()` for
+ * everything else (`friend_not_found` names the friend). `already_nudged` is no error: the screen says it in place.
+ */
+export function explainNudge(error: unknown, t: T, name: string): string {
+  if (isSocialLimit(error)) {
+    return t('social.limit');
+  }
+
+  return explainFriends(error, t, name);
 }
 
 /** Whether a 422 says that a consent text changed since the page was loaded (LEG-03). */

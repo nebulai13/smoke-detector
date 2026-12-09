@@ -51,10 +51,12 @@ export function Status({ children }: { children: ReactNode }) {
  * is in the page from the start, empty, with `aria-live="polite"`, and only its content changes. It gets the role
  * `status` (which means the same to a screen reader) only together with its words, so that an empty region is not
  * found as a status. Render it where the screen renders it before the message exists, with `null` as long as
- * there is nothing to say. `label` names the region while it has something to say.
+ * there is nothing to say. `label` names the region while it has something to say; `className` adds a look of its
+ * own to the message (not to the empty region).
  */
-export function LiveStatus({ children, label }: { children: ReactNode; label?: string }) {
+export function LiveStatus({ children, label, className }: { children: ReactNode; label?: string; className?: string }) {
   const shown = children !== null && children !== undefined && children !== false;
+  const look = shown ? ['live notice notice--status', className].filter(Boolean).join(' ') : 'live';
 
   return (
     <div
@@ -62,7 +64,7 @@ export function LiveStatus({ children, label }: { children: ReactNode; label?: s
       aria-atomic="true"
       role={shown ? 'status' : undefined}
       aria-label={shown ? label : undefined}
-      className={shown ? 'live notice notice--status' : 'live'}
+      className={look}
     >
       {shown ? children : null}
     </div>

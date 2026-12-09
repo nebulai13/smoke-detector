@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 
 import { useAccount, useServices } from '@/app/context';
+import { logOutHere } from '@/app/deviceMemory';
 import { useBusy, useFocusFirstInvalid } from '@/app/hooks';
 import { homeOf, useInvites } from '@/app/invite';
 import { checkPlan, type GoalMode, type PlanForm, type TaperSpeed } from '@/app/plan';
@@ -21,8 +22,10 @@ const START: PlanForm = { baseline: '', goalMode: 'reduce', target: '', taperSpe
 
 export function OnboardingScreen() {
   const { t } = useTranslation();
-  const { api, session } = useServices();
-  const { setMe } = useAccount();
+  const services = useServices();
+  const { me, setMe } = useAccount();
+  // The plan goes to this account only: not with the token of somebody who logged in in another tab meanwhile.
+  const api = services.apiFor(me.id);
   const navigate = useNavigate();
   // An invite link that was opened before the plan existed is answered now, on the friends screen.
   const invites = useInvites();
@@ -142,7 +145,13 @@ export function OnboardingScreen() {
           {t('onboarding.submit')}
         </Button>
       </form>
-      <Button variant="quiet" onClick={() => void session.logOut()}>
+      <Button
+        variant="quiet"
+        onClick={() => {
+          // An account back in the onboarding (its plan gone) may have logged before: nothing of it stays here.
+          void logOutHere(services, me.id);
+        }}
+      >
         {t('account.logOut')}
       </Button>
     </Page>

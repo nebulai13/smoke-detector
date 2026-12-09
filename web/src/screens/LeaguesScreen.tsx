@@ -134,12 +134,15 @@ export function LeaguesScreen() {
       );
     }
     const { league } = answer;
+    // The server calls a league final only when a result is stored for the user, so a period before the current one
+    // can stay not final for good (one the user was not in, or one still being worked out). "Still running" is said
+    // only of the period asked for as `current`: what the screen asked for, not the device's clock.
     // Only the user's own entry: there is nobody to compare with, so the way to the friends is offered.
     const alone = league.entries.every((entry) => entry.you);
 
     return (
       <section className="panel league">
-        {league.final ? null : <p className="muted">{t('leagues.running')}</p>}
+        {league.final ? null : <p className="muted">{t(view.period === 'current' ? 'leagues.running' : 'leagues.overNotFinal')}</p>}
         {league.final && league.award !== null ? <p className="league__award">{awardWords(t, league.award, language)}</p> : null}
         <LeagueStandings league={league} />
         {alone ? (

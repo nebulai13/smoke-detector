@@ -26,3 +26,12 @@ export function rememberProduct(userId: string, product: ProductType): void {
     // Without storage the big button is the plan's product again next time.
   }
 }
+
+/** Forgets the product this account logged last on this device (at logout, through `forgetAccountOnDevice`). */
+export function forgetProduct(userId: string): void {
+  try {
+    localStorage.removeItem(keyFor(userId));
+  } catch {
+    // Storage that cannot be reached holds nothing to remove.
+  }
+}

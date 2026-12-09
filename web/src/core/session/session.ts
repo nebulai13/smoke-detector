@@ -55,7 +55,13 @@ export interface Session {
    */
   logOut(): Promise<void>;
   /**
-   * Changes with every log in and log out. A request sent while it had another value belongs to
+   * The session is over on the server already (the account was deleted, the password was reset): forgets the token
+   * at once and sends nothing, since there is nothing left to log out of. No logout is owed afterwards (a flag left
+   * from before is cleared too). An answer still on its way (a refresh) belongs to the session that is over.
+   */
+  end(): void;
+  /**
+   * Changes with every log in, log out and end. A request sent while it had another value belongs to
    * another session: its answer must not renew the token of this one.
    */
   generation(): number;
@@ -323,6 +329,13 @@ export function createSession(options: SessionOptions = {}): Session {
       if (started === generation) {
         setLogoutOwed(!delivered);
       }
+    },
+
+    end() {
+      generation += 1;
+      refreshing = null;
+      setLogoutOwed(false);
+      setState('signedOut', null);
     },
 
     generation: () => generation,

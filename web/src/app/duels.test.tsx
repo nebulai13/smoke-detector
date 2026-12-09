@@ -266,12 +266,13 @@ describe('duels', () => {
 
     const items = within(list('Running')).getAllByRole('listitem');
     expect(items[0]).toHaveTextContent('Against Bob');
-    expect(items[0]).toHaveTextContent('1 week, until 6 December');
+    expect(items[0]).toHaveTextContent('1 week, 30 November to 6 December 2026');
     expect(items[0]).toHaveTextContent('You: 40 % less');
     expect(items[0]).toHaveTextContent('You are ahead.');
     // Of Bob: days, never a percentage.
     expect(items[0]).toHaveTextContent('Bob: 1 day counted');
     expect(items[0]).not.toHaveTextContent('null');
+    expect(items[0]).not.toHaveTextContent(/Bob:[^.]*%/);
     expect(items[1]).toHaveTextContent('Carol is ahead.');
     expect(items[2]).toHaveTextContent('You two are level.');
     expect(items[3]).toHaveTextContent('No day counts yet.');
@@ -423,7 +424,7 @@ describe('duels', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Duelle' })).toBeInTheDocument();
     const item = within(await screen.findByRole('region', { name: 'Laufend' })).getByRole('listitem');
     expect(item).toHaveTextContent('Gegen Bob');
-    expect(item).toHaveTextContent('1 Woche, bis 6. Dezember');
+    expect(item).toHaveTextContent('1 Woche, 30. November bis 6. Dezember 2026');
     expect(item).toHaveTextContent('Du: 40 % weniger');
     expect(item).toHaveTextContent('Du liegst vorn.');
     expect(screen.getByRole('button', { name: 'Duell mit Carol annehmen' })).toBeInTheDocument();
@@ -454,5 +455,21 @@ describe('duels', () => {
       expect(screen.getByRole('button', { name: 'Accept the duel with Carol' })).toBeEnabled();
     });
     expect(screen.getByRole('button', { name: 'Challenge' })).toBeEnabled();
+  });
+});
+
+describe('duels: the dates of a duel (found in an audit)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('FR-COMP-01: a duel over the turn of the year says both years, and a finished one says its year', async () => {
+    await open([
+      running(1, { periodDays: 180, startsOn: '2026-12-01', endsOn: '2027-05-29' }),
+      duel(2, { status: 'completed', opponent: CAROL, periodDays: 7, startsOn: '2025-11-03', endsOn: '2025-11-09', outcome: 'won', xp: 100 }),
+    ]);
+
+    expect(within(list('Running')).getByRole('listitem')).toHaveTextContent('1 December 2026 to 29 May 2027');
+    expect(list('Finished')).toHaveTextContent('3 November to 9 November 2025');
   });
 });

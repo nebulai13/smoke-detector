@@ -42,7 +42,7 @@ function StandingsList({ children }: { children: ReactNode }) {
       <h2 id={heading} className="section-title">
         {t('leagues.standings')}
       </h2>
-      <ol className="standings" aria-labelledby={heading}>
+      <ol role="list" className="standings" aria-labelledby={heading}>
         {children}
       </ol>
     </>

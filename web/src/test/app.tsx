@@ -97,7 +97,7 @@ export function givenSomebodyIsSignedIn(given: Given = {}): SignedIn {
 
 /**
  * The account, the dashboard and the earlier days answer (to whoever has a session: after a login, say).
- * Default: an account with a plan, three of five today, no earlier day open. Nothing else answers: a test that
+ * Default: an account with a plan, three of five today, no earlier day open, no nudge. Nothing else answers: a test that
  * logs or checks in registers that itself.
  */
 export function givenAnAccount(given: Given = {}): SignedIn {
@@ -112,6 +112,8 @@ export function givenAnAccount(given: Given = {}): SignedIn {
       return me.onboardingComplete ? HttpResponse.json(dashboard) : problem(409, 'plan_required');
     }),
     http.get(`${BASE}/days`, () => HttpResponse.json({ days: given.earlierDays ?? [] })),
+    // Nobody nudged the user: a test about nudges registers its own answer.
+    http.get(`${BASE}/nudges`, () => HttpResponse.json({ nudges: [] })),
   );
 
   return {
@@ -143,7 +145,7 @@ function Where() {
   // Hidden from the tests' queries by role, like the back button of the browser, which is not in the page.
   return (
     <div aria-hidden="true">
-      <div data-testid="where">{`${location.pathname}${location.search}`}</div>
+      <div data-testid="where">{`${location.pathname}${location.search}${location.hash}`}</div>
       <span
         data-testid="back"
         onClick={() => {
@@ -157,7 +159,7 @@ function Where() {
 export interface RenderedApp {
   user: ReturnType<typeof userEvent.setup>;
   services: Services;
-  /** The path and query the app is at now. */
+  /** The path, query and fragment the app is at now. */
   where: () => string;
   /** The back button of the browser. */
   back: () => Promise<void>;

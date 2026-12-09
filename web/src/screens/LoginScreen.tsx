@@ -1,8 +1,8 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
-import { useServices } from '@/app/context';
+import { LoginNoteContext, useServices, type LoginNote } from '@/app/context';
 import { useBusy, useFocusFirstInvalid } from '@/app/hooks';
 import { useInvites } from '@/app/invite';
 import { explain, isAddressLocked, isProblem, minutesToWait, without, type FieldErrors } from '@/app/problems';
@@ -26,6 +26,11 @@ export function LoginScreen() {
   const { t } = useTranslation();
   const { session, api } = useServices();
   const invites = useInvites();
+  // The word another screen left for this one (an account deleted), taken once. The live region below is rendered
+  // empty first and the word is put into it after the screen is in the page (the effect below): several screen readers
+  // pass over a live region that arrives already filled. A reload finds no word (it is held in memory only).
+  const notes = useContext(LoginNoteContext);
+  const [note, setNote] = useState<LoginNote | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fields, setFields] = useState<FieldErrors>({});
@@ -37,6 +42,27 @@ export function LoginScreen() {
   const login = useBusy();
   const resend = useBusy();
   useFocusFirstInvalid(form, checked);
+
+  const taken = useRef<LoginNote | null>(null);
+  useEffect(() => {
+    // Said once: the next login screen of this tab does not say it again. Kept in a ref, so that a second run of the
+    // effect (React's strict mode) still has it.
+    taken.current ??= notes.current;
+    notes.current = null;
+    const word = taken.current;
+    if (word === null) {
+      return undefined;
+    }
+    // In a later task, not in this commit: the screen comes in with a synchronous update (the session's state), after
+    // which React runs effects at once, so a state set here would reach the page in the same moment as the region.
+    const later = setTimeout(() => {
+      setNote(word);
+    }, 0);
+
+    return () => {
+      clearTimeout(later);
+    };
+  }, [notes]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -107,7 +133,14 @@ export function LoginScreen() {
         </Alert>
       )}
       {/* In the page from the start, so that the words put into it later are read out. */}
-      <LiveStatus>{resent ? <p>{t('login.resent')}</p> : null}</LiveStatus>
+      <LiveStatus>
+        {resent ? (
+          <p>{t('login.resent')}</p>
+        ) : note === null ? null : (
+          // In the language of the account that was deleted, which may not be the language of this page.
+          <p lang={note.lang}>{note.accountDeleted}</p>
+        )}
+      </LiveStatus>
       {offerResend ? (
         <Button variant="secondary" busy={resend.busy} onClick={() => void resendLink()}>
           {t('login.resend')}

@@ -37,6 +37,9 @@ a {
   display: flex;
   justify-content: center;
   padding: var(--space);
+  /* A phone on its side: the notch and the rounded corners (index.html lets the page reach the edges). */
+  padding-right: max(var(--space), env(safe-area-inset-right));
+  padding-left: max(var(--space), env(safe-area-inset-left));
   min-height: 100vh;
 }
 
@@ -223,6 +226,7 @@ a {
   font-size: 0.9375rem;
 }
 
+.check__hint,
 .check__error {
   grid-column: 2;
   padding-bottom: 4px;
@@ -467,6 +471,27 @@ select.field__input {
   font-weight: 700;
 }
 
+/* Who nudged the user today: a quiet card above the check-in, like "Still open". */
+.nudges {
+  padding: 16px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+}
+
+.nudges > .section-title {
+  margin-top: 0;
+}
+
+.nudges__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .open-days,
 .progress {
   padding: 20px var(--space);
@@ -547,7 +572,8 @@ select.field__input {
   background: var(--gold);
 }
 
-/* The main navigation of the signed-in screens (src/app/MainLayout.tsx) */
+/* The main menu of the signed-in screens (src/app/MainLayout.tsx; HLD §6.2 "The main menu"). On a wide screen a row
+   of five links above the page; on a phone a bar at the bottom of the screen (below). */
 
 .main-nav {
   display: flex;
@@ -566,7 +592,6 @@ select.field__input {
   list-style: none;
 }
 
-/* Four links fit a phone width side by side; where the words are longer, they wrap to a second row. */
 .main-nav__list > li {
   flex: 1 1 auto;
 }
@@ -594,6 +619,113 @@ select.field__input {
 /* Under the navigation the page needs no room of its own above Dex. */
 .main-nav + .page {
   min-height: auto;
+}
+
+/* On a phone the menu is a bar at the bottom, where a thumb reaches it, with the five links in one row. It stays
+   first in the document (keyboard and screen readers meet it before the page); only its place on the screen moves. */
+@media (max-width: 39.9375rem) {
+  :root {
+    /* The height of the bar without the safe area: a link of --touch, 6px above and below, the 1px line on top. */
+    --main-nav-bar: calc(var(--touch) + 13px);
+  }
+
+  /* A field or button that gets the focus is scrolled into view above the bar, not behind it. */
+  html:has(.main-nav) {
+    scroll-padding-bottom: calc(var(--main-nav-bar) + env(safe-area-inset-bottom) + 8px);
+  }
+
+  .main-nav {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    /* Above the page while it scrolls under the bar; a dialog (.dialog-backdrop) is above the bar. */
+    z-index: 10;
+    /* The safe area: the home indicator of a phone below, the rounded corners and the notch at the sides. */
+    padding: 6px max(6px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: 0 -1px 3px var(--shadow-soft);
+  }
+
+  .main-nav__list {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  /* Five equal shares, whatever the length of the words. */
+  .main-nav__list > li {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  /* Without icons the words carry the bar. They grow with the screen: 12px on a 320px screen, where "Freunde" and
+     "Leagues" just fit five across (also in a wide font such as DejaVu Sans), up to 14px from about 390px. They are
+     never broken onto a second line (the bar keeps its height). With enlarged text a word that does not fit its
+     share ends in "…" inside it, instead of running over its neighbours: a block with one line of the bar's height,
+     since a flex box does not cut its text with an ellipsis. */
+  .main-nav__link {
+    display: block;
+    min-width: 0;
+    padding: 4px 2px;
+    border: none;
+    border-radius: var(--radius-small);
+    background: transparent;
+    font-size: clamp(0.75rem, 3.6vw, 0.875rem);
+    line-height: calc(var(--touch) - 8px);
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* The current one: a filled block and heavier letters, so that it stands out without the colour alone. */
+  .main-nav__link[aria-current='page'] {
+    background: var(--action-bg);
+    font-weight: 800;
+  }
+
+  /* Room at the end of the page, so that its last button can be scrolled above the bar. */
+  .main-nav + .page {
+    padding-bottom: calc(var(--space) + var(--main-nav-bar) + env(safe-area-inset-bottom));
+  }
+}
+
+/* The page "More" (src/screens/MoreScreen.tsx): one plain row per screen, in the style of the panels. */
+
+.more-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.more-link {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: var(--touch);
+  padding: 16px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.more-link__name {
+  color: var(--link);
+  font-size: 1.125rem;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.more-link__text {
+  color: var(--ink-soft);
+  font-weight: 400;
 }
 
 /* The friends screen (src/screens/FriendsScreen.tsx) */
@@ -680,10 +812,67 @@ select.field__input {
   border-left-color: var(--gold);
 }
 
+/* What a friend holds, under the facts (FR-FRND-03, FR-GAME-09): small and quiet, so the card stays short on a
+   phone. Each line starts with a word that says what it is; the colour of the mark only repeats it. */
+.seen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.seen__lead {
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.875rem;
+}
+
+/* Gold for badges (docs/BRAND.md), air for the milestones: progress, not a prize. */
+.chip--badge {
+  border-color: var(--gold);
+}
+
+.chip--milestone {
+  border-color: var(--air);
+}
+
 .person__actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* The sentence in place of the nudge button: it takes the focus, so its ring is drawn as on a heading. */
+.person__note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.person__note:focus {
+  outline: none;
+}
+
+.person__note:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
 }
 
 .invite__code {
@@ -775,6 +964,8 @@ select.field__input {
 .dialog-backdrop {
   position: fixed;
   inset: 0;
+  /* Above the main menu's bar on a phone (z-index 10). */
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -975,4 +1166,246 @@ select.field__input {
   .page__header {
     padding-top: 48px;
   }
+}
+
+/* The feed screen (src/screens/FeedScreen.tsx): one card per entry, the sentence first, then the reactions. */
+
+.feed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feed-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px var(--space);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow-soft);
+}
+
+.feed-entry__text {
+  margin: 0;
+  font-weight: 700;
+}
+
+/* The three reactions side by side; on a narrow phone they wrap. */
+.feed-entry__react .toggle {
+  flex: 1 1 0;
+  white-space: nowrap;
+}
+
+.feed-entry__reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-soft);
+}
+
+/* Empty, the live region of an entry takes no room, but stays in the page (hidden, it might not be read out). */
+.feed-entry > .live:empty {
+  margin-top: -10px;
+}
+
+/* The progress screen (src/screens/ProgressScreen.tsx). Earned and "not yet" differ in words first; the gold edge
+   (badges) and the green edge (milestones) only add to them. Nothing is red, and nothing moves. */
+
+/* Empty, the live region of the badges takes no room, but stays in the page (hidden, it might not be read out). */
+.progress-badges > .live:empty {
+  margin-top: -12px;
+}
+
+/* A new badge: a quiet, warm note in words, without a sound or an animation (FR-GAME-06). A class of its own: the
+   dashboard's `.celebration` list has no padding, and the words would touch the gold edge. */
+.badge-celebration {
+  border-left-color: var(--gold);
+  font-weight: 700;
+}
+
+.badge-celebration p {
+  margin: 0;
+}
+
+.badges,
+.milestones {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.badge,
+.milestone {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-left: 6px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--cloud);
+}
+
+.badge--earned {
+  border-left-color: var(--gold);
+}
+
+.milestone--reached {
+  border-left-color: var(--air);
+}
+
+.badge__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.badge__name,
+.milestone__when {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.badge__new {
+  padding: 2px 10px;
+  border: 2px solid var(--gold);
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.badge__about,
+.badge__state,
+.milestone__text,
+.milestone__state {
+  margin: 0;
+}
+
+.badge__state,
+.milestone__state {
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+/* "Not yet" and "On <date>" are quieter than what is earned or reached. */
+.badge:not(.badge--earned) .badge__state,
+.milestone:not(.milestone--reached) .milestone__state {
+  color: var(--ink-soft);
+  font-weight: 400;
+}
+
+/* "What studies found …": the words that say how to read the list, right above it. */
+.milestones__lead {
+  margin: 0;
+  font-weight: 700;
+}
+
+.milestones__note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-small);
+  background: var(--notice-bg);
+}
+
+.milestones__fine {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--ink-soft);
+}
+
+/* The settings screen (src/screens/SettingsScreen.tsx): four regions, each a .panel with its own form. */
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+}
+
+.settings-form > .live:empty {
+  margin-top: calc(-1 * var(--space));
+}
+
+.settings-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-small);
+  background: var(--notice-bg);
+}
+
+.settings-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.settings-fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-switch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-quiet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings-quiet > legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+
+.settings-quiet__times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.settings-quiet__times > .field {
+  flex: 1 1 8rem;
+}
+
+/* Options with what they mean (what friends see): cards one under the other, the meaning under the pill. */
+.choice--described .choice__options {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.choice--described .choice__option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.choice__hint {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--ink-soft);
+}
+
+/* A group with a problem: its words under it, as a field's. Never red (docs/BRAND.md). */
+.choice[aria-invalid='true'] .choice__label {
+  border-style: dashed;
+  border-color: var(--problem);
 }

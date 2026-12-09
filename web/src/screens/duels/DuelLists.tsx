@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { dayAndMonth, dayAndMonthAt } from '@/app/dates';
+import { dayAndMonthAt, periodEnds } from '@/app/dates';
 import type { Duel, DuelDetail } from '@/app/useDuels';
 import type { Language } from '@/i18n';
 import { Button } from '@/ui/Button';
@@ -53,7 +53,7 @@ export function IncomingChallenges({ duels, timeZone, working, locked, onAccept,
 
   return (
     <DuelSection title={t('duels.incomingTitle')}>
-      <ul className="people">
+      <ul role="list" className="people">
         {duels.map((duel) => {
           const name = nameFor(duel);
 
@@ -110,7 +110,7 @@ export function OutgoingChallenges({ duels, working, locked, onWithdraw }: Outgo
 
   return (
     <DuelSection title={t('duels.outgoingTitle')}>
-      <ul className="people">
+      <ul role="list" className="people">
         {duels.map((duel) => {
           const name = nameFor(duel);
 
@@ -141,14 +141,21 @@ export function OutgoingChallenges({ duels, working, locked, onWithdraw }: Outgo
   );
 }
 
-/** "1 week, until 6 December", or the period alone before the duel has dates. */
+/** "1 week, 30 November to 6 December 2026", or the period alone before the duel has dates. Both dates, because an
+ *  accepted duel starts on the next day: "until …" alone hid that it had not begun yet. With the year as on the
+ *  leagues screen (`periodEnds`): a duel may last half a year and run over New Year, and a finished one stays in the
+ *  list long after, so a day without its year could be of any year. */
 function usePeriodLine() {
   const { t, i18n } = useTranslation();
 
   return (duel: Duel) => {
     const period = periodWords(t, duel.periodDays);
+    if (duel.startsOn === null || duel.endsOn === null) {
+      return period;
+    }
+    const language = i18n.language as Language;
 
-    return duel.endsOn === null ? period : t('duels.until', { period, date: dayAndMonth(duel.endsOn, i18n.language as Language) });
+    return t('duels.dates', { period, ...periodEnds(duel.startsOn, duel.endsOn, language) });
   };
 }
 
@@ -185,7 +192,7 @@ export function RunningDuels({ duels, onShow }: RunningProps) {
   return (
     <DuelSection title={t('duels.runningTitle')}>
       <p className="muted">{t('duels.runningNote')}</p>
-      <ul className="people">
+      <ul role="list" className="people">
         {duels.map((duel) => {
           const name = nameFor(duel);
           const own = duel.mine?.reductionPercent ?? null;
@@ -254,7 +261,7 @@ export function FinishedDuels({ duels, onShow }: FinishedProps) {
 
   return (
     <DuelSection title={t('duels.finishedTitle')}>
-      <ul className="people">
+      <ul role="list" className="people">
         {duels.map((duel) => {
           const name = nameOf(duel);
           const own = duel.mine?.reductionPercent ?? null;

@@ -5,21 +5,25 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { createI18n, type Language } from '@/i18n';
 import { DashboardScreen } from '@/screens/DashboardScreen';
 import { DuelsScreen } from '@/screens/DuelsScreen';
+import { FeedScreen } from '@/screens/FeedScreen';
 import { FriendsScreen } from '@/screens/FriendsScreen';
 import { ForgotPasswordScreen } from '@/screens/ForgotPasswordScreen';
 import { LeaguesScreen } from '@/screens/LeaguesScreen';
 import { LoginScreen } from '@/screens/LoginScreen';
+import { MoreScreen } from '@/screens/MoreScreen';
 import { NotFoundScreen } from '@/screens/NotFoundScreen';
 import { OnboardingScreen } from '@/screens/OnboardingScreen';
+import { ProgressScreen } from '@/screens/ProgressScreen';
 import { RegisterScreen } from '@/screens/RegisterScreen';
 import { ResetPasswordScreen } from '@/screens/ResetPasswordScreen';
+import { SettingsScreen } from '@/screens/SettingsScreen';
 import { VerifyEmailScreen } from '@/screens/VerifyEmailScreen';
 import { Button } from '@/ui/Button';
 import { Alert } from '@/ui/Notice';
 import { LoadingPage, Page } from '@/ui/Page';
 
 import { AccountGate } from './AccountGate';
-import { LinkTokenContext, ServicesContext, useServices, type HeldLinkToken } from './context';
+import { LinkTokenContext, LoginNoteContext, ServicesContext, useServices, type HeldLinkToken, type LoginNoteHolder } from './context';
 import { codeOfHash, homeOf, InviteContext, useInvites, type HeldInvite, type Invites } from './invite';
 import { MainLayout } from './MainLayout';
 import { explain } from './problems';
@@ -37,6 +41,7 @@ export interface AppShellProps {
 
 export function AppShell({ services, language }: AppShellProps) {
   const i18n = useMemo(() => createI18n(language), [language]);
+  const [loginNote] = useState<LoginNoteHolder>(() => ({ current: null }));
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -45,11 +50,13 @@ export function AppShell({ services, language }: AppShellProps) {
   return (
     <I18nextProvider i18n={i18n}>
       <ServicesContext.Provider value={services}>
-        <LinkTokenGate>
-          <InviteLinkGate>
-            <Start />
-          </InviteLinkGate>
-        </LinkTokenGate>
+        <LoginNoteContext.Provider value={loginNote}>
+          <LinkTokenGate>
+            <InviteLinkGate>
+              <Start />
+            </InviteLinkGate>
+          </LinkTokenGate>
+        </LoginNoteContext.Provider>
       </ServicesContext.Provider>
     </I18nextProvider>
   );
@@ -236,6 +243,10 @@ function AppRoutes() {
           <Route path="/friends" element={<FriendsScreen />} />
           <Route path="/duels" element={<DuelsScreen />} />
           <Route path="/leagues" element={<LeaguesScreen />} />
+          <Route path="/more" element={<MoreScreen />} />
+          <Route path="/feed" element={<FeedScreen />} />
+          <Route path="/progress" element={<ProgressScreen />} />
+          <Route path="/settings" element={<SettingsScreen />} />
         </Route>
         <Route path="/onboarding" element={<OnboardingScreen />} />
       </Route>
