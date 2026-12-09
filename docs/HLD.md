@@ -506,6 +506,10 @@ check-in whose local day is not over is left out of the projection (it is not mi
   from the stored ones.
 - A check-in answers with the celebration events the projection gives for that day (checked in, under the
   limit, smoke-free, streak extended, milestone, freeze earned, level up).
+  It leaves out streak extended, milestone and freeze earned when a later day of the same projection (over, not
+  checked in, not covered by a freeze) has ended the check-in streak that day reached, since the progress of the
+  same answer shows that streak as 0 (decided by the owner on 2026-12-09; only the answer changes, not what is
+  stored, the XP, the dashboard or the events finalization stores).
 - The projection is recalculated on every request and never stored, so it cannot drift. If the user
   corrects a day afterwards, the next answer simply shows the new projection.
 
