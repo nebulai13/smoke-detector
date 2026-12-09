@@ -91,18 +91,43 @@ interface LogbookSchema extends DBSchema {
 
 export type LogbookDatabase = IDBPDatabase<LogbookSchema>;
 
-/** Opens (and creates or upgrades) a database of the logbook, see logbookDatabaseName(). Version 1. */
-export function openLogbookDatabase(name: string): Promise<LogbookDatabase> {
-  return openDB<LogbookSchema>(name, 1, {
-    upgrade(database, oldVersion) {
+export interface OpenLogbookOptions {
+  /** Called once when the connection let itself go because another connection wants the database (see below). */
+  onLetGo?: () => void;
+}
+
+/**
+ * Opens (and creates or upgrades) a database of the logbook, see logbookDatabaseName(). Version 1.
+ *
+ * The connection closes itself when another connection wants to delete or upgrade the database (the `versionchange`
+ * event, idb's `blocking`): another tab deleting the account, or a newer version of the app. Otherwise an open tab
+ * would hold the database, and a deleted account's logs, on the device for as long as it lives. A logbook on a closed
+ * connection fails every call with a rejection (the browser's `InvalidStateError`): a sync then fails as a sync can,
+ * and the logs it would have sent stay where they were. Whoever keeps connections is told by `onLetGo` and opens a
+ * fresh one next time.
+ */
+export async function openLogbookDatabase(name: string, options: OpenLogbookOptions = {}): Promise<LogbookDatabase> {
+  let letGo = (): void => undefined;
+  const database = await openDB<LogbookSchema>(name, 1, {
+    upgrade(upgrading, oldVersion) {
       if (oldVersion < 1) {
-        const outbox = database.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
+        const outbox = upgrading.createObjectStore('outbox', { keyPath: 'seq', autoIncrement: true });
         outbox.createIndex('byId', 'id', { unique: true });
-        database.createObjectStore('sent', { keyPath: 'id' });
-        database.createObjectStore('rejections', { keyPath: 'id' });
+        upgrading.createObjectStore('sent', { keyPath: 'id' });
+        upgrading.createObjectStore('rejections', { keyPath: 'id' });
       }
     },
+    blocking() {
+      letGo();
+    },
   });
+  letGo = () => {
+    letGo = () => undefined;
+    database.close();
+    options.onLetGo?.();
+  };
+
+  return database;
 }
 
 export interface LogbookOptions {

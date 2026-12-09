@@ -2376,22 +2376,46 @@ and the button "Delete my account". Without the password ("Enter your password."
 to confirm.") nothing is sent, and the words are said at the field and the box. Then `DELETE /me` with
 `{password}`, exactly as typed, through the API bound to the account; the button is disabled while it is on its way.
 
-- *204:* the word for the login is taken in the account's language ("Your account and everything stored about you
-  is deleted."), the device forgets what it kept for the account (its keys in `localStorage` through
-  `forgetAccountOnDevice`, and its logbook: `services.removeLogbook` empties and closes the database this page has
-  open and deletes it with `indexedDB.deleteDatabase`; a database that cannot be deleted stops nothing), and the
-  session ends with `Session.end()`. The guard of the signed-in area then leads to the login, which shows the word in
-  a status region, in the language the deletion was asked in (`lang` on it), while the login itself speaks the
-  browser's language again: the account's language is gone with the account. The word is handed over in memory
+- *204:* the device forgets what it kept for the account, in every case (its keys in `localStorage` through
+  `forgetAccountOnDevice`, and its logbook: `services.removeLogbook`, see below; a database that cannot be deleted
+  stops nothing). Then the session ends with `Session.end()`, **but only when it is still this account's**:
+  `session.userId()` is the deleted account's id, or `null` (whose it is cannot be told). All tabs share one refresh
+  cookie, so somebody else may have logged in in another tab while the deletion was on its way, and this tab's token
+  is theirs now. Their session is not ended: the account gate sees the other user and builds the signed-in area anew
+  for them, and no word about the deletion is shown or left for a later login screen (it is not their account).
+  When the session ends, the word for the login is taken first, in the account's language ("Your account and
+  everything stored about you is deleted."); the guard of the signed-in area then leads to the login, which shows the
+  word in a status region, in the language the deletion was asked in (`lang` on it), while the login itself speaks the
+  browser's language again: the account's language is gone with the account. The region is in the page empty first,
+  and the word is put into it a moment after the login screen appeared (an effect, in a later task): several screen
+  readers pass over a live region that arrives already filled. The word is handed over in memory
   (`LoginNoteContext`, held by the shell), not in the address or the history, so a reload does not say it again.
-- *401 `invalid_credentials`:* "That is not your password. Nothing was deleted." The field is emptied, the tick stays,
-  the user stays signed in. A wrong password is no expired session: the API layer renews the token only for
-  `unauthorized`, so nothing is asked again and nothing is sent twice.
-- *429:* "Too many wrong passwords. Nothing was deleted. Wait a quarter of an hour and try again." (wrong passwords
-  count as failed logins, §4.5).
-- *5xx:* "The server could not delete the account. Nothing was deleted. Try again later."
-- *No answer:* "No answer from the server. Your account may or may not be deleted. Load the page again to find
-  out." Nothing is forgotten on a guess: the session and the device stay as they are.
+- *401 `invalid_credentials`:* "That is not your password. Nothing was deleted." The tick stays, the user stays signed
+  in. A wrong password is no expired session: the API layer renews the token only for `unauthorized`, so nothing is
+  asked again and nothing is sent twice.
+- *429:* "Too many attempts. Nothing was deleted. Try again in N minutes." with the wait the server sends
+  (`Retry-After`, in whole minutes rounded up, as `minutesToWait` elsewhere; "1 minute" in the singular). Without the
+  header: "Too many attempts. Nothing was deleted. Try again a little later." The limit may be the one on wrong
+  passwords (§4.5) or another one, so the words do not name a reason.
+- *500 with the server's own problem document:* "The server could not delete the account. Nothing was deleted. Try
+  again later." The server rolls the deletion back as one transaction when it fails.
+- *No answer, 502, 503, 504, or a 500 that is not the server's problem document* (the HTML page of a proxy or of the
+  hosting): "No answer from the server. Your account may or may not be deleted. Load the page again to find out." A
+  proxy that gave up waiting knows nothing of what the server did meanwhile. Nothing is forgotten on a guess: the
+  session and the device stay as they are.
+- After every answer, and without one, the password field is emptied.
+
+*Removing the logbook* (`services.removeLogbook`). From its first step on, the services open nothing of that account
+again in this page: `logbookFor` of the deleted account rejects with `LogbookUnavailable` (which the dashboard's sync
+and `logOutHere` already take as "no logbook"), so neither a sync of the dashboard nor the background sync can make
+the database again after it was deleted. Then the logbook this page has open is emptied and closed, and the database
+is deleted with `indexedDB.deleteDatabase`. Every connection of the logbook closes itself when another connection
+wants to delete or upgrade its database (`openLogbookDatabase`, idb's `blocking`): another tab of the app that holds
+the deleted account's logbook open lets it go at once, and the deletion is not held up. A logbook on a closed
+connection fails each call with a rejection (the browser's `InvalidStateError`): a sync then fails as a sync can
+(the dashboard says nothing and tries again at the next trigger), never with a crash. The services forget a
+connection that let itself go, so the next `logbookFor` of a live account (the database was upgraded by a newer
+version of the app in another tab) opens a fresh connection instead of reusing the closed one.
 
 *`Session.end()`.* The server has ended every session of the account already, so there is nothing to log out of:
 `end()` sends nothing, forgets the token at once, sets `signedOut`, tells the listeners and raises the generation, so
@@ -2402,15 +2426,19 @@ asking for a new token to find out (an answer that never came left the tab looki
 refuses).
 
 *The password* lives in the field only. The field is not controlled by React (so the password is not mirrored into
-the page as an attribute); it is read when the form is sent and emptied after a wrong one. It is never written to
+the page as an attribute); it is read when the form is sent and emptied after every answer. It is never written to
 the state of the screen, to storage, to the address, to a log or to the console.
 
 *Known limits.*
 
 - Other tabs of the account are not told: they notice at their next request (refused, the renewal refused too,
-  signed out). Their keys in `localStorage` are gone already; a logbook database another tab still holds open is
-  deleted by the browser once that tab closes it (the deletion waits for it), and until then may get new logs that
-  can never be sent.
+  signed out). Their keys in `localStorage` are gone already, and their connection to the logbook closes itself when
+  the deletion asks. A tab that still runs a version of the app from before this rule (its connection does not
+  close itself) holds the database: the deletion waits for it, and when the deleting tab closes first the browser
+  gives the deletion up, so that database stays on the device. (Changed after the audit of 2026-12-09: before, this
+  said the browser deletes it once that tab closes it, which is not so, and no connection let go.)
+- (Changed after the audit of 2026-12-09.) Before, every 5xx said "Nothing was deleted", which a proxy's 502, 503 or
+  504 cannot know, and a 429 named "wrong passwords" and a fixed quarter of an hour, whatever the server sent.
 - An answer that never came leaves it open whether the account exists. Loading the page again finds out: the
   restore of the session is refused when the account is gone.
 - A reset of the password in a tab that is signed in with another account than the one of the link ends that

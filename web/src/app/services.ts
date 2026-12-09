@@ -15,14 +15,19 @@ export interface Services {
   apiFor: (userId: string) => Api;
   /**
    * The logbook of the user on this device (HLD §6.1), opened once per user and kept open. Rejects with
-   * LogbookUnavailable when the browser keeps no data (IndexedDB cannot be opened); the next call tries again.
+   * LogbookUnavailable when the browser keeps no data (IndexedDB cannot be opened); the next call tries again. A
+   * connection that let itself go (another tab deletes or upgrades the database) is forgotten: the next call opens a
+   * fresh one. For an account whose logbook was removed in this page, it rejects with LogbookUnavailable and opens
+   * nothing: the deleted account's database is not made again.
    */
   logbookFor: (userId: string) => Promise<Logbook>;
   /**
-   * Removes the logbook of the user from this device (its account was deleted, FR-ACC-08): empties and closes the one
-   * this page has open, then deletes its database. Resolves when the database is gone; while another tab still has it
-   * open, the browser deletes it once that tab closes it, and this waits that long. Rejects when the database cannot
-   * be deleted.
+   * Removes the logbook of the user from this device (its account was deleted, FR-ACC-08): from then on nothing in this
+   * page opens it again; empties and closes the one this page has open, then deletes its database. Connections of
+   * other tabs of this app close themselves when asked (`openLogbookDatabase`). Resolves when the database is gone;
+   * while a connection that does not close itself (a tab with an older version of the app) still holds it, the
+   * deletion waits, and is given up by the browser if this page goes first. Rejects when the database cannot be
+   * deleted.
    */
   removeLogbook: (userId: string) => Promise<void>;
 }
@@ -63,6 +68,8 @@ export function createServices(options: ServicesOptions = {}): Services {
   const logbooks = new Map<string, Promise<Logbook>>();
   // The databases behind the logbooks, to close them before a database is deleted.
   const databases = new Map<string, LogbookDatabase>();
+  // The accounts whose logbook was removed in this page (their account was deleted): never opened again.
+  const removed = new Set<string>();
 
   const apiFor = (userId: string): Api => {
     let bound = apis.get(userId);
@@ -74,13 +81,27 @@ export function createServices(options: ServicesOptions = {}): Services {
     return bound;
   };
 
+
   const logbookFor = (userId: string): Promise<Logbook> => {
+    if (removed.has(userId)) {
+      return Promise.reject(new LogbookUnavailable());
+    }
     let logbook = logbooks.get(userId);
     if (logbook === undefined) {
-      // `indexedDB.open` may throw at once (and `indexedDB` may be missing): a rejection all the same.
-      logbook = Promise.resolve()
-        .then(() => openLogbookDatabase(logbookDatabaseName(userId)))
-        .then((database) => {
+      const opening: Promise<Logbook> = Promise.resolve()
+        // `indexedDB.open` may throw at once (and `indexedDB` may be missing): a rejection all the same.
+        .then(async () => {
+          const database = await openLogbookDatabase(logbookDatabaseName(userId), {
+            // Let go for another tab: forgotten, so that the next call opens a fresh connection, not this closed one.
+            onLetGo: () => {
+              if (logbooks.get(userId) === opening) {
+                logbooks.delete(userId);
+              }
+              if (databases.get(userId) === database) {
+                databases.delete(userId);
+              }
+            },
+          });
           databases.set(userId, database);
 
           return database;
@@ -90,14 +111,21 @@ export function createServices(options: ServicesOptions = {}): Services {
         })
         .then((database) => createLogbook({ api: apiFor(userId), database, ...(withoutWebLocks() ? { exclusive: oneAtATime } : {}) }));
       // A database that could not be opened is tried again next time.
-      logbook.catch(() => logbooks.delete(userId));
-      logbooks.set(userId, logbook);
+      opening.catch(() => {
+        if (logbooks.get(userId) === opening) {
+          logbooks.delete(userId);
+        }
+      });
+      logbooks.set(userId, opening);
+      logbook = opening;
     }
 
     return logbook;
   };
 
   const removeLogbook = async (userId: string): Promise<void> => {
+    // First, before anything is awaited: from now on nothing in this page opens this database again.
+    removed.add(userId);
     const open = logbooks.get(userId);
     logbooks.delete(userId);
     if (open !== undefined) {
