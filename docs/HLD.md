@@ -2351,7 +2351,7 @@ account's time zone (`me.timeZone`) and language, never the device's.
 notification; sound and haptics (FR-GAME-06 names them; the web client stays silent); badge images; a memory of the shown badges shared between devices (each device celebrates a badge once).
 
 **The settings screen** (FR-ACC-07, FR-ACC-09, FR-GAME-09, FR-SOC-01, FR-NOTIF-03; slice 5a). `/settings`,
-"Settings" ("Einstellungen") last on the page "More" (§6.2 "The main menu"). Five regions, each saved by itself with its own button and
+"Settings" ("Einstellungen") last on the page "More" (§6.2 "The main menu"). Six regions, each saved by itself with its own button and
 its own lane (one request at a time), each saying what the server answered: nothing is shown as saved that the
 server did not take. A button that is disabled while its request is on its way gets the focus back after a success;
 after a problem the alert or the field takes it (NFR-09).
@@ -2379,8 +2379,8 @@ after a problem the alert or the field takes it (NFR-09).
   choice stays on the screen, and an alert says "Not saved: what was set before still counts." with the words of
   `explain()`; choosing again does not remove that one, since it stays true until something is saved. The sentence
   of what "off" means is the checkbox's accessible description (`aria-describedby`, the `hint` of `Checkbox`).
-- *Notifications* (`NotificationSection.tsx`; FR-NOTIF-03). Loaded with `GET /me/notification-settings`. First "Notifications
-  in this browser are not built yet. Your choices are kept for when they are." Then a checkbox for each kind, in the
+- *Notifications* (`NotificationSection.tsx`; FR-NOTIF-03). Loaded with `GET /me/notification-settings`. The choices
+  hold for every device of the account. A checkbox for each kind, in the
   order of the contract ("Daily check-in reminder", "Streak at risk", "Duels: invitation, start and result",
   "Overtaken in a league", "Reactions to your entries", "Nudges from friends", "Badges"), the reminder time as a
   select of the 96 quarter hours (the contract's steps), and the quiet hours "Quiet from" and "Quiet until" as the
@@ -2389,6 +2389,8 @@ after a problem the alert or the field takes it (NFR-09).
   "The same time twice: no quiet hours." "Save" sends every member with `PUT /me/notification-settings` (it replaces
   all) and says "Saved." with what the server answered; a refused time is said at its field, with "Not saved" in
   the alert.
+- *Notifications in this browser* (`PushSection.tsx`, with `core/push/webPush.ts`; FR-NOTIF-01): see "Notifications
+  in this browser" below.
 - *Your data* (`DataSection.tsx`; FR-ACC-07). "Everything we store about you, as one JSON file. It holds your logs:
   keep it somewhere safe." and "Download my data": `GET /me/export` with the signed-in API client (a plain link
   could not carry the access token), handed to the browser as `smoke-detector-data.json` through a link to an object
@@ -2398,13 +2400,122 @@ after a problem the alert or the field takes it (NFR-09).
   5 exports an hour the alert says when the next one is possible ("… in 30 minutes.").
 - *Delete account* (`DeleteSection.tsx`; FR-ACC-08), last: see "Deleting the account" below.
 
-"What friends see" and "Notifications" are loaded each by itself (`app/useSettings.ts`, with `useLoaded` in
-`app/useLoaded.ts`, which the progress screen uses too), each with "Loading" until it answers. One that cannot be
+"What friends see", "Notifications" and "Notifications in this browser" are loaded each by itself
+(`app/useSettings.ts` and `PushSection.tsx`, with `useLoaded` in `app/useLoaded.ts`, which the progress screen uses
+too), each with "Loading" until it answers. One that cannot be
 loaded says "These settings could not be loaded." with "Try again" and shows no form: a form over settings that
 were never loaded would show defaults as if they were the user's, and saving it would overwrite them. The other
 regions stay as they are.
 
-*Where ids travel.* Nowhere: every request is for the signed-in user; the address bar stays `/settings`.
+*Where ids travel.* Nowhere: every request is for the signed-in user; the address bar stays `/settings`. The device
+id of Web Push travels in the body of `POST /devices` and `POST /devices/remove` only.
+
+**Notifications in this browser** (FR-NOTIF-01, FR-NOTIF-03; §4.15; approved by the owner on 2026-12-08;
+`app/web-push.test.tsx`). Web Push, with the browser's permission as the opt-in. `core/push/webPush.ts` holds the
+browser's side; the settings, the start of the signed-in app, the logout and the deletion of the account use it, and
+every request goes through the API bound to the account (`services.apiFor(me.id)`).
+
+- *The region* "Notifications in this browser" ("Mitteilungen in diesem Browser"), after "Notifications". Opening it
+  asks the browser for nothing (no permission, no subscription). It says one of: "This browser cannot show
+  notifications of the app." (no `Notification`, `navigator.serviceWorker` or `PushManager`: nothing is asked of the
+  server either); "Notifications cannot be set up yet: this page is not ready for them. Try again in a moment." with
+  "Try again" (no service worker of the app after waiting 5 seconds for one: a worker that is merely slow, and always
+  the dev server; nothing is asked of the server);
+  "Notifications in the browser are not set up on this server." (`GET /devices/web-push-key` answers `null`); "The
+  browser does not allow notifications for this site. You can change that in the browser's settings for this site."
+  (permission `denied`: the app does not ask again, so there is no button); "Notifications are off in this browser."
+  with "Turn on notifications in this browser"; "Notifications are on in this browser." (a subscription and the
+  permission `granted`, and the account's own: see "Nobody inherits a subscription") with "Turn off notifications in
+  this browser". A key that cannot be loaded says "These settings could not be loaded." with "Try again", like the
+  other regions.
+- *Turning on* first checks that the server's key has the right shape (65 bytes), so that nobody sees the browser's
+  question for something that then fails; a key of another shape says "Notifications could not be turned on." Then
+  it asks for the permission, on the button only and as the first thing the click does for the browser (some
+  browsers allow the question only right after a click of the user). `denied`: the words above, no button. No answer
+  (the question closed): "The browser's question was not answered, so notifications stay off." `granted`: the push
+  manager subscribes with `userVisibleOnly: true` (every push shows a notification) and the server's key as its 65
+  bytes, and the subscription is registered with `POST /devices {deviceId, platform: 'web', subscription: {endpoint,
+  keys: {p256dh, auth}}}`. Right before that request leaves, the device remembers that this account turned it on
+  (`smoke-detector.push-account` = the account's id; changed after the audit of 2026-12-09: written only after the
+  server's answer, a start of the app in another tab during the request found a subscription of nobody and ended the
+  fresh opt-in). When the server refuses it, the account is forgotten again, the subscription is ended (none is left
+  that the server knows nothing of) and an alert says "Notifications could not be turned on." with the words of
+  `explain()`; the subscription is not ended when the request was not sent because the token is somebody else's by
+  now (`WrongAccountError`: somebody else signed in in another tab), nor when it is remembered as somebody else's: it
+  may be theirs by now.
+- *A turn-on that is overtaken.* A logout, a turn-off or a deletion of the account in this page overtakes a turn-on
+  that is still underway. The generation it compares against is taken after the browser's question was answered (the
+  question can stay open for a long time, and nothing done meanwhile concerns the answer). Overtaken before
+  `POST /devices` leaves: nothing is sent, the subscription made for it is ended and the account is not remembered.
+  Overtaken while the request was out: the device is removed again (`POST /devices/remove`, while the token is this
+  account's) and the subscription ends, unless it is remembered as somebody else's by then. Either way the region
+  says "Notifications could not be turned on."
+- *Turning off* forgets the account as the owner (`push-account` removed) and stops what the start and the settings
+  do in the background, sends `POST /devices/remove {deviceId}`, then ends the subscription. The subscription ends
+  also when the server cannot be told: the browser gets nothing from then on, and the server deletes a device whose
+  push service says it is gone (§4.15). It does not end when the removal was not sent because the token is somebody
+  else's by now (`WrongAccountError`), and a subscription remembered as somebody else's is not touched at all. When
+  the browser does not end the subscription (`unsubscribe()` answers `false`), the region says "Notifications could
+  not be turned off."; the account is not remembered any more, so the next start ends the subscription instead of
+  registering it against the user's "off".
+- *Nobody inherits a subscription* (LEG-03; decided after the audit of 2026-12-09, replacing the earlier choice to
+  move a subscription to whoever is signed in). The browser has one subscription for the site, whoever is signed in,
+  and the permission was given by whoever pressed the button. So the device remembers whose choice it was
+  (`push-account`, an id and nothing else). A subscription whose remembered account is not the signed-in account
+  (somebody else's id, or no id at all) is never registered for the signed-in account: at the start of the app and
+  when the settings load it is ended (`unsubscribe()`, the key removed), without a request to the server and without
+  a question, and the settings say "off". Whoever signs in next has allowed nothing: they get no notifications until
+  they press the button, and the browser stops showing the notifications of the one before. Only `core/push/webPush.ts`
+  writes and removes the key: turning on writes it (and takes it back when it fails or is overtaken); turning off, the logout (`leaveOnLogout`), the deletion of the
+  account (`endSubscription`, or `forgetPushAccount` when somebody else is signed in by then) and every path that
+  ends the subscription remove it. `forgetAccountOnDevice` does not need to know it.
+- *Registered again.* The account's own subscription with the permission `granted` is registered again at every
+  start of the signed-in app (`registerAtStart`, in the account gate) and when the settings load, without asking for
+  anything and without a request in a browser that has no subscription, so that a subscription the push service
+  renewed reaches the server without the user opening the settings. One registration per account and subscription in
+  a page: the start and the settings share it, so opening the settings right after the start sends one `POST
+  /devices`. When the browser says which key a subscription was made with, the start asks for the server's key, and
+  when it is not the same the subscription is made anew first (the permission is given already). When the settings
+  say "on" and that registration is refused, the region keeps "on" and says "The server could not be told that
+  notifications are on in this browser, so they may not arrive. The app tries again at the next start." with the words
+  of `explain()`. A subscription whose permission was taken back (`denied`) is removed and ended at the start.
+- *Logout, turning off and deleting come first.* Each of them, and ending somebody else's subscription, counts a
+  generation on before anything else (`stopUnderway`). A registration of the start or of the settings that began in
+  an earlier generation, or whose account is not remembered any more, sends nothing: it is checked right before
+  `POST /devices` leaves, also when the server's key arrives only after the logout. A registration already on its way
+  is waited for before the device is removed, so the removal comes after it.
+- *The device id* is made once per installation (`crypto.randomUUID()`) and kept in `localStorage` under
+  `smoke-detector.device-id` (in a browser that keeps nothing: one for the page). It names the installation, not the
+  user, so neither a logout nor `forgetAccountOnDevice` nor deleting the account removes it.
+
+*Known limits.*
+
+- Safari on iOS and iPadOS gives Web Push only to the app added to the home screen (opened from there): in a tab of
+  Safari the region says the browser cannot do it.
+- A subscription the browser dropped by itself (it cleared site data, or the push service renewed it while the app
+  was closed) is not made again by the app: the region says "off", and the user turns notifications on again. The
+  worker does not handle `pushsubscriptionchange` (it has no token to register with); the next start registers a
+  renewed subscription that the browser has. The server deletes the dropped one when its push service says it is
+  gone.
+- A session can end without the device being removed: a renewal that is refused (the session ran out or was ended
+  on the server), and a password reset in this tab. A logout in another tab does remove it: that tab runs the same
+  logout, and the subscription is the browser's, not the tab's. Then the server keeps the device row of the account
+  before until a push to the ended subscription fails with 404 or 410 (§4.15). Until the next start of the app, this
+  browser can still show that account's notifications; from the next start on (whoever signs in, the subscription is
+  not theirs) the subscription is ended and nothing is shown in this browser any more.
+- A logout without a connection: the device cannot be removed, but the subscription is ended all the same, so the
+  browser shows nothing more; the server keeps the device row until a push to it fails with 404 or 410.
+- The start asks for the server's key once more (`GET /devices/web-push-key`) when the browser says which key its
+  subscription was made with, also when the settings ask for it again shortly after.
+- Turning off and logging out wait for the server's answer (at most the API's 30 seconds) before the subscription
+  ends.
+- A logout in another tab overtakes only what that tab does. A tab that still holds a valid access token can turn
+  notifications on (and the server registers the device) for up to the lifetime of that token after a logout in
+  another tab. Whoever uses the browser then can see that account's notifications until the next start of the app
+  ends the subscription or keeps it (it keeps it only for the account it is remembered for).
+- When the device's storage was cleared but the browser kept its subscription (`push-account` is gone), the next start
+  finds a subscription of nobody and ends it: the user has to turn notifications on again.
+- Nothing here has run in a real browser in the tests: the browser's parts are stand-ins (`app/web-push.test.tsx`).
 
 **Deleting the account** (FR-ACC-08; slice 5a, with the change to the session code approved by the owner on
 2026-12-08; `app/delete-account.test.tsx`). The last region of the settings, "Delete account" ("Konto löschen"):
@@ -2417,7 +2528,10 @@ to confirm.") nothing is sent, and the words are said at the field and the box. 
 
 - *204:* the device forgets what it kept for the account, in every case (its keys in `localStorage` through
   `forgetAccountOnDevice`, and its logbook: `services.removeLogbook`, see below; a database that cannot be deleted
-  stops nothing). Then the session ends with `Session.end()`, **but only when it is still this account's**:
+  stops nothing). The server deleted the account's devices with it; when the session is still this account's (see
+  next), the browser's push subscription ends too, without a request (unless it is remembered as somebody else's),
+  and the account is no longer remembered as its owner (`push-account`; when somebody else is signed in by then, only
+  the key goes, and their next start ends a subscription that is not theirs). Then the session ends with `Session.end()`, **but only when it is still this account's**:
   `session.userId()` is the deleted account's id, or `null` (whose it is cannot be told). All tabs share one refresh
   cookie, so somebody else may have logged in in another tab while the deletion was on its way, and this tab's token
   is theirs now. Their session is not ended: the account gate sees the other user and builds the signed-in area anew
@@ -2492,8 +2606,7 @@ the state of the screen, to storage, to the address, to a log or to the console.
 - A reset of the password in a tab that is signed in with another account than the one of the link ends that
   session here as well; the next login brings it back.
 
-**Not built yet** (slice 5a): Web Push in this browser (the subscription, `POST /devices`, and the browser's
-permission); the screen shows no button for it. Avatar artwork.
+**Not built yet** (slice 5a): avatar artwork.
 
 **Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
 something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
@@ -2501,7 +2614,13 @@ empties the logbook of the account on this device (`logbook.clear()`) and forget
 account in `localStorage`, the product logged last and the badges shown (`forgetAccountOnDevice` in
 `app/deviceMemory.ts`), before `session.logOut()`. "Log out" on the onboarding does the same through the same
 function (`logOutHere` in `app/deviceMemory.ts`): an account whose plan is gone may have logged before. A logbook
-that cannot be opened does not stop either logout.
+that cannot be opened does not stop either logout. Before all of that, while the token is still good, a browser with
+a push subscription removes the device on the server (`POST /devices/remove`) and ends the subscription, so that
+nobody gets the notifications of who was here before, and the account is no longer remembered as its owner; a failure
+there never stops the logout (the subscription ends also without a connection), and a browser without a
+subscription asks nothing about devices. A subscription remembered as somebody else's is not touched, and neither is
+one whose removal was not sent because the token is somebody else's by now (`WrongAccountError`). The device id stays
+(see "Notifications in this browser").
 
 **Changed after the audits of 2026-12-09** (`app/copilot-findings.test.tsx`).
 
@@ -2725,9 +2844,25 @@ written by hand (no Workbox) and stays small. Plain TypeScript in `web/src/pwa/`
 |---|---|
 | `strategy.ts` | Which requests the worker answers: `routeOf(request, scope, files)` is `shell` (a page), `file` (a file of this version), `earlier` (a built file below `assets/` this version does not have, asked for by a page of an earlier version) or `network` (left to the browser). The cache of a version is `cacheNameOf(version)` |
 | `worker.ts` | `install`, `activate` and `answer`, with the scope, the version, the list of files, `fetch`, the caches and the worker's memory (`newMemory()`: what it remembers between requests while it runs) passed in (`WorkerWorld`), so they are tested under Vitest |
-| `sw/sw.ts` | The glue: the browser's `install`, `activate` and `fetch` events call `worker.ts` with the real caches and `fetch`, and one memory made when the script starts. Anything thrown or rejected while answering, and anything left unanswered, falls back to the browser's own `fetch(event.request)`; keeping a page or filling the cache again is handed to `event.waitUntil` and does not hold back the answer. The worker's own fetches use `cache: 'no-cache'` and the browser's default credentials (same-origin, so a staging host behind HTTP basic auth answers them). A failed install writes one `console.warn` with the error's message. It has its own `tsconfig.json` (the types of a worker, not of a page); `npm run typecheck` checks both |
+| `push.ts` | What the worker does with a push: `notificationOf(text)` (the notification for the message's text) and `targetOf(data, scope)` (the address a tap opens); see "Notifications" below |
+| `sw/sw.ts` | The glue: the browser's `install`, `activate` and `fetch` events call `worker.ts` with the real caches and `fetch`, and one memory made when the script starts; `push` and `notificationclick` call `push.ts` ("Notifications" below). Anything thrown or rejected while answering, and anything left unanswered, falls back to the browser's own `fetch(event.request)`; keeping a page or filling the cache again is handed to `event.waitUntil` and does not hold back the answer. The worker's own fetches use `cache: 'no-cache'` and the browser's default credentials (same-origin, so a staging host behind HTTP basic auth answers them). A failed install writes one `console.warn` with the error's message. It has its own `tsconfig.json` (the types of a worker, not of a page); `npm run typecheck` checks both |
 | `build.ts`, `plugin.ts` | A Vite plugin (build only) bundles `sw/sw.ts` into one classic script and writes `sw.js` at the root of `dist/`, with the list of the build's files in front of it (`precacheOf`: everything except source maps, `sw.js` and names beginning with a dot such as `.htaccess`) and the version (`versionOf`: a hash of the worker's code and of every file's name and bytes, as written to `dist/`). The same build gives a byte-identical `sw.js`. The plugin fails the build if `dist/assets/` has more than one `.js` file (see "How a version replaces another") |
 | `register.ts` | Registers `sw.js` from `main.tsx`: only in a production build, only when the browser has service workers, after the page has loaded, with `updateViaCache: 'none'`. When the app comes back to the front it asks the browser to look for a new `sw.js` (`registration.update()`), at most once an hour after the last check that succeeded (a failed check does not count; a clock that went backwards means "ask now"). Failures are silent (the app works as before, only not offline). The dev server and the tests have no worker |
+
+**Notifications** (FR-NOTIF-01, FR-NOTIF-02; §4.15, §6.2 "Notifications in this browser"). A push carries a small
+JSON text: `title` and `body` (written by the server in the user's language), `type`, and at most the ids of a friend
+or a duel. The worker's `push` event always shows a notification (`event.waitUntil(registration.showNotification(…))`),
+also for a message that cannot be read: the subscription promised the browser that (`userVisibleOnly`), and a browser
+takes the permission away from a site whose pushes show nothing. When the browser refuses to show it, the worker tries
+once more with only the app's name and icon. It shows the title and the body (a message without a
+title: "Smoke Detector" and no body), the app's icon (`icons/icon-192.png` of the manifest), and the type as the tag,
+so that a second message of one type replaces the first. The type decides only where a tap leads: the dashboard
+(`check_in_reminder`, `streak_at_risk`, `nudge`, and any type this version does not know, also one named like a part
+of every object such as `constructor`: the table is a `Map`), `duels`, `leagues`
+(`league_overtaken`), `feed` (`reaction`) or `progress` (`badge_earned`). Nothing of the ids is shown or kept with the
+notification. `notificationclick` closes it and brings a window of the app to the front (focused first, then navigated
+to the screen when the worker controls it), or opens one; the address is always inside the worker's scope, from a fixed
+list of paths, so a notification can never lead to another site.
 
 **What is kept.** Only the files of the build: everything Vite writes to `dist/` except source maps, `sw.js` and
 names beginning with a dot (today `index.html`, `assets/`, the manifest and the icons), in one cache per version
@@ -2851,7 +2986,6 @@ light and of dark mode, one per colour scheme.
 - Starting the app without a connection: opening offline loads the app, but the shell restores the session
   from the server first (§6.2, "The shell"); without a connection it says so and offers "Try again". Logging
   after a start without a connection needs the shell to start from what the device knows.
-- Web Push in the browser (the worker has no `push` handler yet).
 - Artwork for the icons (see above), and an `apple-touch-icon`.
 
 ---

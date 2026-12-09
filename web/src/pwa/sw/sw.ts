@@ -21,7 +21,12 @@
 //
 // A broken version costs this: the page stays broken until the next version is installed and the page is opened
 // once more. Nothing reloads a page by itself.
+//
+// Push (HLD §6.3 "Notifications", FR-NOTIF-01, FR-NOTIF-02): a push message is shown as a notification, always, also
+// one that cannot be read (push.ts says why); a tap closes it and brings a window of the app to the front at the
+// screen the message's type belongs to, or opens one.
 
+import { APP_NAME, notificationOf, targetOf } from '../push';
 import { routeOf } from '../strategy';
 import { activate, answer, install, newMemory, type WorkerWorld } from '../worker';
 
@@ -113,5 +118,48 @@ self.addEventListener('fetch', (event) => {
     answer(event.request, here)
       .then((response) => response ?? fetch(event.request))
       .catch(() => fetch(event.request)),
+  );
+});
+
+/** The app's icon from the manifest, next to the worker in its folder. */
+const ICON = 'icons/icon-192.png';
+
+self.addEventListener('push', (event) => {
+  let text: string | null = null;
+  try {
+    text = event.data?.text() ?? null;
+  } catch {
+    // Unreadable: shown all the same, with the app's name.
+  }
+  const shown = notificationOf(text);
+  const icon = new URL(ICON, self.registration.scope).href;
+  // A push must show something: when the browser refuses this notification, once more with only the app's name.
+  event.waitUntil(
+    self.registration
+      .showNotification(shown.title, { ...shown.options, icon })
+      .catch(() => self.registration.showNotification(APP_NAME, { icon })),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const scope = self.registration.scope;
+  const target = targetOf(event.notification.data, scope);
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const open = windows.find((client) => client.url.startsWith(scope));
+      if (open === undefined) {
+        await self.clients.openWindow(target);
+
+        return;
+      }
+      // The focus first: the browser allows it only right after the tap.
+      const focused = await open.focus().catch(() => open);
+      if (focused.url !== target) {
+        // Only a page this worker controls can be navigated; one it does not is at least in front.
+        await focused.navigate(target).catch(() => null);
+      }
+    })().catch(() => undefined),
   );
 });

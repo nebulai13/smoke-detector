@@ -421,12 +421,6 @@ describe('settings', () => {
       });
       expect(within(notifications).queryByRole('status')).not.toBeInTheDocument();
     });
-
-    it('FR-NOTIF-01: the settings say that this browser gets no notifications yet', async () => {
-      await open();
-
-      expect(within(await part('Notifications')).getByText('Notifications in this browser are not built yet. Your choices are kept for when they are.')).toBeInTheDocument();
-    });
   });
 
   describe('the export', () => {
