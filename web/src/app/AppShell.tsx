@@ -164,22 +164,41 @@ function InviteLinkGate({ children }: { children: ReactNode }) {
 
 /**
  * `offline`: the session could not be restored for lack of a connection, and the device remembers the account last
- * signed in here (its id). While a retry from there is on its way, `restoring` keeps it, so the screen stays.
+ * signed in here (its id); `again`: a retry from there failed for lack of a connection too. While a retry from there
+ * is on its way, `restoring` keeps it, so the screen stays.
  */
-type StartState = { state: 'restoring'; offline?: string } | { state: 'failed'; error: unknown } | { state: 'offline'; accountId: string } | { state: 'ready' };
+type StartState = { state: 'restoring'; offline?: string } | { state: 'failed'; error: unknown } | { state: 'offline'; accountId: string; again: boolean } | { state: 'ready' };
+
+/**
+ * The pages behind the mail links. Their token is held in memory (`LinkTokenGate`) for the page it came with, so the
+ * offline start is never shown at them: it would lead to the start afterwards and swallow the link. Without a
+ * connection they get the plain "no connection" page with "Try again", as before.
+ */
+const MAIL_LINK_PAGES: readonly string[] = ['/verify-email', '/reset-password'];
 
 /**
  * Finds out who is signed in, once per attempt (a second effect of React's strict mode asks nothing again). Without a
  * connection and with an account remembered on this device, the start offers to log for it (`OfflineStartScreen`;
- * HLD §6.2 "Starting without a connection"); "Try again" and the browser's `online` event ask once more. A logout that
- * is still owed never gets there: `restore()` answers `signedOut` then.
+ * HLD §6.2 "Starting without a connection"), except at the pages of the mail links; "Try again" and the browser's
+ * `online` event ask once more. When that answer is a signed-in account, the app opens at its start (`/`), whatever
+ * address the offline screen was opened at: the dashboard sends the logs that wait. A logout that is still owed never
+ * gets there: `restore()` answers `signedOut` then.
  */
 function Start() {
   const { t } = useTranslation();
   const { session } = useServices();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [attempt, setAttempt] = useState(0);
   const [start, setStart] = useState<StartState>({ state: 'restoring' });
   const asked = useRef<{ session: Services['session']; attempt: number; restoring: Promise<unknown> } | null>(null);
+  // Read when the answer comes, so that a change of the address does not ask again: the address, how to leave it, and
+  // whether the attempt was a retry of the offline screen.
+  const pathname = useRef(location.pathname);
+  pathname.current = location.pathname;
+  const goTo = useRef(navigate);
+  goTo.current = navigate;
+  const fromOffline = useRef(false);
 
   useEffect(() => {
     let current = true;
@@ -188,16 +207,23 @@ function Start() {
     }
     asked.current.restoring.then(
       () => {
-        if (current) {
-          setStart({ state: 'ready' });
+        if (!current) {
+          return;
         }
+        if (fromOffline.current && session.status() === 'signedIn') {
+          void goTo.current('/', { replace: true });
+        }
+        fromOffline.current = false;
+        setStart({ state: 'ready' });
       },
       (error: unknown) => {
         if (!current) {
           return;
         }
-        const accountId = error instanceof NetworkError ? lastAccount() : null;
-        setStart(accountId === null ? { state: 'failed', error } : { state: 'offline', accountId });
+        const again = fromOffline.current;
+        fromOffline.current = false;
+        const accountId = error instanceof NetworkError && !MAIL_LINK_PAGES.includes(pathname.current) ? lastAccount() : null;
+        setStart(accountId === null ? { state: 'failed', error } : { state: 'offline', accountId, again });
       },
     );
 
@@ -208,6 +234,7 @@ function Start() {
 
   const offlineAccount = start.state === 'offline' ? start.accountId : start.state === 'restoring' ? start.offline : undefined;
   const retryOffline = useCallback(() => {
+    fromOffline.current = true;
     setStart((before) => (before.state === 'offline' ? { state: 'restoring', offline: before.accountId } : before));
     setAttempt((count) => count + 1);
   }, []);
@@ -226,7 +253,8 @@ function Start() {
   }, [waitingOffline, retryOffline]);
 
   if (offlineAccount !== undefined) {
-    return <OfflineStartScreen accountId={offlineAccount} retry={retryOffline} retrying={start.state === 'restoring'} />;
+    // Keyed by the account: the logs of this visit, and their Undo, belong to it alone.
+    return <OfflineStartScreen key={offlineAccount} accountId={offlineAccount} retry={retryOffline} retrying={start.state === 'restoring'} stillOffline={start.state === 'offline' && start.again} />;
   }
   if (start.state === 'restoring') {
     return <LoadingPage text={t('common.loading')} />;

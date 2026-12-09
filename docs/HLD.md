@@ -1991,31 +1991,44 @@ form; `app/offline-start.test.tsx`). When `session.restore()` fails for lack of 
 device remembers the account last signed in here (§6.1 "The account last signed in here"), the shell shows
 `OfflineStartScreen` instead of "cannot start". A logout that is still owed never gets there: `restore()` answers
 `signedOut` then, and the login comes. Without a remembered account nothing changes: "cannot start" with "Try again".
+Nor at the pages of the mail links (`/verify-email`, `/reset-password`; decided after the audit of 2026-12-09): their
+token is held for the page it came with, and the offline start, which leads to the app's start afterwards, would
+swallow it. There it is "cannot start" with "Try again", and the retry reaches the page of the link.
 
 - *What it shows*: the heading "No connection" ("Keine Verbindung"), "You can log now. It is sent when the connection
-  is back.", one button "+1 <product>" for the product last logged on this device for that account (`app/products.ts`;
-  cigarette when there is none), and "Try again". After a log of this visit: "Logged in this visit: 1. It waits on
-  this device." (2 and more: "They wait"), as a live status, with "Undo" for the last log of this visit. Nothing
-  else: no name, no menu, no count of the day, no history, and not how many logs waited before. Undo takes back only
-  the logs of this visit (`Logbook.remove`, which only takes a log that never left out of the outbox). The words are
-  in the browser's language.
+  is back.", a select "What do you log?" ("Was trägst du ein?") with the products of the contract (`PRODUCTS` of
+  `app/products.ts`, `ui/Choice` `SelectField`), set to the first of them (cigarette), one button "+1 <chosen
+  product>", and "Try again". It names no product of the account: not the one logged last on this device (it says
+  what somebody smokes; changed after the audit of 2026-12-09), and the choice is not remembered anywhere. After a
+  log of this visit: "Logged in this visit: 1. It waits on this device." (2 and more: "They wait"), as a live
+  status, with "Undo" for the last log of this visit. Nothing else: no name, no menu, no count of the day, no
+  history, and not how many logs waited before. Undo takes back only the logs of this visit, with `Logbook.remove`:
+  a log that never went out is dropped from the outbox; one that went out already (sent by the app in another tab,
+  say) gets a deletion queued in its place, which the account's next sync sends. The words are in the browser's
+  language.
 - *Where the logs go*: into that account's logbook (`services.logbookFor(id)`, `Logbook.log`). This screen sends
   nothing.
 - *Trying again*: "Try again" and the browser's `online` event run `restore()` again; meanwhile the screen stays, with
-  "Try again" busy, and the logs of this visit stay counted. Signed in as the same account: the normal app, whose own
-  sync sends the logs. Signed in as another account: their app, the remembered account becomes theirs, and the
+  "Try again" busy, and the logs of this visit stay counted. Signed in (any account): the app opens at its start
+  (`/`, replacing the address), whatever address the offline screen was opened at, because the waiting logs are sent
+  when the app's start screen (the dashboard) opens; opened at another address they would wait. Signed in as the same
+  account: its dashboard sends the logs. Signed in as another account: their app, the remembered account becomes theirs, and the
   offline logs stay in the first account's logbook: they are never sent with another token, because the API a
   logbook sends with is bound to its account (§6.1, `WrongAccountError`). Signed out: the login, the remembered account
   removed, the logs kept in that account's logbook until it signs in here again. Still no connection: the screen
-  stays. Any other failure: "cannot start".
+  stays with its count, "Try again" usable again, and says "Still no connection." ("Immer noch keine Verbindung.") in
+  a live status. Any other failure: "cannot start".
 
 *Known limits.*
 
 - Whoever opens the browser without a connection can add a log to that account (and undo it in that visit); they
   can read nothing of it. The owner of the account sees it after the next sync and can delete it like any log, while
   its day is inside the grace period (48 hours after the day's local midnight, FR-LOG-03).
-- A session that ended on the server while the device was offline: the logs made offline wait in that account's
-  logbook until that account signs in here again.
+- The screen names no product of the account, but that it is shown at all tells whoever has the browser that
+  somebody was signed in here and never signed out.
+- Logs made offline stay in this browser, unsent, when the account's session ended on the server, when the account
+  was deleted on another device, or when somebody else signed in here afterwards: until that account signs in here
+  again or the browser's data is cleared (for a deleted account: for good, since it can never sign in again).
 - The account's language is not known without a connection: the screen speaks the browser's.
 
 **Routes and guards.**

@@ -75,6 +75,8 @@ export const en = {
     about: 'You can log now. It is sent when the connection is back.',
     logged_one: 'Logged in this visit: {{count}}. It waits on this device.',
     logged_other: 'Logged in this visit: {{count}}. They wait on this device.',
+    product: 'What do you log?',
+    stillOffline: 'Still no connection.',
   },
   account: {
     logOut: 'Log out',
