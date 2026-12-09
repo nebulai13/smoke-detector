@@ -359,7 +359,9 @@ racing the deletion of the account, run as real processes too: every login ends 
 **Mail:** `Mailer` interface, SMTP implementation (IONOS) and an in-memory one for tests. Templates in German
 and English, chosen by the user's locale. Links point to the web app (`APP_URL/verify-email?token=…`,
 `APP_URL/reset-password?token=…`). The confirmation link opens a page of the web app that asks for the
-sign-up password; the mail says so. The web app removes the token from the address bar and sends no referrer.
+sign-up password; the mail says so. The web app takes the token out of the address bar (a history replace)
+before it sends any request, keeps it in memory for that page, and sends no referrer (§6.2 "Mail links"). The
+request that loads the page still carries the token in its URL, so it can appear in the web server's access log.
 **No web request sends mail.** The web PHP on the server cannot keep working after it has answered (§8), so a
 mail sent inside a request would show in the response time whether an address has an account, and a slow
 mail server would slow every sign-up. Instead:
@@ -1915,11 +1917,18 @@ TypeScript in `web/src/core/`, no React in it:
   with or without a connection. A new login replaces the cookie and clears the note. A logout the
   server answered with a failure is owed in the same way. While one is owed nothing renews the session,
   and the other tabs of the app are signed out as well.
+- **A session that is over on the server** (the account was deleted, the password was reset: the server has
+  ended every session of the account) ends with `Session.end()`: the token is forgotten at once, the status is
+  `signedOut`, and nothing is sent (§6.2 "Deleting the account").
 - Every request has a time limit (30 seconds). One that hangs counts as "no connection", so a sync can
   never hold its lock for ever.
 - A request that comes back unauthorized after the user logged out never renews the token.
 - **Every user has a logbook of their own** on the device (the database is named after the user id). What
-  one user has not sent yet is never sent with another user's token, also on a shared computer.
+  one user has not sent yet is never sent with another user's token, also on a shared computer: the API a
+  logbook sends with is bound to its user (`createApi({ asUser })`), and a request whose token names another
+  user (the `sub` of the JWT, read without checking it) is not sent (`WrongAccountError`). It is checked where
+  the token is attached, so a token renewed in the middle of a sync is checked too. A token that cannot be
+  read stops nothing.
 - **Tabs take turns** (Web Locks): a sync of one tab waits for the sync of another, so an old item cannot
   reach the server after its correction. Reading a batch and marking it as sent is one database
   transaction, so a log that is deleted at the very moment it goes out gets its deletion queued. A log
@@ -1930,6 +1939,907 @@ TypeScript in `web/src/core/`, no React in it:
 Not built yet (they belong to the screens): a timer that tries again while the browser says it is online
 and the server cannot be reached, asking the browser to keep the storage (`storage.persist()`), and
 emptying the list of sent ids.
+
+### 6.2 Web client: the screens (step 8)
+
+The screens are built on the draft in `docs/BRAND.md` (decided by the owner on 2026-11-25). Step 8 is built
+in slices, each with its tests first:
+
+| Slice | Content | State |
+|---|---|---|
+| 1 | The shell and the account screens: login, registration, the page behind the confirmation link, asking for a password reset, the page behind the reset link | Built |
+| 2 | Onboarding (plan and baseline) and the dashboard, with logging and the check-in | Built |
+| 3a | Friends: the list, requests both ways, the invite code and its link, adding by code, removing and blocking; the main navigation | Built |
+| 3b | Duels: challenging a friend, answering a challenge, taking one back, the running duels with who is ahead, the days as levels, the finished duels | Built |
+| 3c | Leagues: week, month, quarter and half-year, running and final, the period before, the XP of the week | Built |
+| 4 | Badges, health milestones, the feed, reactions and nudges | Built |
+| 5 | Settings, data export and account deletion, PWA and Web Push | |
+
+**The shell.** `AppShell` takes the services (session and API, `createServices`) and the language. It lives
+under a router of `react-router`: `BrowserRouter` in the browser (`App.tsx`), `MemoryRouter` in the tests.
+First it takes the token of a mail link out of the address bar ("Mail links" below). Then it restores the
+session from the refresh cookie. Meanwhile it shows only "Loading". Without a connection (or with a 5xx) it
+says so and offers "Try again". Then it shows the routes and follows `session.onChange`: a session that ends
+in this tab (logout, a refused renewal) leads to the login at once. A session that ends in another tab or on
+another device is noticed here at the next request that needs it (its renewal is refused). The exception is
+a logout that is still owed to the server (§6.1): the flag in `localStorage` signs the other tabs out at
+once. It sets `document.documentElement.lang`. The browser's language is German when a German locale comes
+before an English one in `navigator.languages`, English otherwise. Until the script has run, `index.html`
+says `lang="en"`: its only words then are the title "Smoke Detector", which is English in both languages.
+
+**Routes and guards.**
+
+| Route | Screen | Who |
+|---|---|---|
+| `/` | The dashboard: today's count, "+1", the check-in, earlier days still open, the progress, "Log out" | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
+| `/friends` | Friends: the list, requests to the user and of the user, adding by code, the user's invite code, blocks | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
+| `/duels` | Duels: challenges to the user and of the user, the running duels, a new duel, the finished duels | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
+| `/leagues` | Leagues: the week (first), the month, the quarter, the half-year and the XP of the week; the period before and back | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
+| `/more` | "More" (a proposal, "The main menu" below): links to the feed, the progress and the settings, each with a line on what is there | Signed in with a plan; without a plan to `/onboarding`; signed out to `/login` |
+| `/invite#<code>` | Not a screen: the shell holds the code and goes on to `/friends` (history replace), which sends the request | Everybody: signed out, the login comes first (and says why), then `/friends` |
+| `/onboarding` | The plan: today's number, the goal, the target, the pace, the product; "Log out" | Signed in without a plan; with a plan to `/`; signed out to `/login` |
+| `/login` | Login, with "Send the confirmation link again" after a refusal, and "Set a new password" after a wait of more than 15 minutes | Signed out; otherwise to `/` |
+| `/register` | Registration, then "Look into your inbox", with "Send the link again" behind "Nothing arrived?" | Signed out; otherwise to `/` |
+| `/verify-email?token=…` | Asks for the password of the sign-up, confirms and signs in. After a wrong password: "Sign up again" next to the message. After `invalid_token`: the login, a new confirmation link for an address the user types, and "Sign up again" | Everybody (another person's link opened in a signed-in browser is not dropped silently, and the open session is not used for it) |
+| `/forgot-password` | Asks for a reset link | Everybody |
+| `/reset-password?token=…` | Sets the new password; then leads to the login | Everybody |
+| anything else | "Page not found" with a link to the start | Everybody |
+
+**The account gate** (`app/AccountGate.tsx`). The signed-in routes share one layout route. Once the session is
+restored, it loads `GET /me` once (again after a new login, and when the session's token names another user than
+the account shown: see "Changed after the audits of 2026-12-02"); meanwhile it shows "Loading", and when that fails
+it says why (in the words of `explain()`) with "Try again" and shows no screen. Without a plan (`onboardingComplete`
+false) every signed-in route leads to `/onboarding`; with a plan `/onboarding` leads to `/`. A `plan_required`
+(409) of the dashboard marks the account as without a plan, which leads to the onboarding too. `PUT /me/plan`
+answers with the account: it replaces the loaded one, and the app goes to `/`.
+
+**Language.** Signed in, the app speaks the account's `locale`, not the browser's: the gate wraps the signed-in
+area in an i18next instance of that language and sets `document.documentElement.lang`. After the logout the
+browser's language is back.
+
+**The onboarding** (FR-PLAN-01, FR-PLAN-03). The number of today is a text field with `inputmode="numeric"` (a
+whole number from 1 to 80); its hint asks for an honest number and says that it cannot be changed later. The goal is
+"Smoke less" (default) or "Quit completely"; only "Smoke less" asks for the target (a whole number, at least 1,
+below the number of today), and a target typed before choosing to quit is not sent (`quit` sends 0). The pace is
+Gentle, Normal (default) or Fast; the product one of the eight of the contract (cigarette by default). The form
+checks all of this before anything is sent, and the server's codes for `startingBaseline` and `target` are said at
+the fields. `lastSessionBefore` is not asked yet.
+
+**The dashboard: counting** (FR-LOG-01, -02, -05, -06). The big "+1" logs one of the product this account used
+last on this device (kept in `localStorage` under a key with the account id; the plan's product until then);
+"Something else" opens the other seven. A click stores the log in the logbook, counts at once (optimistic: on top
+of the server's day), then syncs. When a sync has emptied the outbox, the logs written before it are in the
+server's count, and the day its answer brings is shown. A sync that refused logs, or brought nothing about today,
+or found the outbox emptied by another visit of the app, makes the dashboard be asked again. An answer of the
+dashboard does not replace a day that a newer answer (of a sync or a check-in) brought meanwhile. "Try again" after
+a dashboard that could not be loaded sends what waits first, then asks for the dashboard. "N logs waiting to be
+sent" (a polite live region, not an alert) is said once a sync could not send them. "Undo" takes back the last log
+of this visit (`logbook.remove`, then a sync); a log that a sync already tried to send gets a deletion queued (§6.1).
+Refused logs are listed with the words for their reason until each is dismissed with "OK"; they are kept in the
+logbook, so they survive a restart. The outbox is sent at the start, when the connection comes back and when the app
+comes to the front (`startAutoSync`); coming to the front also loads the dashboard again. A sync never starts after
+the dashboard is gone. In a browser without Web Locks the syncs of one page take turns (`app/services.ts`), so a
+visit and the one after it never send the same outbox at once. If the dashboard cannot be loaded: an alert with
+"Try again"; the heading and the log buttons stay, the check-in does not.
+
+**The check-in** (FR-LOG-04). "Done for today" first sends what waits; if something still waits it says "no
+connection" and checks nothing in. Then `POST /days/{date}/check-in`; the answer's day and progress are shown, and
+its events in a status region "Checked in" (a type this version does not know is left out). `day_finalized` says
+"This day is already closed.", takes that day out of "Still open" and loads the dashboard again. A checked-in day says so instead of the button. Once
+today's date is known, `GET /days` asks for the two days before it (worked out from the server's date string, never
+from the device's clock or zone); the days among them that are open and not checked in are offered under "Still
+open" ("Yesterday", the day before by its date, with day and month from `Intl` in UTC; English uses the British
+order, "30 November"). A failure of that request is silent.
+
+**Nudges on the dashboard** (FR-SOC-03; §4.12). The dashboard asks `GET /nudges` when it opens and when the app comes
+to the front again (`app/useToday.ts`). While today is not checked in, a region "Nudges" above the check-in lists
+"<name> nudged you to check in." per friend, the first one first; without a nudge there is no region. After the
+check-in it is gone, whatever an earlier answer said. A failure of that request is silent: a nudge is a hint, and
+the dashboard works without it. A nudge belongs to the day it was asked for: when the date of the server's today
+changes, the nudges shown are dropped at once and asked for again, so that a failed request on the new day shows none
+rather than yesterday's.
+
+**The progress** (FR-GAME-06): check-in streak, under-limit streak, freezes, level and XP as the server has them
+(numbers formatted for the language), a progress bar "XP to the next level", and a note while `provisional`.
+
+**The main menu: a proposal waiting for the owner** (branch `proposal/web-main-menu`, not decided). The dashboard and
+the friends, duels, leagues, "More", feed, progress and settings screens share a layout route with
+`<nav aria-label="Main">` ("Hauptmenü") and five entries: "Today" (`/`, "Heute"), "Friends" (`/friends`, "Freunde"),
+"Duels" (`/duels`, "Duelle"), "Leagues" (`/leagues`, "Ligen") and "More" (`/more`, "Mehr"). The onboarding has none.
+
+- *Why.* The seven entries before (the five above without "More", plus "Feed", "Progress" and "Settings") took three
+  rows on a phone, above every screen. Five fit one row. The four kept are what a user opens daily; the three moved
+  are opened now and then.
+- *What it costs.* The feed, the progress and the settings are one step further away: "More", then the screen. The
+  feed is the one a user may miss most, since it is where the friends' news is; nothing on the menu says that
+  something new is there.
+- *The page "More"* (`screens/MoreScreen.tsx`, `/more`, heading "More"/"Mehr"). A page, not a pop-up: it has an
+  address, the back button leads back to it, and nothing has to be opened to be read. Three links in this order, each
+  a large plain row in the style of the panels, its name and a line on what is there: "Feed" ("What you and your
+  friends reached."), "Progress" ("Your badges and health milestones.") and "Settings" ("Your profile, what friends
+  see, notifications and your data.").
+- *The current entry* has `aria-current="page"` (react-router's `NavLink` for the first four). "More" is the current
+  entry on `/more`, `/feed`, `/progress` and `/settings`, and nothing else is then, so the menu still says where the
+  user is.
+- *On a phone* (narrower than 40rem, 640px) the menu is a bar fixed at the bottom of the screen, where a thumb reaches
+  it: the five links side by side in one row, equal shares, each 48px high (`--touch`), the words not broken (12px on
+  a 320px screen, growing to 14px at about 390px, so that "Freunde" and "Leagues" fit five across even in a wide font;
+  with enlarged text a word that does not fit its share ends in "…" inside it and never runs over its neighbour).
+  There are no icons (no artwork). The current entry is a filled block with heavier letters, so it does not depend on
+  colour alone. The bar keeps out of the safe area (`env(safe-area-inset-bottom)` below, the insets at the sides;
+  `index.html` sets `viewport-fit=cover` so that a phone reports them). The page gets room at its end for the bar
+  (its last button can be scrolled above it), and `scroll-padding-bottom` keeps a field or button that gets the focus
+  above the bar. A dialog lies above the bar. On a wider screen the menu stays a row of pills above the page.
+- *Order.* In the document the menu stays before the page (`<main>`), one menu and not two, so the keyboard and a
+  screen reader meet it first, as before; only its place on a phone's screen moves.
+
+**The friends screen** (FR-FRND-01 to FR-FRND-04; §4.7). It loads `GET /friends`, `GET /me/invite` and
+`GET /friends/blocked` together (once, also under strict mode) and shows "Loading" until they answer; only the
+newest load is shown. If they fail: the alert in the words of `explain()` with "Try again", the heading and no lists.
+Then, in this order: "Requests to you" (only when there are any: "<name> wants to be your friend." with Accept,
+Decline, Block), "Your friends" (name, level, XP formatted for the language, both current streaks, the number of
+badges; under these the friend's badges and health milestones, see "What a card shows of a friend"; Nudge, Remove,
+Block; without friends a sentence on how to get one), "Your requests" (only when there are any:
+"Waiting for <name>." with "Take back"), "Add a friend", "Your invite", "Blocked" (only when there are any, with
+Unblock and the sentence that lifting a block does not make friends). The buttons of a line carry the name in their
+accessible name ("Accept Carol"), and show the verb alone. Every request names the other user in its body, never in
+the URL.
+
+- *Changes.* One at a time for the whole screen (see "Changed after the audits", 7); the button of the change is
+  busy meanwhile, every other is disabled. Accept answers with the new friend, which is
+  put into the list by name (without regard to capitals) at once. Decline, take back, unblock and remove answer
+  204: the user leaves the lists at once and the screen says what happened in its status region. Block takes the
+  user out of the lists and loads all three lists again (the list of blocks is the server's). After a change whose
+  button is gone the focus goes to the heading "Your friends". `friend_not_found`, `friend_request_not_found` and
+  `block_not_found` say so in an alert and load the lists again; `friend_limit_reached` says the limit and changes
+  nothing.
+- *Questions.* Remove, Block and "Get a new code" ask first, in the modal question shared with the logout
+  (`ui/Question.tsx`: `alertdialog`, the page behind it `inert`, focus on the safe answer, Tab stays inside, Escape is
+  the safe answer). The safe answer gives the focus back to the button that asked.
+- *Adding by code.* The field "Invite code of a friend" (`autocomplete="off"`, `autocapitalize="characters"`) loses
+  its spaces and dashes and is put in capitals, then checked before sending, each with its own words at the field, which takes the
+  focus: empty; not 10 letters and digits; one of 0, 1, I or O. `pending` and `accepted` are said in the status
+  region and the lists are loaded again; the field is emptied. `invite_not_found`, `own_invite`, `already_friends`
+  and `friend_limit_reached` have words of their own in an alert, and the code stays to be corrected. A 422 on
+  `code` is said at the field.
+- *Nudging* (FR-SOC-03, FR-SOC-04). Every friend has "Nudge" ("Nudge <name>"), `POST /friends/nudge` with the user
+  id in the body, in the screen's one lane. The app never suggests it knows whether the nudge arrived (the server
+  answers the same either way, §4.12). After 204 the button gives way to "Nudge sent to <name>. <name> sees it only
+  on a day without a check-in.", after `already_nudged` to "You nudged <name> today already."; the sentence takes the
+  focus (the button that had it is gone). It is held in the screen's state only: loaded anew, the screen offers the
+  nudge again. A 429 is the daily limit of reactions and nudges ("That was the last reaction or nudge for today…",
+  not a wait in minutes) and the button stays; `friend_not_found` says so and loads the lists again.
+- *What a card shows of a friend* (FR-FRND-03, FR-GAME-09). Below the facts and above the buttons, two quiet lines
+  of chips, each led by a word ("Badges", "Health milestones") so they are told apart without colour: the list
+  "<name>’s badges" with the names of the badges (`badges.name.*`), and the list "Health milestones <name> reached"
+  with only the time of each milestone (`milestones.time.*`: "20 minutes" … "15 years"), both in the app's own
+  order (`BADGE_KEYS`, `MILESTONE_KEYS` in `achievements.ts`) whatever order the server sends, and each once: friends
+  may see which badges somebody holds but never when they were earned, and an order of arrival could say which came
+  first. Keys this version does not know are left out, and the number of badges counts what is shown, so number and
+  list agree. Never when a badge was earned, never what a milestone means for the body (that
+  is the friend's own health, LEG-04), nothing worked out by the client. A line without an entry is not shown. For
+  milestones nothing at all is said then: an empty list from the server means either "none reached" or "kept
+  private" (the friend's setting, FR-GAME-09), the screen cannot tell which, and either sentence could be wrong
+  about the friend or give away a setting.
+- *The invite code.* The code, what it allows, "Copy the link" (`navigator.clipboard.writeText` with the server's
+  `url`; "Copied." in a status region of the panel; when the browser refuses or has no clipboard, a read-only field
+  "Your invite link", focused and selected, to copy by hand), and "Get a new code" behind its question.
+
+**The invite link** (`<app>/invite#<code>`, built by the server). The code is behind a `#`, so it reaches no server
+log. The shell (`InviteLinkGate` in `AppShell.tsx`) takes it from the hash before anything below it is rendered,
+holds it in memory (React state of the shell: not in `localStorage`, not in the history, not in the address) and
+replaces the address with `/friends` (a history replace: a reload or the back button sends nothing again, and the
+code is not left in the history). A hash that is no valid code is held as "broken". Signed in, the friends screen
+takes the held invite once (a second call gets nothing, so React's strict mode sends nothing twice) and sends it:
+the outcome is said as after the form (status for `pending`/`accepted`, the same alerts for refusals); a broken one
+says "This invite link is not complete…" and sends nothing. A code that was not sent (no connection, a refusal) is
+put into the field "Invite code of a friend", to be sent again. Signed out, the guard leads to the login, which says why
+("Log in to answer the invitation…"); after the login the app goes to `/friends` instead of `/`. An account without
+a plan does the onboarding first (the plan is the gate of the whole signed-in area): the invite waits in memory, and
+after the plan the app goes to `/friends`, not `/`. The held invite is lost with a reload of the page, before it
+was answered: the link has to be opened again. Somebody without an account is asked to sign up first and then open
+the link again, since the sign-up goes through a mail link in another tab.
+
+**Not built yet** (slice 3a): the avatar (no artwork; §6.2 "Open points"), the longest streaks, "friends since",
+a share button of the system
+(`navigator.share`), and a QR code of the link.
+
+**The duels screen** (FR-COMP-01 to FR-COMP-05, FR-COMP-09; §4.8). It loads `GET /duels` and `GET /friends` (whom
+to challenge) together, once, and shows "Loading" until they answer; only the newest load is shown
+(`app/useDuels.ts`). If they fail: the alert in the words of `explain()` with "Try again", the heading and no lists.
+Without any duel to list: "No duel yet. Challenge a friend: who reduces more wins." Then, in this order, each list
+only when it has a duel in it, in the server's order (newest first):
+
+- "Challenges to you" (`proposed`, not the challenger): "<name> challenges you to a duel over <period>." and "You can
+  answer until <day month>" (the date of `expiresAt` in the account's time zone, `me.timeZone`, not the device's),
+  with Accept and Decline ("Accept the duel with <name>"). Accept answers with the duel: the status says "The duel
+  with <name> is on. It starts on <startsOn>." and the duels are loaded again.
+- "Your challenges" (`proposed`, the challenger): "Waiting for <name>." with the period and "Take back".
+- "Running" (`active`): "Against <name>", "<period>, <startsOn> to <endsOn>" ("1 week, 30 November to 6 December 2026":
+  both dates, because an accepted duel starts on the next day; the period alone while a duel has no dates; the year
+  by the rule of the leagues screen, `periodEnds`: the end always with its year, the start only when its year differs,
+  "1 December 2026 to 29 May 2027", as a duel may last half a year and a finished one stays in the list), the user's own reduction ("You: 40 % less", or
+  "12 % more" above the baseline: never a minus sign), who is ahead ("You are ahead.", "<name> is ahead.", "You two
+  are level."; without a standing "No day counts yet." when no day of either side counts, otherwise "Who is ahead
+  shows once you both have a final day."), of the friend only "<name>: N days counted", and one note for the list:
+  "Open days can still change. Of your friend only final days count." "Show the days" (`aria-expanded`) loads
+  `POST /duels/show` and shows a table "The days of the duel with <name>" (Day, You, <name>) with the levels in
+  words (Smoke-free, Well under, Under, Not under; an own day that does not count yet is "Still open", a day of the
+  friend that is not final "Not final yet"); a second click hides it, and the next one loads it again.
+- "New duel": "Whom do you challenge?" (the friends by name, the first one chosen), the period as four radios (1 week
+  by default, 1 month, 3 months, 6 months), "Challenge" (`POST /duels`): the status says "<name> is challenged and has
+  72 hours to answer." and the duels are loaded again. Without friends: "You need a friend to duel with." and a link
+  "To your friends".
+- "Finished" (every other status, except a challenge the user declined themself, which is nothing to list): a
+  completed duel says who won ("You won against <name>.", "<name> won this one.", "A draw with <name>."), both
+  reductions in whole percent and "+N XP" only when the XP are above zero (FR-COMP-03: a reward of 0 is not
+  celebrated), with "Show the days" as above, and the dates line as for a running duel. `declined`, `expired`, `cancelled` and `forfeited` say what happened.
+  An opponent that is `null` (not friends any more, or the account is gone) is not named: general words instead.
+
+*What is shown of the other side, and why.* Exactly what the server sends and nothing worked out from it: while a duel
+runs, who is ahead and how many of the friend's days are final (the server also sends the friend's smoke-free days
+and check-ins; the screen leaves them out to keep the running duel to the standing), never a percentage of the friend
+(the server sends none: a figure that moves daily could be calculated back, §4.8); the friend's reduction only once
+the duel is decided. The note says that the user's own open days can still change and that the friend's side lags
+(final days only). The levels are words, never numbers.
+
+*Where ids travel.* The duel id goes in the body of `/duels/show`, `/duels/accept`, `/duels/decline` and
+`/duels/cancel`, the friend's user id in the body of `POST /duels` (as the value of the select's options); none is
+ever in a URL or in the address bar.
+
+*Changes.* One at a time for the whole screen (see "Changed after the audits", 7); the button of the change is busy
+meanwhile, every other is disabled. Decline and take back answer 204: the duel
+leaves the lists at once and the status says what happened. After accept, decline and take back the focus goes to the
+heading "New duel" (the button that had it is gone). `duel_exists`, `duel_limit_reached`, `friend_not_found` (when
+challenging), `duel_not_open` and `duel_not_found` (when answering, taking back or showing the days) have words of their
+own in an alert, and the duels are loaded again; `plan_required` has words of its own; every other error is said by
+`explain()`.
+
+**Not built yet** (slice 3b): the avatar, the time of day until which a challenge can be answered (only the date is
+said), the friend's smoke-free days and check-ins, and a link from a friend in the friends screen to challenge them.
+
+**The leagues screen** (FR-COMP-06 to FR-COMP-08; §4.9). Under the heading, a row of toggle buttons (`aria-pressed`,
+in a group "Which league"): "Week" (pressed when the screen opens), "Month", "Quarter", "Half-year" and "XP of the
+week". The first four load `GET /leagues?type=<week|month|quarter|half_year>&period=current`, the last
+`GET /leagues/xp` (`app/useLeague.ts`). The pressed button follows the newest click at once; only the answer to the
+newest question is shown, an older one that arrives late is thrown away. While it is on its way the screen says
+"Loading" and shows no league (not the one of the button before). A league shows its dates ("16 November to
+22 November 2026", from `startsOn`/`endsOn` as plain dates in UTC, never the device's zone) and an ordered list
+"Standings" in the server's order. The year is always said, as a period looked back on may be of an earlier year, and
+at both ends when the period crosses one ("28 December 2026 to 3 January 2027"; `periodEnds` in `app/dates.ts`). The
+dates, or "There is no league for you in this period.", are in one live region (`aria-live="polite"`, no role, not a
+boxed notice) that is in the page under the toggles from the start and stays the same element, so a new period is
+read out (NFR-09). When the user's own entry is the only one, "Nobody to compare with yet." follows the list with a
+link "Add friends" to `/friends`. The rows of the list:
+
+- *Running* (`final` false): of the period asked for as `current`, one sentence that the league still runs and that
+  of the friends the user sees who is ahead, over the days final for both. The server calls a league final only when
+  a result is stored for the user, so an earlier period can stay not final for good (the user was not in it, or its
+  result is still being worked out); of such a period the sentence is "This period is over. There is no final result
+  for you: it is still being worked out, or you were not in it." Which one is said follows the period the screen asked
+  for, never the device's clock. A friend is "<name> … ahead of you", "level with you" or "behind you", without
+  a rank or a percentage (the screen shows none even if one were sent); without a standing "No day counts yet" when
+  the friend has no day that counts, otherwise "compared once you have a final day". The user's own entry
+  (`aria-current="true"`) is "<rank>. You … N % less" ("N % more" above the baseline, never a minus sign), without a
+  rank while the server sends none, and "No day counts yet" without a percentage.
+- *Final*: "<rank>. <name> … N % less" for everybody with a rank, without a percentage where the server sends none
+  (a result over fewer than 7 days: "too few days for a percentage" then), and "<name> … No day counted" for somebody without a stored result. Above the
+  list, the user's award: "You finished 2nd of 3 and earned 100 XP.", without XP "You finished 4th of 5." (English
+  ordinals by `Intl.PluralRules` with `type: 'ordinal'`; German "Du bist 2. von 3 geworden …").
+- Of everybody with a day that counts, the figures the server sends of everybody (§4.9 "Always"): smoke-free days,
+  check-ins, counted days, in a line under the name. The standing, the percentage or the XP ends each row.
+- *The period before.* "The one before" asks for the period before the one shown, by its key, worked out from
+  `startsOn` and the type in `app/periods.ts`: the period that holds the day before `startsOn` (ISO week with the ISO
+  year, `2027-01-04` → `2026-W53`; `YYYY-MM`; `YYYY-Qn`; `YYYY-Hn`), pure date arithmetic on the date string in UTC.
+  Any period but the current one has "The current one" (`period=current`). `league_not_found` (404, a period that has
+  not begun for the user) is no error: "There is no league for you in this period." with "The current one". When the
+  button that was clicked goes with the league it belonged to, the heading takes the focus (`Page`'s `view`).
+- *The XP of the week*: its dates, "<rank>. <name> … N XP" (the user as "You", numbers formatted for the language),
+  and the sentence "XP say how active somebody was, not how much they smoked." It has no "The one before": the
+  server has only the running week.
+- *Failures.* The alert in the words of `explain()` (and words of its own for `plan_required`) with "Try again",
+  which asks the same question again; the heading and the toggles stay.
+
+A percentage and its sign, and a number and "XP", stay on one line through a span that does not wrap (`.nowrap`),
+not through a non-breaking space as on the duels screen: the text of a row is what the tests match.
+
+*Where ids travel.* Nowhere: `type` and `period` name a kind of period and a calendar period, and say nothing about
+a person; the address bar stays `/leagues`.
+
+**Not built yet** (slice 3c): the avatar; the period shown in the address (a reload starts with the running week
+again); a period chosen directly (only one step back at a time); a way forward other than "The current one".
+
+**The feed screen** (FR-SOC-01, FR-SOC-02, FR-SOC-04; §4.12). It loads `GET /feed` once and shows "Loading" until it
+answers; only the newest load is shown (`app/useFeed.ts`). If it fails: "The feed could not be loaded." with the words
+of `explain()` and "Try again". The entries are a list "What you and your friends reached" in the server's order, each
+a card with one sentence (`screens/feed/words.ts`): "Bob reached level 5.", "Bob earned the badge “7-day check-in
+streak”.", "Bob won a duel against Carol." ("Bob won a duel." without an opponent), "Bob and Carol drew a duel.",
+"Bob reached a health milestone: 12 hours since the last session."; an own entry speaks to the user ("You reached
+level 3."). An entry of a type, badge or milestone this version does not know, or without the value its type needs
+(a `level_up` without a level, whether the value is `null` or missing from the JSON), is left out; with nothing left: "Nothing here yet. What you and your friends reach
+shows up here." No entry has a time, and the page has no `<time>` (FR-FRND-03). The names of all badges and the
+milestone words are under `badges.name.<key>` and `milestones.name.<key>` (`app/achievements.ts` says which keys this
+version knows), for the badges screen to reuse. In German the milestone words say "seit dem letzten Eintrag", the
+app's word for a session (as English says "session"), not "Rauchen": the friend may only vape.
+
+- *Reactions.* An entry of somebody else has a group named "Your reaction: <the entry's sentence>", so that a
+  screen reader says which entry the buttons are for, with three toggle buttons (`aria-pressed`):
+  👏 Cheer, 💪 Strong, 🔥 Keep going (the emoji hidden from screen readers). `POST /feed/reactions` with the entry id
+  in the body; the button marked is the reaction the answer says is stored. XP above zero are said in a status inside
+  the entry ("+2 XP for your reaction."); a changed reaction earns nothing and says nothing. The reaction chosen
+  already is not sent again. One request at a time for the whole screen: meanwhile every reaction button is
+  disabled, and the focus goes back to the clicked one afterwards. `feed_entry_not_found` says "This entry is not in
+  your feed any more." and loads the feed again; a 429 is the daily limit of reactions and nudges; everything else is
+  said by `explain()`. Nothing is marked after a failure.
+- *Own entries* have no buttons, and list who reacted ("Reactions": "👏 Bob cheers", "🔥 Carol says keep going"), as
+  the server sends it (only to the owner); without a reaction there is no list.
+
+*Where ids travel.* The entry id goes in the body of `POST /feed/reactions`, the friend's user id in the body of
+`POST /friends/nudge`; the address bar stays `/feed`.
+
+**Not built yet** (slice 4a): the avatar, and a feed that loads more than the server's 50 newest.
+
+**The progress screen** (FR-GAME-06, FR-GAME-08, FR-GAME-09, LEG-04; slice 4b). `/progress`, "Progress"
+("Fortschritt") on the page "More" after "Feed" (§6.2 "The main menu"). Two regions, "Badges" and "Health milestones", each loaded by
+itself (`useBadges` and `useHealthMilestones` in `app/useProgress.ts`), each with "Loading" until it answers, only its
+newest load shown, and its own lane: if one fails, it says "The badges could not be loaded." (or "The health
+milestones could not be loaded.") with the words of `explain()` and a "Try again" that loads only that one; the other
+region stays as it is. "Try again" gives the focus back to itself when the load fails again, and to the region's
+heading when it succeeds (`useRetry` in `app/hooks.ts`): never to the top of the page (NFR-09). Dates are said in the
+account's time zone (`me.timeZone`) and language, never the device's.
+
+- *Badges.* All 17 of `BadgeKey`, in its order (`BADGE_KEYS` in `app/achievements.ts`), each a card with its name
+  (`badges.name.<key>`), what it is for (`badges.about.<key>`, written from SRS Appendix B) and "Earned on 22 November
+  2026" or "Not yet". Under the heading, always: "A badge is awarded when what earns it is final: a day 48 hours after
+  it ended, a duel when it is decided, a league when its ranks are stored." (§4.10 "When a badge is awarded"), so that
+  nobody waits for one right after a check-in. Above them "N of 17 earned", which counts only the badges this version knows; a badge the
+  server sends that this version does not know is left out. Earned and not yet differ in words; a gold edge only adds
+  to that. Nothing is red. "Limit halved" and "Target reached" are about a checked-in day, "Target reached" only in a
+  plan that began above the target, and a league champion is first among at least three people who reduced, as
+  Appendix B says.
+- *A new badge* (FR-GAME-06). A badge is new when this device has not shown it to this account and it was awarded
+  in the last 14 days by the device's clock. This is the one place where the web client reads the device's clock: a
+  device that has shown nothing yet (a new browser, cleared storage) must not celebrate badges of years ago, and a
+  wrong clock costs a celebration, nothing else. A new badge is celebrated once: a status "New badge" says "New
+  badge: <name>" (one line per badge, its own class `.badge-celebration`), and its card carries the word "New". It is
+  remembered as shown only after the render that put it on the screen (an effect in `useBadges`): an answer that
+  arrives after the user left the screen, or that was thrown away for a newer one, was not shown, and the next visit
+  celebrates it. It is kept in `localStorage` under `smoke-detector.shown-badges.<user id>` (`app/shownBadges.ts`,
+  kept like the last product): per account, so that another account in the same browser has its own. A few keys need
+  no database of their own. Logging out on the dashboard or the onboarding removes the entry of that account. Where
+  the browser keeps nothing, every visit celebrates the badges of the last 14 days again, which is accepted. The
+  celebration is words and a quiet gold edge: no sound and no animation. Two costs of this memory are accepted:
+  after a logout and a new login, the badges of the last 14 days are celebrated again on that device (the logout
+  forgot which were shown); and a badge this device first sees more than 14 days after it was awarded (the app not
+  opened for that long, or opened only on another device) is shown as earned but not celebrated.
+- *Health milestones* (LEG-04). They are told as what studies found for people who stopped smoking, never as facts
+  about the user's body and never as a promise for a day. First the disclaimer ("This is general information, not
+  medical advice. It says nothing about your own health."), then "Counted from 1 December 2026, 08:00." (a 24-hour
+  clock in both languages; it does not say what kind of start it is, since it can be a logged session or the day
+  named in the plan), then the lead "What studies found for people who stopped smoking, by the time since the last
+  cigarette:", then the 8 of `HealthMilestoneKey` in its order, each with a heading "After 20 minutes" … "After 15
+  years" (`milestones.after.<key>`), the summary of SRS Appendix C as a sentence and nothing more
+  (`milestones.summary.<key>`; where the appendix gives a span of time, "Time span: 2 weeks to 3 months."), and "Time
+  reached" or "This time is reached on 15 December 2026, if no session is logged before then." No sentence says
+  "your" heart, blood, lungs, circulation or risk; English and German say the same. German says "Eintrag" where
+  English says "session", and says "Rauchen" only where the sentence is about what the studies looked at (the lead,
+  the vaping note), since the words are also shown to somebody who only vapes. Both come from the server (`reached`,
+  `reachedAt`): the app works out no milestone and reads no clock of the device. A milestone this version does not
+  know is left out. With `vapingOnly`, after the lead: "These milestones were worked out for smoking. For vaping the
+  evidence base differs." With `since: null`: "Nothing to count from yet. The milestones start with your first
+  logged session." and no list. The disclaimer and the sources (the World Health Organization and the US Centers for
+  Disease Control and Prevention, named without links, at the end) are always there, also while loading and after a
+  failure. No milestone is celebrated or sent anywhere from this screen, and the region has no button except "Try
+  again".
+
+*Where ids travel.* Nowhere: both requests are for the signed-in user; the address bar stays `/progress`.
+
+**Not built yet** (slice 4b): a celebration of a new badge on other screens (the dashboard, the feed) or as a
+notification; sound and haptics (FR-GAME-06 names them; the web client stays silent); badge images; a memory of the shown badges shared between devices (each device celebrates a badge once).
+
+**The settings screen** (FR-ACC-07, FR-ACC-09, FR-GAME-09, FR-SOC-01, FR-NOTIF-03; slice 5a). `/settings`,
+"Settings" ("Einstellungen") last on the page "More" (§6.2 "The main menu"). Five regions, each saved by itself with its own button and
+its own lane (one request at a time), each saying what the server answered: nothing is shown as saved that the
+server did not take. A button that is disabled while its request is on its way gets the focus back after a success;
+after a problem the alert or the field takes it (NFR-09).
+
+- *Profile* (`screens/settings/ProfileSection.tsx`). Display name, avatar (the 12 presets of `AvatarKey` as radios
+  "Avatar 1" … "Avatar 12": there is no artwork yet), language (a select, each language named in its own words) and
+  time zone (a select of the browser's zones, `Intl.supportedValuesOf('timeZone')`, with the account's own and the
+  device's added when the browser does not list them, so that a zone the server knows under another name is still
+  shown as it is). When the device's zone differs from the one chosen, a button "Use this device's time zone
+  (<zone>)" chooses it and gives the focus to the select. The email address is shown as text, with "It cannot be
+  changed here." "Save profile" sends `PATCH /me` with only the members that differ from the account, the name
+  exactly as typed (the server trims it); with none it sends nothing and says "Nothing was changed.". An empty name
+  is caught before ("Please enter a display name." at the field). A refused name or zone is said at the field, which
+  takes the focus, as on the register screen. After a success the form shows the account the server answered with
+  ("Profile saved."), and the account goes to the whole app through `setMe`: a changed language switches the app
+  only then, after the server took it. After a failure the choice stays, and the next "Save profile" sends it again.
+- *What friends see* (`PrivacySection.tsx`; FR-GAME-09, FR-SOC-01). Loaded with `GET /me/settings`. A radiogroup
+  "Your health milestones" with "From two weeks on", "None" and "All" (`from_two_weeks`, `private`, `all`), each with
+  a sentence of what friends see with it, and a checkbox "Show my achievements in my friends' feed" with what "off"
+  means. "Save" sends both with `PUT /me/settings`, exactly as chosen, and says "Saved. It counts from now on." with
+  what the server answered. This changes what other people see, so it is exact: a sharing value this version does
+  not know is shown as no choice with a note (never replaced by a guess that the next "Save" would store), and
+  saving without a choice asks for one ("Please choose what friends see of your health milestones.") and sends
+  nothing. Choosing one removes that alert and the note at once, not only at the next "Save". After a failure the
+  choice stays on the screen, and an alert says "Not saved: what was set before still counts." with the words of
+  `explain()`; choosing again does not remove that one, since it stays true until something is saved. The sentence
+  of what "off" means is the checkbox's accessible description (`aria-describedby`, the `hint` of `Checkbox`).
+- *Notifications* (`NotificationSection.tsx`; FR-NOTIF-03). Loaded with `GET /me/notification-settings`. First "Notifications
+  in this browser are not built yet. Your choices are kept for when they are." Then a checkbox for each kind, in the
+  order of the contract ("Daily check-in reminder", "Streak at risk", "Duels: invitation, start and result",
+  "Overtaken in a league", "Reactions to your entries", "Nudges from friends", "Badges"), the reminder time as a
+  select of the 96 quarter hours (the contract's steps), and the quiet hours "Quiet from" and "Quiet until" as the
+  same selects (a time set elsewhere that is not a quarter hour is added as it is). Under them "Quiet hours hold
+  back everything except the check-in reminder: it comes at the time you chose.", and with the same time twice
+  "The same time twice: no quiet hours." "Save" sends every member with `PUT /me/notification-settings` (it replaces
+  all) and says "Saved." with what the server answered; a refused time is said at its field, with "Not saved" in
+  the alert.
+- *Your data* (`DataSection.tsx`; FR-ACC-07). "Everything we store about you, as one JSON file. It holds your logs:
+  keep it somewhere safe." and "Download my data": `GET /me/export` with the signed-in API client (a plain link
+  could not carry the access token), handed to the browser as `smoke-detector-data.json` through a link to an object
+  URL, which is revoked 30 seconds after the click (some browsers start the download only after `click()` has
+  returned), or at once when the screen is left before that. The export lives only in that function: it is not kept in the state of
+  the screen, not written to storage and not logged. "Your data was downloaded as a file." after it; at the limit of
+  5 exports an hour the alert says when the next one is possible ("… in 30 minutes.").
+- *Delete account* (`DeleteSection.tsx`; FR-ACC-08), last: see "Deleting the account" below.
+
+"What friends see" and "Notifications" are loaded each by itself (`app/useSettings.ts`, with `useLoaded` in
+`app/useLoaded.ts`, which the progress screen uses too), each with "Loading" until it answers. One that cannot be
+loaded says "These settings could not be loaded." with "Try again" and shows no form: a form over settings that
+were never loaded would show defaults as if they were the user's, and saving it would overwrite them. The other
+regions stay as they are.
+
+*Where ids travel.* Nowhere: every request is for the signed-in user; the address bar stays `/settings`.
+
+**Deleting the account** (FR-ACC-08; slice 5a, with the change to the session code approved by the owner on
+2026-12-08; `app/delete-account.test.tsx`). The last region of the settings, "Delete account" ("Konto löschen"):
+what deleting means (everything stored about the user is deleted at once and cannot be restored; running duels end
+without a winner; to keep the data, download it first), the field "Your password" (`type="password"`,
+`autocomplete="current-password"`), a checkbox "I understand that my account and all my data are deleted for good."
+and the button "Delete my account". Without the password ("Enter your password.") or without the tick ("Tick the box
+to confirm.") nothing is sent, and the words are said at the field and the box. Then `DELETE /me` with
+`{password}`, exactly as typed, through the API bound to the account; the button is disabled while it is on its way.
+
+- *204:* the device forgets what it kept for the account, in every case (its keys in `localStorage` through
+  `forgetAccountOnDevice`, and its logbook: `services.removeLogbook`, see below; a database that cannot be deleted
+  stops nothing). Then the session ends with `Session.end()`, **but only when it is still this account's**:
+  `session.userId()` is the deleted account's id, or `null` (whose it is cannot be told). All tabs share one refresh
+  cookie, so somebody else may have logged in in another tab while the deletion was on its way, and this tab's token
+  is theirs now. Their session is not ended: the account gate sees the other user and builds the signed-in area anew
+  for them, and no word about the deletion is shown or left for a later login screen (it is not their account).
+  When the session ends, the word for the login is taken first, in the account's language ("Your account and
+  everything stored about you is deleted."); the guard of the signed-in area then leads to the login, which shows the
+  word in a status region, in the language the deletion was asked in (`lang` on it), while the login itself speaks the
+  browser's language again: the account's language is gone with the account. The region is in the page empty first,
+  and the word is put into it a moment after the login screen appeared (an effect, in a later task): several screen
+  readers pass over a live region that arrives already filled. The word is handed over in memory
+  (`LoginNoteContext`, held by the shell), not in the address or the history, so a reload does not say it again.
+- *401 `invalid_credentials`:* "That is not your password. Nothing was deleted." The tick stays, the user stays signed
+  in. A wrong password is no expired session: the API layer renews the token only for `unauthorized`, so nothing is
+  asked again and nothing is sent twice.
+- *429:* "Too many attempts. Nothing was deleted. Try again in N minutes." with the wait the server sends
+  (`Retry-After`, in whole minutes rounded up, as `minutesToWait` elsewhere; "1 minute" in the singular). Without the
+  header: "Too many attempts. Nothing was deleted. Try again a little later." The limit may be the one on wrong
+  passwords (§4.5) or another one, so the words do not name a reason.
+- *500 with the server's own problem document:* "The server could not delete the account. Nothing was deleted. Try
+  again later." The server rolls the deletion back as one transaction when it fails.
+- *No answer, 502, 503, 504, or a 500 that is not the server's problem document* (the HTML page of a proxy or of the
+  hosting): "No answer from the server. Your account may or may not be deleted. Load the page again to find out." A
+  proxy that gave up waiting knows nothing of what the server did meanwhile. Nothing is forgotten on a guess: the
+  session and the device stay as they are.
+- After every answer, and without one, the password field is emptied.
+
+*Removing the logbook* (`services.removeLogbook`). From its first step on, the services open nothing of that account
+again in this page: `logbookFor` of the deleted account rejects with `LogbookUnavailable` (which the dashboard's sync
+and `logOutHere` already take as "no logbook"), so neither a sync of the dashboard nor the background sync can make
+the database again after it was deleted. Then the logbook this page has open is emptied and closed, and the database
+is deleted with `indexedDB.deleteDatabase`. Every connection of the logbook closes itself when another connection
+wants to delete or upgrade its database (`openLogbookDatabase`, idb's `blocking`): another tab of the app that holds
+the deleted account's logbook open lets it go at once, and the deletion is not held up. A logbook on a closed
+connection fails each call with a rejection (the browser's `InvalidStateError`): a sync then fails as a sync can
+(the dashboard says nothing and tries again at the next trigger), never with a crash. The services forget a
+connection that let itself go, so the next `logbookFor` of a live account (the database was upgraded by a newer
+version of the app in another tab) opens a fresh connection instead of reusing the closed one.
+
+*`Session.end()`.* The server has ended every session of the account already, so there is nothing to log out of:
+`end()` sends nothing, forgets the token at once, sets `signedOut`, tells the listeners and raises the generation, so
+that an answer on its way (a refresh) cannot sign anybody in again. It leaves no "logout owed" flag (and clears one
+from before): an owed logout would be sent at every start, and the start would never ask for a token again. The
+reset page uses it too: a password reset in a tab that was signed in ends the session there at once, instead of
+asking for a new token to find out (an answer that never came left the tab looking signed in with a token the server
+refuses).
+
+*The password* lives in the field only. The field is not controlled by React (so the password is not mirrored into
+the page as an attribute); it is read when the form is sent and emptied after every answer. It is never written to
+the state of the screen, to storage, to the address, to a log or to the console.
+
+*Known limits.*
+
+- Other tabs of the account are not told: they notice at their next request (refused, the renewal refused too,
+  signed out). Their keys in `localStorage` are gone already, and their connection to the logbook closes itself when
+  the deletion asks. A tab that still runs a version of the app from before this rule (its connection does not
+  close itself) holds the database: the deletion waits for it, and when the deleting tab closes first the browser
+  gives the deletion up, so that database stays on the device. (Changed after the audit of 2026-12-09: before, this
+  said the browser deletes it once that tab closes it, which is not so, and no connection let go.)
+- Another tab of the deleted account can put a logbook back on the device (second audit of 2026-12-09). Its
+  connection lets go, but the tab does not know yet that the account is gone: a log made there before its next
+  request opens a new logbook for the account and stores the log in it. The request that follows is refused, the
+  session ends by itself, and a session that ends by itself does not clean the device (the limit under "Logout").
+  That database, with the logs made in that moment, stays until the browser's data is cleared. The price of the
+  alternative was worse: without letting go, the other tab kept the whole logbook on the device.
+- A logbook connection that closes itself while its tab is at work makes that one step fail: a check-in or a log in
+  the same instant is answered with an error and works at the next try; a sync is sent again. Nothing is lost
+  silently, but the message can be the one for a browser that keeps no data.
+- (Changed after the audit of 2026-12-09.) Before, every 5xx said "Nothing was deleted", which a proxy's 502, 503 or
+  504 cannot know, and a 429 named "wrong passwords" and a fixed quarter of an hour, whatever the server sent.
+- An answer that never came leaves it open whether the account exists. Loading the page again finds out: the
+  restore of the session is refused when the account is gone.
+- A reset of the password in a tab that is signed in with another account than the one of the link ends that
+  session here as well; the next login brings it back.
+
+**Not built yet** (slice 5a): Web Push in this browser (the subscription, `POST /devices`, and the browser's
+permission); the screen shows no button for it. Avatar artwork.
+
+**Logging out with logs waiting** (NFR-03). "Log out" on the dashboard first tries to send what waits. If
+something still waits it asks ("Log out anyway?", a modal `alertdialog`, the focus on "Stay logged in"). Logging out
+empties the logbook of the account on this device (`logbook.clear()`) and forgets what the app keeps for the
+account in `localStorage`, the product logged last and the badges shown (`forgetAccountOnDevice` in
+`app/deviceMemory.ts`), before `session.logOut()`. "Log out" on the onboarding does the same through the same
+function (`logOutHere` in `app/deviceMemory.ts`): an account whose plan is gone may have logged before. A logbook
+that cannot be opened does not stop either logout.
+
+**Changed after the audits of 2026-12-09** (`app/copilot-findings.test.tsx`).
+
+- The onboarding saves the plan (`PUT /me/plan`) through the API bound to its account (`services.apiFor(me.id)`),
+  so a plan never goes out with the token of somebody who logged in in another tab meanwhile. The account gate's
+  `GET /me` stays unbound on purpose: it asks whose the session is. The screens before signing in (login, register,
+  password, confirmation) have no account to bind to.
+- "Log out" on the onboarding empties the logbook too (above).
+- Every `<ul>` and `<ol>` says `role="list"`: Safari with VoiceOver drops a list (and its number of entries) when its
+  markers are styled away, and every list of the app is styled.
+- An address with a slash at its end (`/feed/`) marks the same entry of the main menu as without it.
+
+**Changed after the audits of 2026-12-02.**
+
+1. *Another account in the same browser* (NFR-03). All tabs share the refresh cookie, so after somebody else logs in
+   in another tab, this tab's next access token is theirs. `Session.userId()` says whose the token is (the JWT's
+   `sub`, decoded without a check; `null` when it cannot be read, which changes nothing) and `onUserChange` tells
+   when that changes. The account gate then loads `GET /me` again and builds the whole signed-in area anew for that
+   account (keyed by its id: its logbook, its last product). Every request of an account's dashboard, days, check-in,
+   logbook and screens (and its plan, since 2026-12-09) goes through an API bound to that account (`services.apiFor(userId)`), which refuses to send with
+   another user's token, also after a renewal in the middle of a sync: the logs stay in that account's outbox and go
+   out when it is signed in again.
+2. *A browser that keeps no data* (IndexedDB cannot be opened, e.g. some private windows). A log says "This browser
+   does not let the app keep your logs. Is it in private mode?" in an alert and is not counted. The dashboard asks
+   for the logbook at each use instead of keeping a rejected one. An error of the logbook does not stop a logout
+   (nothing waits in a logbook that cannot be opened).
+3. *Check-in answers.* `day_in_future` and `day_before_start` say "This day cannot be checked in."; `plan_required`
+   leads to the onboarding; an earlier day that answers `day_finalized` leaves "Still open".
+4. *Refused logs* with a reason this version does not know are said with the general words (`rejection.unknown`).
+5. *Accessibility* (NFR-09). The count ("3 of 5") is one polite, atomic live region inside "Today's count", the same
+   element across changes. Escape closes the product list and gives the focus back to "Something else"; after a
+   product is chosen and after "Undo" the big "+1" button has the focus. The question before logging out is a modal
+   for the keyboard: Tab and Shift+Tab stay inside, Escape closes it from anywhere in it, and the focus goes back
+   to "Log out". The log buttons are disabled while a logout is under way.
+6. *Slice 1.* On the reset page and on the confirmation page a 422 on the field `token` and a 400
+   `malformed_json`/`bad_request` are handled like `invalid_token` (`isDeadLink` in `problems.ts`): the link does
+   not work, with the way to a new one and no form to try again. After "new password set" and after "link sent" the
+   focus is on the heading (`Page`'s `view`). The alert for a link without a token, the shell's "cannot start" and
+   the account gate's alert do not take the focus. On the login and the confirmation page a submit stopped by a
+   field check clears the alert of the try before.
+7. *The friends and duels screens* (the audit of slices 3a and 3b, `app/friends.audit.test.tsx` and
+   `app/duels.test.tsx`).
+   - *An invite link that could not be sent* (FR-FRND-01; no connection, a 5xx, too many requests, the account
+     guard, and also a definite refusal such as `invite_not_found`) keeps its code: the address no longer has it and
+     a reload cannot bring it back, so the screen puts it into the field "Invite code of a friend", where "Send the
+     request" sends it again; after a success the field is empty. The friends screen holds what is in the field.
+   - *A code* loses every space and dash in it (also the typographic dashes), not only at its ends, and is put in
+     capitals: in the field and in the hash of a link (`normalizeCode` in `app/invite.ts`).
+   - *A held invite code is dropped* when the user of the session changes from somebody to nobody (a log out) or to
+     somebody else, so that it is never sent for another account (`InviteLinkGate`, through `onUserChange`). Once
+     the friends screen took it, it goes with that screen, which the account gate builds anew for another account.
+   - *One request at a time, for the whole screen* (NFR-09). The friends screen and the duels screen each have one
+     lane: while an action is on its way (with the load of the lists it asks for, which is awaited in the lane),
+     every other action button of the screen is disabled, also the buttons that open a question (a question
+     answered while something else runs would close and do nothing) and "Try again". Friends: accept, decline,
+     take back, remove, block, unblock, a new code, sending a code. Duels: accept, decline, take back, challenge.
+     "Show the days" is a read and not part of the lane. So a load started by one action cannot be thrown away by
+     the next one. In `useFriends`/`useDuels` a change made while a load is on its way still keeps that load's
+     lists from being shown, but the load is no longer counted as never answered: when it succeeds, the alert
+     "could not load" goes away.
+   - *Focus* (NFR-09). A button that is disabled while busy cannot take the focus, so it gets it after the
+     re-render that enables it again (`useFocusWhenFree` in `app/hooks.ts`): "Get a new code" after the new code
+     came, "Show the days" after the days loaded, "Challenge" after a challenge. A refusal leaves the focus on its
+     alert.
+   - *The modal question* (`ui/Question.tsx`, also the logout question). It is rendered at the end of
+     `document.body` (a portal); while it is open every other child of the body (the app's root) is `inert`, and
+     that is undone when it closes, also when it goes away with the screen. The document listens to the keyboard
+     while it is open: Escape gives the safe answer and Tab stays inside wherever the focus is, also after a click
+     beside it. After the safe answer or Escape the question itself gives the focus back to the button that asked
+     (`returnTo`), once the page is not inert any more.
+   - *The days of a duel*: the day number is a row header (`<th scope="row">`).
+   - *Words.* What is written on a button is part of its accessible name: German "Tage zeigen" is named "Tage
+     zeigen: Duell mit <name>" (the other verb-only buttons of both screens, in both languages, already contained
+     their words). Removing a friend says "<name> gets no message about it." ("<name> bekommt darüber keine
+     Nachricht."), not "is not told", because the friend can see a running duel end; the block question is as it
+     was. The duels screen has words for `plan_required` ("Set up your plan first: a duel needs it.").
+
+**Known limits** (accepted after the audits; not built):
+
+- After a restart with logs that were not sent and a sync that fails, the count does not include them; the line
+  "N logs waiting to be sent" shows them.
+- A tab left open over midnight shows the day before until it comes to the front again or a log is sent.
+- A dashboard answer and a sync answer that cross can show one too many for a moment, until the next answer.
+- "Undo" has no time limit. An undo of a log whose day became final meanwhile is refused by the server and said as
+  "A log was not counted".
+- Two tabs of one account can show a count that is short until the next reload (each tab adds only its own logs
+  on top of the server's day).
+- An invite link with anything between `/invite` and `#` (such as `/invite/#<code>`) is not recognised: the app
+  shows "not found" and the code stays in the address.
+- An open table of the days of a duel is not loaded again when the duels are.
+- A stale answer to "Show the days" (`duel_not_found`) loads the duels again only when no change of the screen is on
+  its way.
+- Only a logout started in this tab (on the dashboard or the onboarding), or deleting the account in this tab,
+  forgets the account's keys in `localStorage` (the product logged last, the badges shown) and empties its logbook. A session that ends by itself
+  (a refused renewal) or a logout in another tab leaves them on the device until the next logout of that account
+  in this browser. Cleaning up there would need a change to the session module (`core/session`), which is not made.
+
+**First run against the real server (3 December 2026).** The web client was used against the real API for the first
+time. Fixed after it: a past league that is not final was called "still running"; a running duel did not say when it
+starts; the progress screen did not say when a badge comes; `index.html` had no icon link, so browsers asked for
+`/favicon.ico`. Found and left as they are:
+
+- The XP of the week count final days only, so they can show 0 while the dashboard already shows provisional XP.
+- The friends screen does not load again by itself when a friend request arrives.
+- Logging out is offered on the dashboard only (and in the onboarding), not on the other screens.
+- The local development stack answers the consent versions as `dev`, while the client is built for `draft-2`, so a
+  local registration offers "Load the page again" unless the versions are set when the API is started. That is a
+  setting of the local stack, not changed here.
+
+**Not built yet** (slice 2): back-dating a log, a list of today's logs to delete older ones (only the last log of
+the visit can be undone), `lastSessionBefore` in the onboarding, and changing the plan.
+
+Confirming the address answers with a session, like a login. The core's `Session` has a method for it
+(`verifyEmail`), which adopts the answer the way `logIn` does. A refresh after the confirmation would not
+do: a logout still owed to the server would end the new session.
+
+**Where things live** (`web/src/`):
+
+| Folder | What |
+|---|---|
+| `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main menu (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), of the duels screen (`useDuels.ts`) and of the feed screen (`useFeed.ts`) and of the progress screen (`useProgress.ts`) and of the settings screen (`useSettings.ts`), a region's own load (`useLoaded.ts`), the badges and milestones this version knows (`achievements.ts`), the badges shown on this device (`shownBadges.ts`), what is forgotten of an account at logout (`deviceMemory.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
+| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/`, of the feed screen in `screens/feed/`, of the progress screen in `screens/progress/`, of the settings screen in `screens/settings/` |
+| `ui/` | Small shared pieces: page frame, text field, checkbox, radios and select, button, alert and status notices, the modal question, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
+| `i18n/` | The words in German and English (`de.ts`, `en.ts`), with the same keys (the compiler checks), i18next |
+
+**Rules for every screen.**
+
+- **Words from the app, never from the server.** Errors are turned into words in one place
+  (`app/problems.ts`): by status, `type` and the `code` of each field, never by `title`, `message` or
+  `detail`. A field error is shown at its field. A wait (`rate_limited`) is said in whole minutes, rounded
+  up from `Retry-After`.
+- **Mail links** (NFR-05; the contract's note "Mail links"). The shell (`LinkTokenGate` in `AppShell.tsx`)
+  reads `token` from the address and replaces the address without it (a history replace, not a push) before
+  it renders anything that could send a request, and whether or not the start of the session then succeeds.
+  It keeps the token in memory for the page it came with, so a second try after a wrong password sends it
+  again. `index.html` sets `<meta name="referrer" content="no-referrer">`, so no request of the app names the
+  page it came from. What this protects: the token is not in the history (the back button does not bring it
+  back), not in the address bar for a screenshot or for what the browser offers to complete, and not in a
+  referrer. What it does not: the request that loaded the page reached the server with the token in its URL
+  (the web server's access log can hold it), and a reload of the cleaned page has no token any more, so the
+  user has to open the link from the mail again.
+- **Mails** (the contract's notes "Mails take a minute or two" and "Mail limits"). A 202 means a mail is
+  queued, never that it was sent: the screens say "… is on its way. It can take a minute or two." The answer
+  never says whether an address has an account, so neither do the words. Sending again is never the first
+  thing offered about an empty inbox: it is behind "Nothing arrived?", which first says to look in the spam
+  folder and what a new link costs (every new link makes the earlier one stop working, and only a few mails
+  go out per hour). On "Reset your password" that leads back to the form with the address kept, and also
+  offers the confirmation link (a registration that is not confirmed yet gets no reset mail).
+- **Login limits** (the contract's note "Login limits"). A 429 with a wait of up to 15 minutes means this
+  device tried too often: the message says how long to wait, nothing else. A longer wait comes from the limit
+  per address over all devices, which locks the owner out too: then the message offers "Set a new password"
+  (a reset clears that count).
+- **No request to another origin.** No fonts, scripts or images from elsewhere (GDPR). The font is a
+  rounded system stack (`ui-rounded`, "SF Pro Rounded", "Nunito" if installed, `system-ui`, …).
+- **One request at a time.** While a request is on its way its button is disabled; a second click sends
+  nothing. On the friends and the duels screen this holds for the whole screen: one lane, every other action
+  disabled meanwhile. Passwords are sent exactly as typed.
+- **Accessibility** (NFR-09). One `h1` per screen. The document title is "<heading> · Smoke Detector". The
+  `h1` takes the focus when the screen opens, also after a change of the route, unless something in the
+  screen took it already. Every field has a label; its hint and its error are tied to it with
+  `aria-describedby`, and an error sets `aria-invalid`. Errors are `role="alert"`. A problem that belongs
+  to no field moves the focus to its alert (the button that sent the request was disabled meanwhile and lost
+  the focus); a problem of a field moves it to the first invalid field. An alert about something that failed
+  to load, not about something the user did, leaves the focus at the heading. A neutral notice that appears
+  after something the user did is a live region that is in the page from the start, empty, and is filled
+  later (`LiveStatus`): several screen readers miss a `role="status"` that arrives already filled. Fields
+  carry `autocomplete` and `required`. Forms have `noValidate`, so the browser's own messages do not hide
+  the app's. Focus rings are visible. Buttons, links of the navigation and fields are at least 44 px high
+  (48 px used). A checkbox itself is 24 px; its label belongs to it, so the whole row of at least 44 px
+  ticks it. Animations stop under `prefers-reduced-motion`. The layout is one phone-width column.
+- **Colours** (BRAND.md; WCAG 1.4.3 and 1.4.11, checked by `ui/tokens.test.ts` from `tokens.css` in both
+  modes). Every colour is a token in `tokens.css`; `ui.css` has none of its own. Text has at least 4.5:1
+  against its background. The edge of a field (`--line`), the focus ring (`--focus`) and the mark of a field
+  with a problem (`--problem`) have at least 3:1 against `--surface` and `--cloud`. Where a brand colour is
+  too weak for that, the token keeps its hue and only its lightness moves, as little as reaches the number:
+
+  | Token | Light | Dark | From |
+  |---|---|---|---|
+  | `--line` | `#82929d` (3.2:1 / 3.1:1) | `#606f78` (3.1:1 / 3.4:1) | `--neutral-over`, a little darker in both modes (it was `#c9d6d2` and `#2c4149`, 1.4:1 to 1.7:1) |
+  | `--focus` | `#1c97dc` (3.2:1 / 3.1:1) | `--sky` as it is (8.2:1 / 9.2:1) | `--sky`, darker in light mode (`#3ba9e6` is 2.5:1) |
+  | `--problem` | `#64747f` (4.8:1 / 4.6:1) | `--neutral-over` as it is (4.47:1 / 5.0:1) | `--neutral-over`, darker in light mode, so it stands out from `--line` |
+
+  (Ratios against `--surface` / `--cloud`.) White text on `--air` is only 3.3:1, so in light mode filled
+  buttons and links use `--air-deep` (5.3:1 and 5.1:1).
+- **Never red** (BRAND.md). A problem is drawn in `--problem`, a neutral grey, with a dashed edge and words
+  under the field.
+
+**The registration and the consent texts** (FR-ACC-02, LEG-03). The page asks `GET /legal/consents` first.
+When the versions in force differ from the ones of this build (`CONSENT_TEXT_VERSIONS` in
+`app/consents.ts`), or the registration answers `outdated_version`, the page offers "Load the page again"
+instead of the form. None of the three boxes is ticked for the user. Each consent is sent with the version
+of its text. The registration also sends the language of the app as `locale` and the browser's time zone.
+
+**Open points.**
+
+- **The consent texts are drafts** (version `draft-2` for all three; `draft-2` made the Art. 9 text name
+  everything friends see per FR-FRND-03: XP, and health milestones as far as the user's own setting allows).
+  They were written for the build and must be reviewed by the owner and a lawyer before any release. The
+  privacy policy cannot be linked until the legal pages exist (step 11); until then the page says that it
+  will be linked there. A change of wording needs a new version in `app/consents.ts`, in both languages, and
+  on the server (`consents` in the server's settings): until the server has `draft-2` in force, the
+  registration offers "Load the page again" instead of the form. `app/consents.test.ts` holds a fingerprint
+  of each text, so a wording cannot change without its version.
+- **No Content Security Policy yet.** There is no `.htaccess` for the web app yet; a CSP (and a
+  `Referrer-Policy: no-referrer` header next to the meta element) belongs there.
+- **The avatar** is a fixed preset (`avatar-01`) at registration; the settings screen lets the user choose another
+  of the 12 presets, which have no artwork yet (they are offered by number).
+- **Nunito is not self-hosted.** `BRAND.md` names Nunito from Google Fonts; loading it from there is a
+  request to another origin. Self-hosting the font files is open; until then the system's rounded font is
+  used.
+- **No artwork for Dex.** `ui/DexPlaceholder.tsx` stands in for the mascot until the artwork and its moods
+  exist.
+
+### 6.3 Web client: opening offline and installing
+
+Slice 5b of step 8 (FR-LOG-02, NFR-03). The outbox (§6.1) lets the app log without a connection; a service
+worker lets the page itself open without one, and a web app manifest makes the app installable. The worker is
+written by hand (no Workbox) and stays small. Plain TypeScript in `web/src/pwa/`:
+
+| Module | What it does |
+|---|---|
+| `strategy.ts` | Which requests the worker answers: `routeOf(request, scope, files)` is `shell` (a page), `file` (a file of this version), `earlier` (a built file below `assets/` this version does not have, asked for by a page of an earlier version) or `network` (left to the browser). The cache of a version is `cacheNameOf(version)` |
+| `worker.ts` | `install`, `activate` and `answer`, with the scope, the version, the list of files, `fetch`, the caches and the worker's memory (`newMemory()`: what it remembers between requests while it runs) passed in (`WorkerWorld`), so they are tested under Vitest |
+| `sw/sw.ts` | The glue: the browser's `install`, `activate` and `fetch` events call `worker.ts` with the real caches and `fetch`, and one memory made when the script starts. Anything thrown or rejected while answering, and anything left unanswered, falls back to the browser's own `fetch(event.request)`; keeping a page or filling the cache again is handed to `event.waitUntil` and does not hold back the answer. The worker's own fetches use `cache: 'no-cache'` and the browser's default credentials (same-origin, so a staging host behind HTTP basic auth answers them). A failed install writes one `console.warn` with the error's message. It has its own `tsconfig.json` (the types of a worker, not of a page); `npm run typecheck` checks both |
+| `build.ts`, `plugin.ts` | A Vite plugin (build only) bundles `sw/sw.ts` into one classic script and writes `sw.js` at the root of `dist/`, with the list of the build's files in front of it (`precacheOf`: everything except source maps, `sw.js` and names beginning with a dot such as `.htaccess`) and the version (`versionOf`: a hash of the worker's code and of every file's name and bytes, as written to `dist/`). The same build gives a byte-identical `sw.js`. The plugin fails the build if `dist/assets/` has more than one `.js` file (see "How a version replaces another") |
+| `register.ts` | Registers `sw.js` from `main.tsx`: only in a production build, only when the browser has service workers, after the page has loaded, with `updateViaCache: 'none'`. When the app comes back to the front it asks the browser to look for a new `sw.js` (`registration.update()`), at most once an hour after the last check that succeeded (a failed check does not count; a clock that went backwards means "ask now"). Failures are silent (the app works as before, only not offline). The dev server and the tests have no worker |
+
+**What is kept.** Only the files of the build: everything Vite writes to `dist/` except source maps, `sw.js` and
+names beginning with a dot (today `index.html`, `assets/`, the manifest and the icons), in one cache per version
+(`smoke-detector-app-<version>`). The cache of the version before is kept for one generation (see "How a
+version replaces another"). The cache is a favour, never a condition: a cache that cannot be
+read counts as empty, and one that cannot be written (the storage is full) changes nothing for the answer.
+
+- Installing fetches every file of the list and checks every answer: a failure status, a redirect, an HTML
+  answer where a script, a style sheet, the manifest or an image belongs (a server that answers a missing file
+  with the app's page), or an `index.html` that is not **this build's page** fails the install. This build's
+  page is a positive check: an HTML success, not redirected, that names at least one script of this version's
+  list and no built file (below `assets/`) that is not in it. Everything is checked before anything is kept,
+  and `index.html` is kept last; if keeping fails half way, the version's cache is removed again. A failed
+  install leaves the running version in charge; the browser tries again at its next update check.
+- A file of the app is answered from the cache, and from the network if the cache lost it or cannot be read.
+- A built file below `assets/` that this version does not have (`earlier`: not a navigation, no query) is
+  answered from the kept caches of earlier versions of this app; if none has it, the browser asks the network.
+  Built files carry a hash of their content in their name, so a file kept under that name is that file,
+  whichever version kept it. A page is never answered from an earlier version's cache.
+- A page (a navigation) is answered with the app's `index.html`, never with its own address. With a connection:
+  this build's page from the network is shown and replaces the kept one, but only when every other file of the
+  version is kept too: a kept page does not prove that its files are (the browser may lose single files). The
+  worker looks for each file of the list in the cache; a file that cannot be read counts as missing. If any is
+  missing (the browser threw the cache away, it was never filled, or it lost single files), the missing files
+  are fetched and kept again, with the page last; if that fails, the new page is not kept. A cache that was
+  being filled from nothing is removed again when keeping fails half way; a cache that only lacked some files
+  keeps the files it holds and its kept page (they are this version's and work offline), plus any missing file
+  that was kept before the failure. (Changed after the audit of 2026-12-09: a failed try to add one lost file
+  threw the whole cache away.) The page is answered from
+  the network meanwhile. There is one such fill at a time, shared by every page that asks meanwhile, and after
+  a fill that failed the worker does not try again until it is started anew (the browser stops an idle worker),
+  so a bad deploy or a full device does not fetch the app at every navigation. (Changed after the audit of
+  2026-12-09: before, a kept page was taken for a whole cache.) **A page is never kept without its files.** The page of another build (it names built files
+  this version does not have) gives the kept page, whose files are all on the device. A server error gives the
+  kept page. Any other success (a maintenance page, a hotel portal) is shown as without a worker and never kept.
+  Without a connection the kept page is shown.
+- A navigation to an address whose last segment has a file ending and is not a file of the app (`sw.js`,
+  `robots.txt`) goes to the network: it is a file of the server, not a page of the app. A dot in a folder name
+  does not count.
+- Without a connection and with nothing kept, a page fails as it would without a worker.
+
+What the device has is not always a whole app: when the browser evicts the cache, or storage is full, the
+device may hold some files of a version, or none. It never holds a page without the files that page names.
+
+**What is never kept or answered.** Anything of the API (every request below `api/` of the scope, also a
+navigation to it): personal data stays between the browser and the server. Requests other than `GET`. Other
+sites. The address of a page: a mail link carries a token in it, so it is never a cache key and is never sent
+anywhere it would not go without a worker (the network is asked for `index.html` instead). `sw.js` itself.
+
+**Below a folder.** The worker takes its scope from the registration, and every file is named relative to
+it; the registration uses Vite's `base` (`import.meta.env.BASE_URL`). The manifest's `start_url` and `scope`
+are `.`.
+
+**How a version replaces another.** Any change to a file of the build or to the worker's code gives another
+version and a `sw.js` that differs. The browser installs it into a cache of its own. As soon as the install is
+complete the new version takes over (`skipWaiting()`, then `clients.claim()`): the next navigation of every
+open page is answered by it. Taking over at once (instead of waiting until no page of the app is open) is a
+decision: a waiting version cannot repair a running one that is broken, and an installed app is rarely closed
+completely.
+
+A page that is already open, or is still loading, keeps running the version it loaded until its next
+navigation or reload; nothing reloads it. Such a page may still ask for a built file of its version after the
+server has moved on. So activating **keeps the version before for one generation**: it removes the caches of
+this app except its own and the one made last before it (the browser lists caches in the order they were made),
+and leaves caches of anybody else alone. A cache of this app made after its own (a newer version installing
+right now) is left alone too. A built file of the version before is answered from the kept cache (`earlier`).
+
+The plugin fails the build if `dist/assets/` ever has more than one `.js` file. What this guard guarantees: a
+running page has all of its code and never needs code of its version from the server or a cache again. What
+it does not: a second style sheet, an image or a font from `assets/` loaded later is served from the kept
+earlier cache, which holds only one generation back and only while the browser has not thrown it away (after
+two deploys during one open page, or an evicted cache, it gets the server's 404). A changed file in `public/`
+without a hash in its name (an icon, the manifest) is answered with the new version's file. Whoever adds a
+script loaded later (a dynamic `import()`, a split chunk) must change this rule first.
+
+**How a device gets out of a bad state.**
+
+- *Storage full:* keeping fails, answering does not; pages and files come from the network. An install that
+  cannot keep its files fails and the running version stays. A cache that only lacked some files and cannot
+  take them keeps what it has.
+- *Cache thrown away by the browser, or single files lost:* files come from the network; the next page with a
+  connection fetches and keeps the missing files again.
+- *A broken deploy* (missing files, a page answered where a file should be, a maintenance page): the new
+  version's install fails, the running version stays and keeps showing its own page. Once the deploy is
+  repaired, the next update check (a navigation, or the app coming back to the front, at most once an hour)
+  installs the repaired version, which takes over at once.
+- *A broken worker:* anything thrown while answering falls back to the browser's own `fetch`. A fixed `sw.js`
+  is fetched past the HTTP cache (`updateViaCache: 'none'`) and takes over as soon as it is installed. As a
+  last resort, a `sw.js` that only unregisters itself can be deployed.
+- *A broken version* (one that installs but does not work): an open page stays broken until the next version
+  is installed and the page is opened once more (a navigation or a reload). Nothing reloads a page by itself.
+
+**Known limits.**
+
+- An install that fails for everybody (a deploy that breaks installing) is silent apart from one
+  `console.warn` in the browser's tools with the error's message; the running version stays in charge and
+  nothing tells the user or the server.
+- The glue (`sw/sw.ts`) and the registration (`register.ts`) have no automated test; they were checked by
+  hand in headless Chromium (install, a second build taking over an open page, a page of the first build
+  fetching its script after the server no longer has it, opening with the server stopped).
+
+**Installing.** `web/public/manifest.webmanifest` (name "Smoke Detector", short name "Smoke Detect",
+`display: standalone`, the brand's `--air` as the theme colour, `--cloud` as background) and two icons,
+192 and 512 pixels. The icons are **placeholders** (a light circle on the brand's green) until the artwork of
+Dex exists (`BRAND.md`, "App icon"). `index.html` links the manifest and names two theme colours, `--air` of
+light and of dark mode, one per colour scheme.
+
+**For deployment** (settings of the web server, not part of this change):
+
+- A missing file must be answered with **404**, never with the app's page (no "fallback to `index.html`" for
+  addresses with a file ending). A page where a file belongs makes every install fail.
+- `index.html` must not be redirected (for example to `/`): a redirected answer is never kept.
+- `sw.js` and `index.html` must not be cached for long by the server or a proxy (`Cache-Control: no-cache` for
+  both). The files in `assets/` can be cached for a long time; their names change with their content. The
+  registration already asks the browser not to use its HTTP cache for `sw.js`.
+
+**Not built yet.**
+
+- A hint "an update is available", or an automatic reload, to take a new version at once (today an open page
+  gets the new version at its next navigation or reload).
+- Starting the app without a connection: opening offline loads the app, but the shell restores the session
+  from the server first (§6.2, "The shell"); without a connection it says so and offers "Try again". Logging
+  after a start without a connection needs the shell to start from what the device knows.
+- Web Push in the browser (the worker has no `push` handler yet).
+- Artwork for the icons (see above), and an `apple-touch-icon`.
 
 ---
 

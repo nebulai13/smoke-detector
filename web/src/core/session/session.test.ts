@@ -130,6 +130,50 @@ describe('session', () => {
     expect(session.accessToken()).toBeNull();
   });
 
+  it('FR-ACC-03: confirming the e-mail address signs the user in with the session of the answer', async () => {
+    let body: unknown;
+    server.use(
+      http.post(`${BASE}/auth/verify-email`, async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(SESSION);
+      }),
+    );
+    const session = createSession({ baseUrl: BASE });
+    const statuses: string[] = [];
+    session.onChange((status) => statuses.push(status));
+
+    await session.verifyEmail({ token: 'the-token-of-the-link', password: ' correct horse ' });
+
+    // The password as it was typed, no device label that was not given, the refresh token as a cookie.
+    expect(body).toEqual({ token: 'the-token-of-the-link', password: ' correct horse ', refreshIn: 'cookie' });
+    expect(session.status()).toBe('signedIn');
+    expect(session.accessToken()).toBe('access-1');
+    expect(statuses).toEqual(['signedIn']);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('FR-ACC-03: a confirmation the server refuses is passed on as its problem, and nobody is signed in', async () => {
+    server.use(http.post(`${BASE}/auth/verify-email`, () => problem(401, 'invalid_credentials')));
+    const session = createSession({ baseUrl: BASE });
+
+    await expect(session.verifyEmail({ token: 'the-token-of-the-link', password: 'a wrong one' })).rejects.toMatchObject({ status: 401, type: 'invalid_credentials' });
+
+    expect(session.status()).not.toBe('signedIn');
+    expect(session.accessToken()).toBeNull();
+  });
+
+  it('FR-ACC-03: a confirmation takes the place of a logout that was still to be delivered, like a login', async () => {
+    localStorage.setItem(LOGOUT_OWED_KEY, '1');
+    server.use(http.post(`${BASE}/auth/verify-email`, () => HttpResponse.json(SESSION)));
+    const session = createSession({ baseUrl: BASE });
+
+    await session.verifyEmail({ token: 'the-token-of-the-link', password: 'correct horse battery' });
+
+    // The answer replaced the cookie the logout was owed for.
+    expect(session.status()).toBe('signedIn');
+    expect(localStorage.getItem(LOGOUT_OWED_KEY)).toBeNull();
+  });
+
   it('NFR-05: a refresh replaces the access token', async () => {
     const tokens = ['access-1', 'access-2'];
     server.use(http.post(`${BASE}/auth/refresh`, () => HttpResponse.json({ ...SESSION, accessToken: tokens.shift() })));
@@ -409,5 +453,75 @@ describe('session', () => {
     await expect(session.restore()).rejects.toBeInstanceOf(NetworkError);
 
     expect(session.status()).toBe('unknown');
+  });
+  describe('a session that is over on the server (the account was deleted, FR-ACC-08)', () => {
+    it('end() forgets the token at once, tells the listeners, and sends nothing', async () => {
+      server.use(http.post(`${BASE}/auth/login`, () => HttpResponse.json(SESSION)));
+      const recorded = recordingFetch();
+      const session = createSession({ baseUrl: BASE, fetch: recorded.fetch });
+      await session.logIn({ email: 'anna@example.org', password: 'pw' });
+      const seen: string[] = [];
+      session.onChange((status) => seen.push(status));
+      const before = session.generation();
+
+      session.end();
+
+      expect(session.status()).toBe('signedOut');
+      expect(session.accessToken()).toBeNull();
+      expect(session.userId()).toBeNull();
+      expect(seen).toEqual(['signedOut']);
+      // No logout: the server has no session left to end. And none is owed, or the next start would
+      // send one for ever and never ask for a token again.
+      expect(recorded.sent.map((request) => request.path)).toEqual(['/api/v1/auth/login']);
+      expect(localStorage.getItem(LOGOUT_OWED_KEY)).toBeNull();
+      // What was sent before belongs to the session that is over.
+      expect(session.generation()).not.toBe(before);
+    });
+
+    it('a new token that arrives after end() does not sign anybody in again', async () => {
+      let release: () => void = () => undefined;
+      let asked = false;
+      server.use(
+        http.post(`${BASE}/auth/login`, () => HttpResponse.json(SESSION)),
+        http.post(`${BASE}/auth/refresh`, async () => {
+          asked = true;
+          await new Promise<void>((resolve) => (release = resolve));
+
+          return HttpResponse.json({ ...SESSION, accessToken: 'access-2' });
+        }),
+      );
+      const session = createSession({ baseUrl: BASE });
+      await session.logIn({ email: 'anna@example.org', password: 'pw' });
+      const refreshing = session.refresh();
+      await vi.waitFor(() => {
+        expect(asked).toBe(true);
+      });
+
+      session.end();
+      release();
+      await refreshing.catch(() => undefined);
+
+      expect(session.status()).toBe('signedOut');
+      expect(session.accessToken()).toBeNull();
+    });
+
+    it('after end() the next start asks the server as usual', async () => {
+      let refreshes = 0;
+      server.use(
+        http.post(`${BASE}/auth/login`, () => HttpResponse.json(SESSION)),
+        http.post(`${BASE}/auth/refresh`, () => {
+          refreshes += 1;
+
+          return problem(401, 'unauthorized');
+        }),
+      );
+      const session = createSession({ baseUrl: BASE });
+      await session.logIn({ email: 'anna@example.org', password: 'pw' });
+      session.end();
+
+      await expect(createSession({ baseUrl: BASE }).restore()).resolves.toBe('signedOut');
+
+      expect(refreshes).toBe(1);
+    });
   });
 });

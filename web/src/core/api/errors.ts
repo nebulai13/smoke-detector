@@ -44,6 +44,17 @@ export class ApiProblem extends Error {
   }
 }
 
+/**
+ * A request of one account that was not sent, because the token it would have carried is another user's (somebody
+ * else logged in in another tab: the refresh cookie is shared). Nothing went out.
+ */
+export class WrongAccountError extends Error {
+  constructor() {
+    super('The access token belongs to another user: the request was not sent.');
+    this.name = 'WrongAccountError';
+  }
+}
+
 /** A request that got no answer at all: no connection, DNS failure, connection reset. */
 export class NetworkError extends Error {
   constructor(options?: { cause?: unknown }) {
