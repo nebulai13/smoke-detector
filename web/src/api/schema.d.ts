@@ -414,6 +414,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/devices/web-push-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The server's public key for Web Push in a browser (SRS FR-NOTIF-01)
+         * @description A browser needs this key to make a push subscription for this server (the `applicationServerKey` of its push manager); the subscription is then registered with `POST /devices`. The key is public: it is the public half of the server's VAPID key pair (RFC 8292), the same for everybody. `null` when this server has no Web Push credentials: the app then offers no notifications in the browser. A subscription made with one key gets nothing after the server's key changed: an app that kept the key it subscribed with subscribes again when this answer differs.
+         */
+        get: operations["getWebPushKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/devices/remove": {
         parameters: {
             query?: never;
@@ -1783,6 +1803,10 @@ export interface components {
             /** @description `ios`: the APNs device token, 64 to 200 hexadecimal characters. `android`: the FCM registration token, 1 to 4096 characters out of letters, digits, `-`, `_` and `:`. */
             token?: string;
             subscription?: components["schemas"]["WebPushSubscription"];
+        };
+        WebPushKey: {
+            /** @description The 65 bytes of the uncompressed public point, base64url without padding (87 characters). `null` when the server has no Web Push credentials. */
+            publicKey: string | null;
         };
         /** @description The subscription the browser's push manager returned. */
         WebPushSubscription: {
@@ -3162,6 +3186,29 @@ export interface operations {
             413: components["responses"]["PayloadTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["ValidationFailed"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getWebPushKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key, or `null`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebPushKey"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
         };
