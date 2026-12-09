@@ -53,7 +53,7 @@ export interface WorkerWorld {
  * the version before it stays in charge. Every answer is checked (see `fill`).
  */
 export async function install(world: WorkerWorld): Promise<void> {
-  await fill(world, null);
+  await fill(world, null, world.files, true);
 }
 
 /**
@@ -100,10 +100,13 @@ export async function answer(request: AskedFor, world: WorkerWorld): Promise<Res
  *   leave the app blank at the next start without a connection.
  *
  * Everything is fetched and checked before anything is kept, and the page is kept last: a page is never kept
- * without its files. When keeping fails half way (the storage is full), what was kept of this version is
- * removed again.
+ * without its files. When keeping fails half way (the storage is full):
+ * - a cache that was being filled from nothing (`fromNothing`) is removed again, so no half version stays;
+ * - a fill of only the missing files leaves the cache as it is: the files it held are this version's files,
+ *   and so is any it got now, and its page (kept earlier, with those files) stays. Removing it would throw
+ *   away a working offline app because one file could not be added.
  */
-async function fill(world: WorkerWorld, page: Response | null, files: readonly string[] = world.files): Promise<void> {
+async function fill(world: WorkerWorld, page: Response | null, files: readonly string[], fromNothing: boolean): Promise<void> {
   const fetched = await Promise.all(
     files.map(async (file) => {
       const url = new URL(file, world.scope).href;
@@ -129,7 +132,9 @@ async function fill(world: WorkerWorld, page: Response | null, files: readonly s
       await world.caches.put(name, url, response);
     }
   } catch (error) {
-    await world.caches.delete(name).catch(() => false);
+    if (fromNothing) {
+      await world.caches.delete(name).catch(() => false);
+    }
     throw error;
   }
 }
@@ -207,7 +212,9 @@ async function renew(world: WorkerWorld, url: string, page: Response): Promise<v
   // Decided and recorded without waiting in between, so a second page cannot start a fill of its own.
   // The page goes with the missing files every time: the fresh page replaces the kept one.
   const missingWithPage = missing.includes(SHELL_FILE) ? missing : [...missing, SHELL_FILE];
-  const filling = fill(world, page, missingWithPage).catch((error: unknown) => {
+  // Every file missing: the cache is filled from nothing, and a fill that fails half way removes it again.
+  const fromNothing = missing.length === world.files.length;
+  const filling = fill(world, page, missingWithPage, fromNothing).catch((error: unknown) => {
     memory.fillFailed = true;
     throw error;
   });

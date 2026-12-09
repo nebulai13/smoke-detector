@@ -2624,7 +2624,11 @@ read counts as empty, and one that cannot be written (the storage is full) chang
   version is kept too: a kept page does not prove that its files are (the browser may lose single files). The
   worker looks for each file of the list in the cache; a file that cannot be read counts as missing. If any is
   missing (the browser threw the cache away, it was never filled, or it lost single files), the missing files
-  are fetched and kept again, with the page last; if that fails, nothing new is kept. The page is answered from
+  are fetched and kept again, with the page last; if that fails, the new page is not kept. A cache that was
+  being filled from nothing is removed again when keeping fails half way; a cache that only lacked some files
+  keeps the files it holds and its kept page (they are this version's and work offline), plus any missing file
+  that was kept before the failure. (Changed after the audit of 2026-12-09: a failed try to add one lost file
+  threw the whole cache away.) The page is answered from
   the network meanwhile. There is one such fill at a time, shared by every page that asks meanwhile, and after
   a fill that failed the worker does not try again until it is started anew (the browser stops an idle worker),
   so a bad deploy or a full device does not fetch the app at every navigation. (Changed after the audit of
@@ -2674,7 +2678,8 @@ script loaded later (a dynamic `import()`, a split chunk) must change this rule 
 **How a device gets out of a bad state.**
 
 - *Storage full:* keeping fails, answering does not; pages and files come from the network. An install that
-  cannot keep its files fails and the running version stays.
+  cannot keep its files fails and the running version stays. A cache that only lacked some files and cannot
+  take them keeps what it has.
 - *Cache thrown away by the browser, or single files lost:* files come from the network; the next page with a
   connection fetches and keeps the missing files again.
 - *A broken deploy* (missing files, a page answered where a file should be, a maintenance page): the new
