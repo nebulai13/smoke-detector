@@ -145,7 +145,7 @@ function Where() {
   // Hidden from the tests' queries by role, like the back button of the browser, which is not in the page.
   return (
     <div aria-hidden="true">
-      <div data-testid="where">{`${location.pathname}${location.search}`}</div>
+      <div data-testid="where">{`${location.pathname}${location.search}${location.hash}`}</div>
       <span
         data-testid="back"
         onClick={() => {
@@ -159,7 +159,7 @@ function Where() {
 export interface RenderedApp {
   user: ReturnType<typeof userEvent.setup>;
   services: Services;
-  /** The path and query the app is at now. */
+  /** The path, query and fragment the app is at now. */
   where: () => string;
   /** The back button of the browser. */
   back: () => Promise<void>;

@@ -272,6 +272,7 @@ describe('duels', () => {
     // Of Bob: days, never a percentage.
     expect(items[0]).toHaveTextContent('Bob: 1 day counted');
     expect(items[0]).not.toHaveTextContent('null');
+    expect(items[0]).not.toHaveTextContent(/Bob:[^.]*%/);
     expect(items[1]).toHaveTextContent('Carol is ahead.');
     expect(items[2]).toHaveTextContent('You two are level.');
     expect(items[3]).toHaveTextContent('No day counts yet.');

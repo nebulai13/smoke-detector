@@ -60,6 +60,9 @@ describe('the main menu with "More"', () => {
     ['/feed', 'Feed'],
     ['/progress', 'Progress'],
     ['/settings', 'Settings'],
+    // An address with a slash at its end is the same page.
+    ['/feed/', 'Feed'],
+    ['/more/', 'More'],
   ])('on %s the menu marks "More", and nothing else', async (path, heading) => {
     givenSomebodyIsSignedIn();
     givenEverythingAnswers();

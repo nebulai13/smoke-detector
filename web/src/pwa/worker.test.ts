@@ -223,6 +223,17 @@ describe('answering', () => {
     expect(w.urlsIn(CURRENT)).toEqual([...FILES].sort());
   });
 
+  it('a cache that lost a file of the app (and kept its page) is made whole again at the next page with a connection', async () => {
+    // Found by an audit on 2026-12-09: with the page still kept, nobody looked whether its files were.
+    const w = world({ caches: { [CURRENT]: Object.fromEntries(FILES.filter((file) => file !== 'assets/index-def456.css').map((file) => [file, file === 'index.html' ? KEPT_PAGE : `cached ${file}`])) } });
+
+    await answer(page('friends'), w.self);
+
+    expect(w.urlsIn(CURRENT)).toEqual([...FILES].sort());
+    expect(await w.textIn(CURRENT, 'assets/index-def456.css')).toBe('fresh assets/index-def456.css');
+    expect(await w.textIn(CURRENT, 'index.html')).toBe(FRESH_PAGE);
+  });
+
   it('a page is never kept alone: when the files cannot be fetched again, nothing is kept', async () => {
     const w = world({ network: { 'assets/index-def456.css': { status: 500, body: 'oops' } } });
 
