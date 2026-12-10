@@ -1,7 +1,12 @@
 package org.smokedetector.core.session
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
 import org.smokedetector.core.api.DEFAULT_TIMEOUT_MS
+import org.smokedetector.core.api.coreHttpClient
+import java.util.Base64
 
 /** `Unknown` until [Session.restore], [Session.logIn] or [Session.refresh] found out. */
 public enum class SessionStatus { Unknown, SignedIn, SignedOut }
@@ -19,7 +24,7 @@ public class LogInRequest(
     /** Left out of the request when `null`. */
     public val deviceLabel: String? = null,
 ) {
-    override fun toString(): String = TODO("not built yet")
+    override fun toString(): String = "LogInRequest(email=$email, deviceLabel=$deviceLabel)"
 }
 
 /**
@@ -35,7 +40,7 @@ public class VerifyEmailRequest(
     /** Left out of the request when `null`. */
     public val deviceLabel: String? = null,
 ) {
-    override fun toString(): String = TODO("not built yet")
+    override fun toString(): String = "VerifyEmailRequest(deviceLabel=$deviceLabel)"
 }
 
 /**
@@ -109,7 +114,10 @@ public interface Session {
     /**
      * Logs in with `refreshIn: body`, keeps the access token in memory and the refresh token of the answer in the
      * [TokenStore]. An answer without a refresh token is no session (`unexpected_response`). Replaces a logout that was
-     * still owed: the note is cleared. Throws the problem of the server, or `NetworkError`.
+     * still owed: the note is cleared. Throws the problem of the server, or `NetworkError`, or the failure of a
+     * [TokenStore] that refused the token (then nobody is signed in). An answer that arrives too late (after [logOut],
+     * [end] or the answer of a login started later) is dropped: the call returns without signing anybody in, and
+     * [status] tells what holds.
      */
     public suspend fun logIn(request: LogInRequest)
 
@@ -121,21 +129,26 @@ public interface Session {
 
     /**
      * Sends the stored refresh token to `POST /auth/refresh`. `true` with a new token pair (the new refresh token
-     * replaces the stored one), `false` when the server refuses (400, 401 or 422: then signed out, and the stored
-     * refresh token is removed). Throws `NetworkError` without an answer and `ApiProblem` for another failure (5xx): the
-     * status and the stored refresh token stay as they were.
+     * replaces the stored one), `false` when the server refuses the token (401 `invalid_refresh_token`: then signed out,
+     * and the stored refresh token is removed) or when there is no refresh token to present. Throws `NetworkError` without
+     * an answer (after the retries described above) and `ApiProblem` for every other answer (a 400 or 401 that is not
+     * the server's refusal, a 5xx, a redirect, a session answer that breaks the contract): the status and the stored
+     * refresh token stay as they were. A failure of the device storage is passed on ("cannot tell").
      *
      * Overlapping calls share one request (NFR-06: presenting a replaced refresh token can end the session). While a
      * logout is owed: `false` (signed out) without asking at all. An answer that arrives after a log out, a log in or
-     * [end] changes nothing, and its refresh token is not stored.
+     * [end] changes nothing, its refresh token is not stored, and the answer is `false`.
      */
     public suspend fun refresh(): Boolean
 
     /**
-     * Forgets the access token whatever the server says, and never throws (also when the device storage fails). Sends the stored refresh token to
-     * `POST /auth/logout`. When the server took it (a 2xx answer), the refresh token is removed from the [TokenStore];
-     * otherwise (no connection, 429, 5xx, a proxy's error page) the logout is owed ([DeviceFlags.logoutOwed]) and the
-     * refresh token stays stored only to deliver it later.
+     * Forgets the access token whatever the server says, and never throws (also when the device storage fails). Sends
+     * the stored refresh token to `POST /auth/logout`. The logout is noted as owed ([DeviceFlags.logoutOwed]) before it
+     * is sent, so that an app killed in the middle still delivers it at the next start. When the server took it (204),
+     * or can never take it (400, 422), the refresh token is removed from the [TokenStore] and the note is cleared;
+     * otherwise (no connection, 429, 5xx, a proxy's error page, a captive portal's 200) the logout stays owed and the
+     * refresh token stays stored only to deliver it later. When the note cannot be written and the logout was not
+     * delivered, the refresh token is removed instead, so that it cannot sign anybody in again at the next start.
      */
     public suspend fun logOut()
 
@@ -181,11 +194,35 @@ public fun createSession(
     httpClient: OkHttpClient? = null,
     logger: CoreLogger = CoreLogger.NONE,
     clock: () -> Long = { System.nanoTime() / 1_000_000 },
-): Session = TODO("not built yet")
+): Session = HttpSession(
+    baseUrl = baseUrl.trimEnd('/'),
+    tokenStore = tokenStore,
+    deviceFlags = deviceFlags,
+    timeoutMs = timeoutMs,
+    client = coreHttpClient(httpClient),
+    logger = logger,
+    clock = clock,
+)
 
 /**
  * The `sub` of a JWT's payload (base64url, UTF-8 JSON), without any check of the token: `null` for anything that is
  * not three parts with a payload that is a JSON object with a non-empty string `sub`. Only for telling whose a token
  * is, never for trusting it.
  */
-public fun userIdOfToken(token: String?): String? = TODO("not built yet")
+public fun userIdOfToken(token: String?): String? {
+    val parts = token?.split('.') ?: return null
+    val payload = parts.getOrNull(1)
+    if (parts.size != 3 || payload.isNullOrEmpty()) return null
+
+    return try {
+        // base64url as JWTs have it; plain base64 and padding are read as well, as the web core's `atob` does.
+        val base64 = payload.replace('-', '+').replace('_', '/').trimEnd('=')
+        val padded = base64.padEnd(base64.length + (4 - base64.length % 4) % 4, '=')
+        val json = Json.parseToJsonElement(String(Base64.getDecoder().decode(padded), Charsets.UTF_8))
+        val sub = (json as? JsonObject)?.get("sub") as? JsonPrimitive
+        sub?.takeIf { it.isString && it.content.isNotEmpty() }?.content
+    } catch (e: IllegalArgumentException) {
+        // Not base64, or not JSON (kotlinx.serialization's errors are IllegalArgumentExceptions too).
+        null
+    }
+}
