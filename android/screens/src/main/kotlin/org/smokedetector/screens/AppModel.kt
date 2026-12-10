@@ -565,4 +565,70 @@ public class AppModel(
         _heldInvite.value = invite
         _loginNote.value = if (invite != null && _account.value == null) words(StringKey.LoginInvite) else null
     }
+
+    // --- slice 4: "More", the feed, the progress, the settings, notifications (not built yet) ---
+
+    /**
+     * "More" of the account loaded, for [Route.More]: its links and where they lead ([MoreModel.open]).
+     * @throws IllegalStateException when no account with a plan is loaded.
+     */
+    public fun more(): MoreModel = TODO("not built yet")
+
+    /**
+     * The feed of the account loaded, for [Route.Feed] (made by the UI when it shows the screen, [scope] its
+     * `viewModelScope`).
+     * @throws IllegalStateException when no account with a plan is loaded.
+     */
+    public fun feed(scope: CoroutineScope): FeedModel = TODO("not built yet")
+
+    /**
+     * The progress screen of the account loaded, for [Route.Progress].
+     * @param shownBadges which badges this device showed to each account (:app's store; its [AccountDeviceData.forget]
+     *   forgets the account's entry too).
+     * @param clock the device's clock, for "awarded in the last 14 days" only.
+     * @throws IllegalStateException when no account with a plan is loaded.
+     */
+    public fun progress(
+        scope: CoroutineScope,
+        shownBadges: ShownBadgesStore,
+        clock: () -> java.time.Instant = java.time.Instant::now,
+    ): ProgressModel = TODO("not built yet")
+
+    /**
+     * The settings of the account loaded, for [Route.Settings]. A saved profile or plan is the account the app holds from
+     * then on ([account], [language]: a changed language applies to the whole app once the server took it). Deleting
+     * the account leads to [Route.Login] with [deletedNote] (when the session was still that account's). Notifications
+     * on this device are the region [SettingsModel.push], over the [PushDevice] of [usePush] (without one: unavailable).
+     * @param deviceZone the device's time zone, offered when it differs from the account's.
+     * @throws IllegalStateException when no account with a plan is loaded.
+     */
+    public fun settings(scope: CoroutineScope, deviceZone: DeviceZone): SettingsModel = TODO("not built yet")
+
+    /**
+     * Notifications on this device for this process (:app makes the one [PushDevice] and gives it here before [start]).
+     * From then on: once an account is loaded, its own registration is registered again and one of another account is
+     * ended ([PushDevice]); [logOut] removes this device's registration first (while the token is good) when this account
+     * turned notifications on; deleting the account forgets it. Without one, nothing about devices is ever asked. The
+     * registration again once an account is loaded is part of the job of the [start] or [tryAgain] that loaded it (the
+     * route is settled before: the UI does not wait for it), so that a test can tell when it is over.
+     */
+    public fun usePush(push: PushDevice): Unit = TODO("not built yet")
+
+    /**
+     * A notification was tapped (:app, from the intent of the notification): opens the screen of [type]
+     * ([routeOfPush]) with the guards of [open] (signed out: the login; without a plan: the onboarding). [Route.Home]
+     * stands alone; [Route.Duels] and [Route.Leagues] right above "Today"; [Route.Feed] and [Route.Progress] above
+     * "More". Nothing else of the push is taken: no id is shown or kept.
+     */
+    public fun openFromPush(type: String?): Unit = TODO("not built yet")
+
+    /**
+     * The word for the login screen after this account was deleted here ([StringKey.SettingsDeleteDone], in the deleted
+     * account's language, while the login speaks the device's): set when a deletion ended the session, `null`
+     * otherwise. Held in memory only (a new process says nothing), and gone once somebody signs in. The UI puts it into a
+     * live region that is on the login screen already, a moment after the screen appeared (a region that arrives filled
+     * is passed over by TalkBack).
+     */
+    public val deletedNote: StateFlow<TextIn?>
+        get() = TODO("not built yet")
 }
