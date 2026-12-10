@@ -82,16 +82,30 @@ public fun createLogbook(
     store: LogbookStore,
     now: () -> Instant = { Instant.now() },
     newId: () -> String = { newLogId() },
-): Logbook = TODO("not built yet")
+): Logbook = StoreLogbook(api, store, now, newId)
 
 /**
  * A new id for a log: a UUIDv7 (RFC 9562) in its lower-case text form, made on the device. Its first 48 bits are the
  * Unix time in milliseconds, so ids sort roughly by when they were made; the rest is random.
  */
-public fun newLogId(): String = TODO("not built yet")
+public fun newLogId(): String {
+    val millis = System.currentTimeMillis()
+    val random = ByteArray(10).also { idRandom.nextBytes(it) }
+    val bytes = ByteArray(16)
+    for (index in 0 until 6) bytes[index] = (millis ushr (8 * (5 - index))).toByte()
+    random.copyInto(bytes, destinationOffset = 6)
+    // Version 7 in the high nibble of byte 6, the variant 10 in the two high bits of byte 8.
+    bytes[6] = ((bytes[6].toInt() and 0x0F) or 0x70).toByte()
+    bytes[8] = ((bytes[8].toInt() and 0x3F) or 0x80).toByte()
+    val hex = bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+    return "${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}"
+}
+
+private val idRandom = java.security.SecureRandom()
 
 /**
  * The name of the store of one user's logbook on the device (the Room database file later): every user has a logbook
  * of their own, also on a shared phone (FR-ACC-08). Contains the user id.
  */
-public fun logbookStoreName(userId: String): String = TODO("not built yet")
+public fun logbookStoreName(userId: String): String = "smoke-detector-logbook-$userId"
