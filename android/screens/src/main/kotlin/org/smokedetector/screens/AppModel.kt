@@ -379,10 +379,12 @@ public class AppModel(
      * broken, `code` null), never on the device's storage and never sent anywhere but in the body of
      * `POST /friends/requests`. A newer link replaces one that waits.
      *
-     * Signed in with a plan: [Route.Friends] at once (above "Today"), whose model sends it. Signed out: [Route.Login],
+     * Signed in with a plan: [Route.Friends] at once (above "Today"), whose model asks whether to send it (a request from
+     * a link is never sent without the user's yes, [FriendsQuestionKind.Invite]). Signed out: [Route.Login],
      * which says why ([loginNote]); after the login the app opens at [Route.Friends] instead of [Route.Home]. Without a
      * plan: the onboarding first, then [Route.Friends]. A link opened while the app is starting waits for the start.
-     * The held invite belongs to whoever signs in next: a logout, or another account, drops it.
+     * The held invite belongs to whoever signs in next: a logout, a session that ends, or another account signing in
+     * drops it (no request ever goes out as somebody the link was not opened for).
      */
     public fun inviteLinkOpened(link: String): Unit = TODO("not built yet")
 

@@ -25,5 +25,14 @@
   "friends_share": {
     "en": "Share the link",
     "de": "Link teilen"
+  },
+  "_slice3_invite": "slice 3: decided for the native apps: any app or web page can fire the app's link, so a friend request from a link is sent only after the user says yes.",
+  "friends_confirmInvite": {
+    "en": "Send a friend request with this invite code?",
+    "de": "Mit diesem Einladungscode eine Freundschaftsanfrage senden?"
+  },
+  "friends_inviteDismiss": {
+    "en": "Do not send",
+    "de": "Nicht senden"
   }
 }

@@ -240,6 +240,8 @@
     <string name="friends_problem_requestGone">Diese Anfrage gibt es nicht mehr.</string>
     <string name="friends_problem_blockGone">%1$s ist nicht mehr blockiert.</string>
     <string name="friends_share">Link teilen</string>
+    <string name="friends_confirmInvite">Mit diesem Einladungscode eine Freundschaftsanfrage senden?</string>
+    <string name="friends_inviteDismiss">Nicht senden</string>
     <string name="badges_name_first_check_in">Erster Check-in</string>
     <string name="badges_name_first_smoke_free_day">Erster rauchfreier Tag</string>
     <string name="badges_name_check_in_streak_7">7 Tage Check-in in Folge</string>
