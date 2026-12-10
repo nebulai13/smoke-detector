@@ -1,16 +1,39 @@
 package org.smokedetector.screens
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.smokedetector.core.Services
+import org.smokedetector.core.api.ApiProblem
+import org.smokedetector.core.api.NetworkError
+import org.smokedetector.core.api.WrongAccountError
 import org.smokedetector.core.logging.Day
+import org.smokedetector.core.logging.DayStatus
+import org.smokedetector.core.logging.LogInput
+import org.smokedetector.core.logging.Logbook
 import org.smokedetector.core.logging.ProductType
+import org.smokedetector.core.logging.RejectReason
+import org.smokedetector.core.logging.Rejected
+import org.smokedetector.core.logging.SyncStatus
 import org.smokedetector.core.logging.SyncTriggers
+import org.smokedetector.core.logging.startAutoSync
+import java.time.LocalDate
 
 // Slice 2: the dashboard (SRS FR-LOG-01 to FR-LOG-07, FR-GAME-06, FR-SOC-03, NFR-03, NFR-09; HLD §6.2 "The dashboard:
 // counting", "The check-in", "Nudges on the dashboard", "The progress", "Logging out with logs waiting"; the web's
-// `app/useToday.ts`, `screens/DashboardScreen.tsx` and `screens/dashboard/*`). Declarations only: not built yet.
+// `app/useToday.ts`, `screens/DashboardScreen.tsx` and `screens/dashboard/*`).
 
 /**
  * A [Text] argument for a local day of the user (`YYYY-MM-DD`, the server's date): the UI writes it with the day and the
@@ -209,51 +232,621 @@ public class DashboardModel internal constructor(
     private val lastProduct: LastProductStore,
     private val area: SignedInArea,
     private val onPlanRequired: () -> Unit,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
     private val triggers: SyncTriggers,
 ) {
-    public val state: StateFlow<DashboardState>
-        get() = TODO("not built yet")
+    // How it keeps its state while several coroutines act at once:
+    // - Everything it knows is in the fields below, changed only under [lock], a plain monitor (no suspension inside),
+    //   and every change ends with [publish], which builds the whole [DashboardState] from the fields in one step. So a
+    //   new day and the nudges it drops are one change of the state, never two.
+    // - Its work runs in [own], a child job of the caller's scope: [close] cancels it, and [alive] makes sure an answer
+    //   still on its way (the logbook's run lives in the logbook's own scope) changes nothing afterwards.
+    // - The syncs of the dashboard take turns on [syncing], so that "the outbox is empty after this run" is said about
+    //   this run alone. The core's auto sync calls the same function.
+    private val lock = Any()
+    private val job = SupervisorJob(scope.coroutineContext[Job])
+    private val own = CoroutineScope(scope.coroutineContext + job)
+    private val syncing = Mutex()
+    private val api = services.apiFor(me.id)
+
+    // Guarded by `lock`.
+    private var alive = true
+    private var serverDay: Day? = null
+    // Raised with every day taken over, so that an older answer does not replace a newer one.
+    private var stamp = 0L
+    private var loadedOnce = false
+    private var loadError: Text? = null
+    private var progress: Progress? = null
+    private var pending = 0
+    private var rejections: List<Rejected> = emptyList()
+    private var earlier: List<Day> = emptyList()
+    private var nudges: List<PublicUser> = emptyList()
+    private var nudgesAsked = 0L
+    private val unsettled = LinkedHashMap<String, Unsettled>()
+    private var nextKey = 0L
+    private var lastLog: LastLog? = null
+    private var product: ProductType = me.plan?.defaultProduct ?: ProductType.Cigarette
+    private var productsOpen = false
+    private var message: Text? = null
+    private var checkingIn = false
+    private var celebration: Celebration? = null
+    private var loggingOut = false
+    private var leaving = false
+    private var logoutQuestion: Text? = null
+    private var stopAutoSync: (() -> Unit)? = null
+    private var started = false
+
+    /** A change of the count that the server's day does not hold yet. [written]: it is in the outbox (or gone from it). */
+    private class Unsettled(val delta: Int, var written: Boolean = false)
+
+    /** The log of this visit that "Undo" takes back. */
+    private class LastLog(val key: String, val id: String, val count: Int)
+
+    private val _state = MutableStateFlow(DashboardState(product = product))
+
+    public val state: StateFlow<DashboardState> = _state.asStateFlow()
 
     /** Loads the dashboard and starts sending the outbox. Called once, when the screen is shown. */
-    public fun start(): Job = TODO("not built yet")
+    public fun start(): Job {
+        if (synchronized(lock) { started.also { started = true } }) return Job().apply { complete() }
+
+        return own.launch {
+            val remembered = try {
+                lastProduct.read(me.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (remembered != null) change { product = remembered }
+            // Coming to the front: another device may have logged, a friend may have nudged. Listening before anything
+            // is asked, so that nothing is missed; in the model's scope, not in this start's (it never ends by itself).
+            own.launch(start = CoroutineStart.UNDISPATCHED) {
+                triggers.cameToFront.collect {
+                    launch { loadDashboard() }
+                    launch { loadNudges() }
+                }
+            }
+            // The core's auto sync: at once (its first run is part of this start), when the connection comes back and
+            // when the app comes to the front.
+            val firstSync = CompletableDeferred<Unit>()
+            val stop = startAutoSync(own, triggers, sync = {
+                try {
+                    syncNow()
+                } finally {
+                    firstSync.complete(Unit)
+                }
+            })
+            synchronized(lock) { stopAutoSync = stop }
+            coroutineScope {
+                launch { loadDashboard() }
+                launch { loadNudges() }
+                launch { refreshRejections() }
+                launch { firstSync.await() }
+            }
+        }
+    }
 
     /** The screen is gone: the auto sync stops, nothing more is sent or asked, no answer changes the state. */
-    public fun close(): Unit = TODO("not built yet")
+    public fun close() {
+        val stop = synchronized(lock) {
+            alive = false
+            stopAutoSync
+        }
+        stop?.invoke()
+        job.cancel()
+    }
 
     /** The UI's signal that the date may have changed (see above): loads the day again. */
-    public fun dayMayHaveChanged(): Job = TODO("not built yet")
+    public fun dayMayHaveChanged(): Job = own.launch { loadDashboard() }
 
     /** "Something else": opens the list of the other products, or closes it. */
-    public fun toggleProducts(): Unit = TODO("not built yet")
+    public fun toggleProducts() {
+        change { productsOpen = !productsOpen }
+    }
 
     /** Closes the list of the other products (the back button, or Escape on a keyboard). */
-    public fun closeProducts(): Unit = TODO("not built yet")
+    public fun closeProducts() {
+        change { productsOpen = false }
+    }
 
     /**
      * "+1": logs one of [product] (`null`: the big button's). A product chosen from the list closes the list and is the
      * big button's from then on, for this account on this device.
      */
-    public fun log(product: ProductType? = null): Job = TODO("not built yet")
+    public fun log(product: ProductType? = null): Job {
+        // Counted at once (optimistic), before anything is stored or sent.
+        val (key, chosen) = synchronized(lock) {
+            if (!alive || loggingOut || leaving) return Job().apply { complete() }
+            val chosen = product ?: this.product
+            this.product = chosen
+            productsOpen = false
+            message = null
+            val key = "log-${++nextKey}"
+            unsettled[key] = Unsettled(1)
+            publish()
+            key to chosen
+        }
+
+        return own.launch {
+            try {
+                lastProduct.write(me.id, chosen)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The choice is lost: the plan's product is the big button's again next time.
+            }
+            val entry = try {
+                logbook().log(LogInput(chosen))
+            } catch (e: CancellationException) {
+                change { unsettled.remove(key) }
+                throw e
+            } catch (e: Exception) {
+                // Not kept, so not counted: what cannot be kept is not shown as logged.
+                change {
+                    unsettled.remove(key)
+                    message = words(if (e is IllegalArgumentException) StringKey.ProblemUnexpected else StringKey.DashboardCannotKeepLogs)
+                }
+                return@launch
+            }
+            change {
+                unsettled[key]?.written = true
+                lastLog = LastLog(key, entry.id, entry.count)
+            }
+            // "Waiting" is said once a sync could not send it, not in the moment before the first try.
+            quietSync()
+        }
+    }
 
     /** "Undo": takes back the last log of this visit. */
-    public fun undo(): Job = TODO("not built yet")
+    public fun undo(): Job {
+        val (last, key) = synchronized(lock) {
+            val last = lastLog ?: return Job().apply { complete() }
+            lastLog = null
+            // Not counted by the server yet: only this visit's +1 goes. Counted already: one less on top of its count.
+            val key = if (unsettled.remove(last.key) != null) null else "undo-${last.key}".also { unsettled[it] = Unsettled(-last.count) }
+            publish()
+            last to key
+        }
+
+        return own.launch {
+            val book = try {
+                logbook().also { it.remove(last.id) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                change { message = words(StringKey.ProblemUnexpected) }
+                return@launch
+            }
+            val waiting = book.pending()
+            change {
+                if (key != null) unsettled[key]?.written = true
+                pending = waiting
+            }
+            quietSync()
+        }
+    }
 
     /** "OK" of a refused log: it is gone from the logbook's rejections. */
-    public fun dismiss(id: String): Job = TODO("not built yet")
+    public fun dismiss(id: String): Job = own.launch {
+        try {
+            val book = logbook()
+            book.dismissRejection(id)
+            refreshRejections(book)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            change { message = words(StringKey.ProblemUnexpected) }
+        }
+    }
 
     /** "Try again" after [DashboardState.loadError]: sends what waits, then asks for the dashboard. */
-    public fun retry(): Job = TODO("not built yet")
+    public fun retry(): Job {
+        val since = synchronized(lock) {
+            loadError = null
+            publish()
+            stamp
+        }
+
+        // What waits goes first: the day its answer brings is not replaced by the dashboard asked after it.
+        return own.launch {
+            quietSync()
+            loadDashboard(since)
+        }
+    }
 
     /** "Done for today" ([date] the server's today) or "Check in …" of an open day. */
-    public fun checkIn(date: String): Job = TODO("not built yet")
+    public fun checkIn(date: String): Job {
+        synchronized(lock) {
+            if (checkingIn || !alive) return Job().apply { complete() }
+            checkingIn = true
+            message = null
+            publish()
+        }
+
+        return own.launch {
+            try {
+                checkInNow(date)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                checkInFailed(date, e)
+            } finally {
+                change { checkingIn = false }
+            }
+        }
+    }
 
     /** "Log out" (see above). */
-    public fun logOut(): Job = TODO("not built yet")
+    public fun logOut(): Job {
+        synchronized(lock) {
+            if (loggingOut || leaving) return Job().apply { complete() }
+            loggingOut = true
+            publish()
+        }
+
+        return own.launch {
+            try {
+                val waiting = try {
+                    quietSync()
+                    logbook().pending()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The logbook cannot even be opened: nothing can be sent, nothing is lost by logging out.
+                    0
+                }
+                if (waiting > 0) {
+                    change { logoutQuestion = Text.Plural(PluralKey.LogoutLost, waiting) }
+                    return@launch
+                }
+                leave()
+            } finally {
+                change { loggingOut = false }
+            }
+        }
+    }
 
     /** "Stay logged in" (and the back button) of the question: it closes, the logs keep waiting. */
-    public fun stayLoggedIn(): Unit = TODO("not built yet")
+    public fun stayLoggedIn() {
+        change { logoutQuestion = null }
+    }
 
     /** "Log out anyway": the logs that wait are lost with the logbook ([SignedInArea.logOut]). */
-    public fun logOutAnyway(): Job = TODO("not built yet")
+    public fun logOutAnyway(): Job {
+        change { logoutQuestion = null }
+
+        return own.launch { leave() }
+    }
+
+    // --- loading ---
+
+    /** `since`: the stamp from which a day taken meanwhile is newer than this answer (default: when it is asked). */
+    private suspend fun loadDashboard(since: Long? = null) {
+        val at = since ?: synchronized(lock) { stamp }
+        val dashboard = try {
+            contractJson.decodeFromJsonElement(Dashboard.serializer(), api.get("/me/dashboard") ?: throw unexpected())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            when {
+                // Another account's token: nothing of this account is asked with it, and nothing changes.
+                e is WrongAccountError -> Unit
+                e is ApiProblem && e.type == "plan_required" -> if (isAlive()) onPlanRequired()
+                // Once the dashboard is shown, a reload that fails (in the background) changes nothing.
+                else -> change { if (!loadedOnce) loadError = explain(if (e is IllegalArgumentException) unexpected() else e).message }
+            }
+            return
+        }
+        var dates: Pair<String?, String>? = null
+        change {
+            loadedOnce = true
+            loadError = null
+            progress = dashboard.progress
+            if (stamp == at) dates = takeDay(dashboard.today)
+        }
+        dates?.let { (before, now) -> dateChanged(before, now) }
+    }
+
+    /**
+     * Takes [day] as the server's today. Must be called holding [lock]. A new date drops the nudges in the same change
+     * (they belong to the day they were asked for). Returns the dates before and now when the date changed.
+     */
+    private fun takeDay(day: Day): Pair<String?, String>? {
+        val before = serverDay?.date
+        serverDay = day
+        stamp += 1
+        if (before == day.date) return null
+        if (before != null) {
+            nudges = emptyList()
+            // An answer still on its way may be of the day before: only a question asked from now on counts.
+            nudgesAsked += 1
+        }
+        return before to day.date
+    }
+
+    /** A new date of the server's today: its two earlier days, and (for a date after the first) its nudges. */
+    private suspend fun dateChanged(before: String?, now: String) = coroutineScope {
+        launch { loadEarlier(now) }
+        if (before != null) launch { loadNudges() }
+    }
+
+    /** The two days before the server's today, by the date string alone (never the device's clock). Silent on failure. */
+    private suspend fun loadEarlier(today: String) {
+        val date = LocalDate.parse(today)
+        val list = quietly {
+            contractJson.decodeFromJsonElement(
+                DayList.serializer(),
+                api.get("/days", query = linkedMapOf("from" to date.minusDays(2).toString(), "to" to date.minusDays(1).toString())) ?: return,
+            )
+        } ?: return
+        change { if (serverDay?.date == today) earlier = list.days }
+    }
+
+    /** Who nudged the user today. Silent on failure: a nudge is a hint, and the dashboard works without it. */
+    private suspend fun loadNudges() {
+        val number = synchronized(lock) { ++nudgesAsked }
+        val answer = quietly { contractJson.decodeFromJsonElement(Nudges.serializer(), api.get("/nudges") ?: return) } ?: return
+        change { if (number == nudgesAsked) nudges = answer.nudges.map { it.user } }
+    }
+
+    private suspend fun refreshRejections(book: Logbook? = null) {
+        val refused = quietly { (book ?: logbook()).rejections() } ?: return
+        change {
+            rejections = refused
+            if (lastLog?.let { last -> refused.any { it.id == last.id } } == true) lastLog = null
+        }
+    }
+
+    // --- sending ---
+
+    private suspend fun quietSync() {
+        try {
+            syncNow()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The logs wait in the outbox, and "N logs waiting" says so: the next trigger tries again.
+        }
+    }
+
+    /** Sends the outbox, then shows what the server answered (see the class). One at a time. */
+    private suspend fun syncNow(): Unit = syncing.withLock {
+        val book = logbook()
+        // Items that wait now and are gone afterwards without this run sending them were sent by another logbook of
+        // this account (the background worker later): the server's day changed all the same.
+        val before = book.pending()
+        var day: Day? = null
+        var sent = false
+        var refused = false
+        var settled = false
+        try {
+            for (round in 1..MAX_ROUNDS) {
+                if (!isAlive()) return@withLock
+                val outcome = book.sync()
+                val done = outcome.accepted + outcome.rejected.size
+                sent = sent || done > 0
+                refused = refused || outcome.rejected.isNotEmpty()
+                val date = synchronized(lock) { serverDay?.date }
+                day = (if (date == null) outcome.days.lastOrNull() else outcome.days.firstOrNull { it.date == date }) ?: day
+                // Written before the outbox is counted: if it is empty then, these are all in the server's count.
+                val written = synchronized(lock) { unsettled.filterValues { it.written }.keys.toList() }
+                val waiting = book.pending()
+                change { pending = waiting }
+                // More than one batch, or a log that was corrected while its batch was on its way.
+                if (outcome.status == SyncStatus.Synced && waiting > 0 && done > 0 && round < MAX_ROUNDS) continue
+                if (outcome.status == SyncStatus.Synced && waiting == 0) {
+                    settled = true
+                    change { written.forEach { unsettled.remove(it) } }
+                }
+                break
+            }
+        } catch (e: Exception) {
+            val waiting = try {
+                book.pending()
+            } catch (_: Exception) {
+                null
+            }
+            if (waiting != null) change { pending = waiting }
+            throw e
+        } finally {
+            withContext(NonCancellable) { refreshRejections(book) }
+        }
+        if (!isAlive() || !settled) return@withLock
+        val taken = day
+        if (taken != null && !refused) {
+            var dates: Pair<String?, String>? = null
+            change { dates = takeDay(taken) }
+            dates?.let { (was, now) -> dateChanged(was, now) }
+        } else if (sent || before > 0) {
+            loadDashboard()
+        }
+    }
+
+    // --- the check-in ---
+
+    private suspend fun checkInNow(date: String) {
+        // What waits first: the check-in confirms the count, which must hold every log (FR-LOG-04).
+        syncNow()
+        if (logbook().pending() > 0) throw NetworkError()
+        val result = contractJson.decodeFromJsonElement(
+            CheckInResult.serializer(),
+            api.post("/days/{date}/check-in", pathParams = mapOf("date" to date)) ?: throw unexpected(),
+        )
+        var dates: Pair<String?, String>? = null
+        change {
+            progress = result.progress
+            if (serverDay?.date == result.day.date) dates = takeDay(result.day)
+            earlier = earlier.map { if (it.date == result.day.date) result.day else it }
+            celebration = celebrate(date, result.events)
+        }
+        dates?.let { (was, now) -> dateChanged(was, now) }
+    }
+
+    private fun checkInFailed(date: String, error: Exception) {
+        val type = (error as? ApiProblem)?.type
+        when (type) {
+            // The server has no plan for this account: the onboarding, not an error.
+            "plan_required" -> if (isAlive()) onPlanRequired()
+            "day_finalized" -> {
+                // Final meanwhile: it cannot be checked in any more, so it is not "still open" either.
+                change {
+                    message = words(StringKey.DashboardDayClosed)
+                    earlier = earlier.filter { it.date != date }
+                }
+                own.launch { loadDashboard() }
+            }
+            // Trying again cannot help.
+            "day_in_future", "day_before_start" -> change { message = words(StringKey.DashboardCannotCheckIn) }
+            else -> change { message = explain(if (error is IllegalArgumentException) unexpected() else error).message }
+        }
+    }
+
+    /** The celebration of a check-in of [date]. Must be called holding [lock] (it reads the open days as they are now). */
+    private fun celebrate(date: String, events: List<DayEvent>): Celebration {
+        val known = events.mapNotNull { event -> DayEventType.entries.firstOrNull { it.wire == event.type }?.let { it to (event.value ?: 0) } }
+        val lines = known.mapTo(ArrayList()) { (type, value) -> eventWords(type, value) }
+        // The streak ended because a later day is still open: say which one, and that checking it in keeps the streak.
+        if (known.none { it.first == DayEventType.StreakExtended }) {
+            val later = openDays().map { it.date }.filter { it > date }.minOrNull()
+            if (later != null) {
+                lines += if (later == yesterdayOf(serverDay?.date)) {
+                    words(StringKey.DashboardStreakEndedYesterday)
+                } else {
+                    words(StringKey.DashboardStreakEndedDay, DayAndMonth(later))
+                }
+            }
+        }
+
+        return Celebration(date, known.map { it.first }, lines)
+    }
+
+    private fun eventWords(type: DayEventType, value: Int): Text = when (type) {
+        DayEventType.CheckedIn -> words(StringKey.EventCheckedIn)
+        DayEventType.UnderLimitDay -> Text.Plural(PluralKey.EventUnderLimitDay, value)
+        DayEventType.SmokeFreeDay -> words(StringKey.EventSmokeFreeDay)
+        DayEventType.StreakExtended -> Text.Plural(PluralKey.EventStreakExtended, value)
+        DayEventType.StreakMilestone -> Text.Plural(PluralKey.EventStreakMilestone, value)
+        DayEventType.FreezeEarned -> words(StringKey.EventFreezeEarned)
+        DayEventType.FreezeUsed -> words(StringKey.EventFreezeUsed)
+        DayEventType.StreakBroken -> words(StringKey.EventStreakBroken)
+        DayEventType.LevelUp -> words(StringKey.EventLevelUp, value)
+    }
+
+    // --- logging out ---
+
+    private suspend fun leave() {
+        // From here on nothing more is logged: the logbook is being emptied.
+        change { leaving = true }
+        area.logOut().join()
+    }
+
+    // --- the state ---
+
+    private suspend fun logbook(): Logbook = device.logbooks.logbookFor(me.id)
+
+    private fun isAlive(): Boolean = synchronized(lock) { alive }
+
+    /** Changes the fields and publishes the state, in one step; nothing changes once the dashboard is closed. */
+    private inline fun change(block: () -> Unit) {
+        synchronized(lock) {
+            if (!alive) return
+            block()
+            publish()
+        }
+    }
+
+    /** The days before today that are open and not checked in, oldest first. Must be called holding [lock]. */
+    private fun openDays(): List<Day> = earlier
+        .filter { it.status == DayStatus.Provisional && !it.checkedIn && it.date != serverDay?.date }
+        .sortedBy { it.date }
+
+    /** Builds the whole state from the fields. Must be called holding [lock]. */
+    private fun publish() {
+        val server = serverDay
+        val delta = unsettled.values.sumOf { it.delta }
+        val today = server?.let { it.copy(count = maxOf(0, it.count + delta), remaining = maxOf(0, it.limit - it.count - delta)) }
+        val yesterday = yesterdayOf(server?.date)
+        _state.value = DashboardState(
+            today = today,
+            count = today?.let { words(StringKey.DashboardCount, it.count, it.limit) },
+            countWords = today?.let { countWords(it) },
+            loadError = loadError,
+            product = product,
+            productsOpen = productsOpen,
+            otherProducts = if (productsOpen) ProductType.entries.filter { it != product } else emptyList(),
+            canLog = !loggingOut && !leaving,
+            waiting = if (pending > 0) Text.Plural(PluralKey.DashboardWaiting, pending) else null,
+            canUndo = lastLog != null,
+            rejections = rejections.map { RejectionNote(it.id, words(rejectionKey(it.reason))) },
+            // A nudge is about today's check-in: none once the day shown is checked in, whatever an answer said.
+            nudges = if (today == null || today.checkedIn || loadError != null) emptyList() else nudges.map { words(StringKey.DashboardNudgedBy, it.displayName) },
+            canCheckIn = today != null && !today.checkedIn && loadError == null,
+            checkedIn = today?.checkedIn == true,
+            checkingIn = checkingIn,
+            celebration = celebration,
+            openDays = openDays().map { day ->
+                if (day.date == yesterday) {
+                    OpenDay(day.date, true, words(StringKey.DashboardOpenYesterday, day.count, day.limit), words(StringKey.DashboardCheckInYesterday))
+                } else {
+                    OpenDay(
+                        day.date,
+                        false,
+                        words(StringKey.DashboardOpenDay, DayAndMonth(day.date), day.count, day.limit),
+                        words(StringKey.DashboardCheckInDay, DayAndMonth(day.date)),
+                    )
+                }
+            },
+            progress = progress?.let { view(it) },
+            message = message,
+            loggingOut = loggingOut || leaving,
+            logoutQuestion = logoutQuestion,
+        )
+    }
+
+    private companion object {
+        /** How often one sync goes round again while the outbox empties. */
+        const val MAX_ROUNDS = 10
+
+        fun countWords(today: Day): Text = when {
+            today.count < today.limit -> Text.Plural(PluralKey.DashboardLeft, today.limit - today.count)
+            today.count == today.limit -> words(if (today.limit == 0) StringKey.DashboardSmokeFree else StringKey.DashboardAtLimit)
+            // Neutral, never an alarm (FR-LOG-06).
+            else -> words(StringKey.DashboardOver)
+        }
+
+        fun view(progress: Progress) = ProgressView(
+            checkInStreak = Text.Plural(PluralKey.ProgressDays, progress.checkInStreak.current),
+            underLimitStreak = Text.Plural(PluralKey.ProgressDays, progress.underLimitStreak.current),
+            freezes = progress.freezes,
+            level = progress.level.number,
+            xp = progress.xp,
+            xpIntoLevel = progress.level.xpIntoLevel,
+            xpForNextLevel = progress.level.xpForNextLevel,
+            note = if (progress.provisional) words(StringKey.ProgressProvisional) else null,
+        )
+
+        fun rejectionKey(reason: RejectReason): StringKey = when (reason) {
+            RejectReason.DayFinalized -> StringKey.RejectionDayFinalized
+            RejectReason.InFuture -> StringKey.RejectionInFuture
+            RejectReason.BeforeStart -> StringKey.RejectionBeforeStart
+            RejectReason.DayFull -> StringKey.RejectionDayFull
+            RejectReason.NotYours -> StringKey.RejectionNotYours
+            RejectReason.Unknown -> StringKey.RejectionUnknown
+        }
+
+        /** The day before [date], from the server's date string alone. */
+        fun yesterdayOf(date: String?): String? = date?.let { LocalDate.parse(it).minusDays(1).toString() }
+
+        fun unexpected() = ApiProblem(200, "unexpected_response", "Unexpected response")
+
+        /** Runs a request whose failure is silent (the nudges, the earlier days, the rejections). */
+        inline fun <T> quietly(block: () -> T): T? = try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
 }

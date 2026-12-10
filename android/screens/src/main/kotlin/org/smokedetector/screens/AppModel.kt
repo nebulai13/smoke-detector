@@ -372,5 +372,9 @@ public class AppModel(
         scope: CoroutineScope,
         triggers: org.smokedetector.core.logging.SyncTriggers,
         lastProduct: LastProductStore,
-    ): DashboardModel = TODO("not built yet")
+    ): DashboardModel {
+        val me = _account.value?.takeIf { it.onboardingComplete } ?: throw IllegalStateException("No account with a plan is loaded.")
+
+        return DashboardModel(services, me, device, lastProduct, this, ::accountHasNoPlan, scope, triggers)
+    }
 }
