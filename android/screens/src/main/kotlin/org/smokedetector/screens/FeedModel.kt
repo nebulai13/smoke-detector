@@ -1,12 +1,21 @@
 package org.smokedetector.screens
 
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.smokedetector.core.Services
+import org.smokedetector.core.api.ApiProblem
 
 // Slice 4: the feed (SRS FR-SOC-01, FR-SOC-02, FR-SOC-04, FR-FRND-03; HLD §4.12, §4.13, §6.2 "The feed screen"; the
-// web's `app/useFeed.ts`, `screens/FeedScreen.tsx`, `screens/feed/*`). Declarations only: not built yet.
+// web's `app/useFeed.ts`, `screens/FeedScreen.tsx`, `screens/feed/*`).
 
 /**
  * The three preset reactions of the contract (`ReactionKey`), in the order of the buttons. [words] is the button's name
@@ -113,18 +122,257 @@ public class FeedModel internal constructor(
     private val me: Me,
     private val scope: CoroutineScope,
 ) {
-    public val state: StateFlow<FeedState>
-        get() = TODO("not built yet")
+    // How it keeps its state: its fields under [lock], the whole state built from them in one step ([publish]). One
+    // request at a time ([working]). A load's answer is shown only when it is the newest load and no reaction changed
+    // an entry while it was on its way ([newest], [changes]: the web's `newest` and `changes`). The answer is mapped to
+    // the views at once: no contract class, no time, no user id is kept. The work runs in [own], a child job of the
+    // caller's scope that [close] cancels. Nothing but the state is changed under the lock: no request, no other model.
+    private val lock = Any()
+    private val job = SupervisorJob(scope.coroutineContext[Job])
+    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, _ -> failedUnexpectedly() })
+    private val api = services.apiFor(me.id)
+
+    // Guarded by `lock`.
+    private var alive = true
+    private var started = false
+    private var newest = 0L
+    private var changes = 0L
+    private var loaded = false
+    private var loadError: Text? = null
+    private var entries: List<FeedEntryView> = emptyList()
+    private var message: Text? = null
+    private var working: FeedAction? = null
+
+    private val _state = MutableStateFlow(FeedState())
+
+    public val state: StateFlow<FeedState> = _state.asStateFlow()
 
     /** Loads the feed. Called once, when the screen is shown. */
-    public fun start(): Job = TODO("not built yet")
+    public fun start(): Job {
+        if (synchronized(lock) { !alive || started.also { started = true } }) return doneJob()
+
+        return own.launch { load() }
+    }
 
     /** The screen is gone: nothing more is sent or asked, no answer changes the state. */
-    public fun close(): Unit = TODO("not built yet")
+    public fun close() {
+        synchronized(lock) { alive = false }
+        job.cancel()
+    }
 
     /** "Try again" after [FeedState.loadError]. */
-    public fun retry(): Job = TODO("not built yet")
+    public fun retry(): Job {
+        synchronized(lock) {
+            if (!alive || working != null) return doneJob()
+            working = FeedAction.Load
+            publish()
+        }
+
+        return own.launch {
+            try {
+                load()
+            } finally {
+                synchronized(lock) {
+                    if (working == FeedAction.Load) working = null
+                    publish()
+                }
+            }
+        }
+    }
 
     /** A reaction button of an entry of somebody else. */
-    public fun react(entryId: String, reaction: ReactionKey): Job = TODO("not built yet")
+    public fun react(entryId: String, reaction: ReactionKey): Job {
+        synchronized(lock) {
+            if (!alive || working != null) return doneJob()
+            val entry = entries.firstOrNull { it.id == entryId } ?: return doneJob()
+            // An own entry offers no reaction; the one chosen already changes nothing (and would count towards the limit).
+            if (entry.mine || entry.chosen == reaction) return doneJob()
+            working = FeedAction.React(entryId, reaction)
+            message = null
+            entries = entries.map { if (it.earned == null) it else it.copy(earned = null) }
+            publish()
+        }
+
+        return own.launch {
+            val body = buildJsonObject {
+                put("entryId", entryId)
+                put("reaction", reaction.wire)
+            }
+            val answer = attempt { api.post("/feed/reactions", body).decodeAs(ReactionResult.serializer()) }
+            if (answer == null) {
+                // The core dropped the answer: nothing happened.
+                synchronized(lock) {
+                    working = null
+                    publish()
+                }
+                return@launch
+            }
+            val reload = synchronized(lock) {
+                if (!alive) return@launch
+                answer.fold(
+                    onSuccess = { result ->
+                        changes += 1
+                        // Marked with the reaction the server stored; one this version does not know marks nothing.
+                        val stored = ReactionKey.entries.firstOrNull { it.wire == result.reaction }
+                        val earned = if (result.xp > 0) words(StringKey.FeedEarned, result.xp) else null
+                        entries = entries.map { if (it.id == entryId) it.copy(chosen = stored, earned = earned) else it }
+                        working = null
+                        publish()
+                        false
+                    },
+                    onFailure = { error ->
+                        message = reactionProblem(error)
+                        val gone = isProblem(error, "feed_entry_not_found")
+                        // The feed is out of date: loaded again, one request at a time as before.
+                        working = if (gone) FeedAction.Load else null
+                        publish()
+                        gone
+                    },
+                )
+            }
+            if (reload) {
+                try {
+                    load()
+                } finally {
+                    synchronized(lock) {
+                        if (working == FeedAction.Load) working = null
+                        publish()
+                    }
+                }
+            }
+        }
+    }
+
+    /** `GET /feed`; shown only when it is the newest load and no reaction changed an entry meanwhile. */
+    private suspend fun load() {
+        val (number, seen) = synchronized(lock) { ++newest to changes }
+        val answer = attempt { api.get("/feed").decodeAs(FeedPage.serializer()) } ?: return
+        synchronized(lock) {
+            if (!alive || number != newest || seen != changes) return
+            answer.fold(
+                onSuccess = { page ->
+                    entries = page.entries.mapNotNull(::viewOf)
+                    loaded = true
+                    loadError = null
+                },
+                onFailure = { error -> loadError = explain(error).message ?: words(StringKey.ProblemUnexpected) },
+            )
+            publish()
+        }
+    }
+
+    private fun failedUnexpectedly() = synchronized(lock) {
+        if (!alive) return@synchronized
+        working = null
+        message = words(StringKey.ProblemUnexpected)
+        publish()
+    }
+
+    /** Holding [lock]. */
+    private fun publish() {
+        _state.value = FeedState(
+            loaded = loaded,
+            loadError = loadError,
+            entries = entries,
+            empty = if (loaded && loadError == null && entries.isEmpty()) words(StringKey.FeedEmpty) else null,
+            message = message,
+            working = working,
+        )
+    }
+
+    private companion object {
+        /** A reaction that was not taken, in words. */
+        fun reactionProblem(error: Throwable): Text = when {
+            isProblem(error, "feed_entry_not_found") -> words(StringKey.FeedProblemEntryGone)
+            isProblem(error, "own_feed_entry") -> words(StringKey.FeedProblemOwnEntry)
+            // The daily limit of reactions and nudges (FR-SOC-04), not a wait in minutes.
+            error is ApiProblem && error.status == 429 -> words(StringKey.SocialLimit)
+            else -> explain(error).message ?: words(StringKey.ProblemUnexpected)
+        }
+
+        /** What the screen shows of an entry; `null` for one this version cannot tell. */
+        fun viewOf(entry: FeedEntryWire): FeedEntryView? {
+            val sentence = sentenceOf(entry) ?: return null
+
+            return FeedEntryView(
+                id = entry.id,
+                sentence = sentence,
+                avatar = entry.user.avatar,
+                mine = entry.mine,
+                reactionLabel = if (entry.mine) null else words(StringKey.FeedYourReaction, sentence),
+                chosen = if (entry.mine) null else ReactionKey.entries.firstOrNull { it.wire == entry.myReaction },
+                // Who reacted: on the user's own entries only (a server that sends it on a friend's is not followed).
+                reactedBy = if (!entry.mine) {
+                    emptyList()
+                } else {
+                    entry.reactions.mapNotNull { given ->
+                        ReactionKey.entries.firstOrNull { it.wire == given.reaction }?.let { key -> ReactedBy(key, words(key.reacted, given.user.displayName)) }
+                    }
+                },
+                earned = null,
+            )
+        }
+
+        fun sentenceOf(entry: FeedEntryWire): Text? {
+            val name = entry.user.displayName
+            val mine = entry.mine
+
+            return when (entry.type) {
+                "level_up" -> entry.level?.let { level -> if (mine) words(StringKey.FeedLevelUpMine, level) else words(StringKey.FeedLevelUp, name, level) }
+                "badge_earned" -> BadgeKey.entries.firstOrNull { it.wire == entry.badge }?.let { badge ->
+                    val badgeWords = words(badge.words)
+                    if (mine) words(StringKey.FeedBadgeMine, badgeWords) else words(StringKey.FeedBadge, name, badgeWords)
+                }
+                "duel_won" -> {
+                    val opponent = entry.opponent?.displayName
+                    when {
+                        opponent == null && mine -> words(StringKey.FeedDuelWonAnonymousMine)
+                        opponent == null -> words(StringKey.FeedDuelWonAnonymous, name)
+                        mine -> words(StringKey.FeedDuelWonMine, opponent)
+                        else -> words(StringKey.FeedDuelWon, name, opponent)
+                    }
+                }
+                "duel_draw" -> {
+                    val opponent = entry.opponent?.displayName
+                    when {
+                        opponent == null && mine -> words(StringKey.FeedDuelDrawAnonymousMine)
+                        opponent == null -> words(StringKey.FeedDuelDrawAnonymous, name)
+                        mine -> words(StringKey.FeedDuelDrawMine, opponent)
+                        else -> words(StringKey.FeedDuelDraw, name, opponent)
+                    }
+                }
+                "health_milestone" -> HealthMilestoneKey.entries.firstOrNull { it.wire == entry.milestone }?.let { milestone ->
+                    val milestoneWords = words(milestone.nameWords)
+                    if (mine) words(StringKey.FeedMilestoneMine, milestoneWords) else words(StringKey.FeedMilestone, name, milestoneWords)
+                }
+                else -> null
+            }
+        }
+    }
 }
+
+// The shapes of the contract the feed reads (`GET /feed`, `POST /feed/reactions`). What the server sends; the state
+// keeps only the views above. Members a later server adds are ignored; a value missing altogether is `null`.
+
+@Serializable
+private class FeedPage(val entries: List<FeedEntryWire>)
+
+@Serializable
+private class FeedEntryWire(
+    val id: String,
+    val type: String,
+    val user: PublicUser,
+    val mine: Boolean,
+    val level: Int? = null,
+    val badge: String? = null,
+    val milestone: String? = null,
+    val opponent: PublicUser? = null,
+    val myReaction: String? = null,
+    val reactions: List<ReactionWire> = emptyList(),
+)
+
+@Serializable
+private class ReactionWire(val user: PublicUser, val reaction: String)
+
+@Serializable
+private class ReactionResult(val reaction: String, val xp: Int)
