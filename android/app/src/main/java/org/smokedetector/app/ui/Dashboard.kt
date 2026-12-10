@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.smokedetector.app.R
 import org.smokedetector.app.SmokeDetectorApp
+import org.smokedetector.app.sync.BackgroundSyncSchedule
 import org.smokedetector.screens.Celebration
 import org.smokedetector.screens.DashboardModel
 import org.smokedetector.screens.DashboardState
@@ -66,6 +67,10 @@ fun DashboardScreen(app: SmokeDetectorApp, accountId: String) {
         ?: return Loading(stringResource(R.string.common_loading))
     val state by model.state.collectAsStateWithLifecycle()
     DayChanges(model)
+    // Logs are left waiting (a sync could not send them): the background sync sends them once there is a connection,
+    // also when the app is closed by then (KEEP: one already scheduled stays as it is).
+    val waiting = state.waiting != null
+    LaunchedEffect(waiting) { if (waiting) BackgroundSyncSchedule.logsWaiting(app) }
     // The back button closes the list of products first (the model's closeProducts), then the app model decides.
     BackHandler(enabled = state.productsOpen) { model.closeProducts() }
     Screen(stringResource(R.string.dashboard_title)) {

@@ -4,14 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import org.smokedetector.app.SmokeDetectorApp
 import org.smokedetector.screens.DashboardModel
+import org.smokedetector.screens.DeviceZone
 import org.smokedetector.screens.DuelsModel
+import org.smokedetector.screens.FeedModel
 import org.smokedetector.screens.ForgotPasswordModel
 import org.smokedetector.screens.FriendsModel
 import org.smokedetector.screens.Language
@@ -19,7 +16,10 @@ import org.smokedetector.screens.LeaguesModel
 import org.smokedetector.screens.LoginModel
 import org.smokedetector.screens.Me
 import org.smokedetector.screens.OnboardingModel
+import org.smokedetector.screens.ProgressModel
 import org.smokedetector.screens.RegisterModel
+import org.smokedetector.screens.SettingsModel
+import java.time.ZoneId
 
 // One Android ViewModel per screen model: it owns the model on `viewModelScope`, so the model (and what was typed)
 // survives a rotation, and the model's work ends when the screen is left. The AppModel is not here: it lives in the
@@ -85,54 +85,38 @@ class LeaguesViewModel(app: SmokeDetectorApp) : ViewModel() {
     }
 }
 
+/** The feed ([org.smokedetector.screens.Route.Feed]); `null` as for [DashboardViewModel]. */
+class FeedViewModel(app: SmokeDetectorApp) : ViewModel() {
+    val model: FeedModel? = madeForAccount { app.appModel.feed(viewModelScope) }?.also { it.start() }
+
+    override fun onCleared() {
+        model?.close()
+    }
+}
+
 /**
- * "More" ([org.smokedetector.screens.Route.More]): its one action for now is the logout, which must not lose logs that
- * wait to be sent (NFR-03) any more than the dashboard's does. So it first tries to send them; when some still wait it
- * asks "Log out anyway?" ([state]'s `lost`), as the dashboard does; otherwise it logs out at once
- * ([org.smokedetector.screens.AppModel.logOut], which runs on the process's scope, so leaving the screen does not stop it).
- * A logbook that cannot be opened does not stop the logout (as the dashboard's).
- *
- * Decided here because there is no model for "More" in `:screens` yet; when one comes, this goes there.
+ * The progress ([org.smokedetector.screens.Route.Progress]); `null` as for [DashboardViewModel]. The badges shown are
+ * the process's per-account store; the clock is the device's (only for "awarded in the last 14 days").
  */
-class MoreViewModel(private val app: SmokeDetectorApp, private val userId: String) : ViewModel() {
-    /** [busy]: the logout is on its way; [lost]: the logs that would be lost, while the question is open. */
-    data class State(val busy: Boolean = false, val lost: Int? = null)
+class ProgressViewModel(app: SmokeDetectorApp) : ViewModel() {
+    val model: ProgressModel? = madeForAccount { app.appModel.progress(viewModelScope, app.shownBadges) }?.also { it.start() }
 
-    private val _state = MutableStateFlow(State())
-    val state: StateFlow<State> = _state.asStateFlow()
-
-    fun logOut() {
-        if (_state.value.busy || _state.value.lost != null) return
-        _state.value = State(busy = true)
-        viewModelScope.launch {
-            val waiting = try {
-                val logbook = app.logbooks.logbookFor(userId)
-                try {
-                    logbook.sync()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Not sent: what still waits is counted below.
-                }
-                logbook.pending()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                0
-            }
-            if (waiting > 0) _state.value = State(lost = waiting) else app.appModel.logOut()
-        }
+    override fun onCleared() {
+        model?.close()
     }
+}
 
-    /** "Stay logged in" (also the back button and a tap outside the question). */
-    fun stayLoggedIn() {
-        if (_state.value.lost != null) _state.value = State()
-    }
+/**
+ * The settings ([org.smokedetector.screens.Route.Settings]); `null` as for [DashboardViewModel]. The device's zone is
+ * read when the profile offers it (it may change while the app runs).
+ */
+class SettingsViewModel(app: SmokeDetectorApp) : ViewModel() {
+    val model: SettingsModel? = madeForAccount {
+        app.appModel.settings(viewModelScope, DeviceZone { ZoneId.systemDefault().id })
+    }?.also { it.start() }
 
-    fun logOutAnyway() {
-        if (_state.value.lost == null) return
-        _state.value = State(busy = true)
-        app.appModel.logOut()
+    override fun onCleared() {
+        model?.close()
     }
 }
 
@@ -140,7 +124,7 @@ class MoreViewModel(private val app: SmokeDetectorApp, private val userId: Strin
  * A screen model of the signed-in area, or `null` when the app model refuses to make one because no account with a plan
  * is loaded in that instant (its documented `IllegalStateException`). Anything else is a bug and is not caught.
  */
-private inline fun <T> madeForAccount(make: () -> T): T? = try {
+internal inline fun <T> madeForAccount(make: () -> T): T? = try {
     make()
 } catch (_: IllegalStateException) {
     null

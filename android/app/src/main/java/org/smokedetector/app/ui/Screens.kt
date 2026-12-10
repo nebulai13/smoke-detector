@@ -3,6 +3,7 @@ package org.smokedetector.app.ui
 import android.content.res.Configuration
 import android.content.res.Resources
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -14,14 +15,20 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -39,7 +46,9 @@ import org.smokedetector.screens.OfflineStartModel
 import org.smokedetector.screens.Route
 import org.smokedetector.screens.StringKey
 import org.smokedetector.screens.TaperSpeed
+import org.smokedetector.screens.TextIn
 import org.smokedetector.screens.nameKey
+import kotlinx.coroutines.delay
 import java.time.ZoneId
 import java.util.Locale
 import org.smokedetector.screens.Text as ScreenText
@@ -72,6 +81,10 @@ fun SmokeDetectorUi(app: SmokeDetectorApp, leave: () -> Unit) {
                     Route.Duels -> MainArea(model) { SignedIn(app) { DuelsScreen(app, it) } }
                     Route.Leagues -> MainArea(model) { SignedIn(app) { LeaguesScreen(app, it) } }
                     Route.More -> MainArea(model) { SignedIn(app) { MoreScreen(app, it) } }
+                    // slice 4: the screens behind "More" (the menu marks "More" on them).
+                    Route.Feed -> MainArea(model) { SignedIn(app) { FeedScreen(app, it) } }
+                    Route.Progress -> MainArea(model) { SignedIn(app) { ProgressScreen(app, it) } }
+                    Route.Settings -> MainArea(model) { SignedIn(app) { SettingsScreen(app, it) } }
                 }
             }
         }
@@ -108,7 +121,7 @@ private fun InLanguage(language: Language?, content: @Composable () -> Unit) {
     )
 }
 
-private val Language.tag: String
+internal val Language.tag: String
     get() = when (this) {
         Language.De -> "de"
         Language.En -> "en"
@@ -147,6 +160,7 @@ private fun LoginScreen(app: SmokeDetectorApp) {
     val state by model.state.collectAsStateWithLifecycle()
     val note by app.appModel.loginNote.collectAsStateWithLifecycle()
     Screen(stringResource(R.string.login_title)) {
+        DeletedNote(app.appModel)
         // An invite link waits: why the login comes first.
         note?.let { Status(words(it)) }
         Paragraph(stringResource(R.string.login_intro), muted = true)
@@ -168,6 +182,33 @@ private fun LoginScreen(app: SmokeDetectorApp) {
         LinkButton(stringResource(R.string.login_register)) { model.createAccount() }
     }
 }
+
+/**
+ * After the account was deleted here: "Your account was deleted." in the deleted account's language
+ * ([AppModel.deletedNote], a [TextIn]), while the login speaks the device's. A polite live region that is on the screen
+ * from the start, filled a moment after the screen appeared (TalkBack passes over a region that arrives filled), the
+ * words marked with their language so that TalkBack reads them in it.
+ */
+@Composable
+private fun DeletedNote(model: AppModel) {
+    val deleted by model.deletedNote.collectAsStateWithLifecycle()
+    var shown by remember { mutableStateOf<TextIn?>(null) }
+    LaunchedEffect(deleted) {
+        if (deleted != null) delay(DELETED_NOTE_DELAY_MS)
+        shown = deleted
+    }
+    val note = shown
+    Box(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
+        if (note != null) {
+            InLanguage(note.language) {
+                val text = words(note.text)
+                Status(text, live = false, locale = note.language.tag)
+            }
+        }
+    }
+}
+
+private const val DELETED_NOTE_DELAY_MS = 600L
 
 @Composable
 private fun RegisterScreen(app: SmokeDetectorApp) {

@@ -57,3 +57,7 @@ private val Dark = darkColorScheme(
 fun SmokeDetectorTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
 }
+
+/** `--gold` of docs/BRAND.md (XP, levels, badges): the edge of an earned badge, which only adds to its words. */
+@Composable
+fun gold(): Color = if (isSystemInDarkTheme()) Color(0xFFFFD36E) else Color(0xFFFFC23D)
