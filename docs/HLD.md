@@ -3038,11 +3038,12 @@ light and of dark mode, one per colour scheme.
   gets the new version at its next navigation or reload).
 - Artwork for the icons (see above), and an `apple-touch-icon`.
 
-### 6.4 Android client: the core, the screens of slices 1 and 2, the app (step 10)
+### 6.4 Android client: the core, the screens of slices 1 to 3, the app (step 10)
 
 **Built.** The core (`:core`, all 158 test runs pass, with the rules of the second audit), the screens of slice 1 (the
-start and the account screens, with the rules of their audit) and of slice 2 (the dashboard) in `:screens` (all 197
-test runs pass), and the Android app over them (`:app`: compiles, passes Lint, shrinks with R8 for release; no tests of
+start and the account screens), slice 2 (the dashboard) and slice 3 (friends, duels, leagues, the main menu, the invite
+link) in `:screens`, with the rules of both audits (385 of 386 test runs pass; the one that fails counts the start's
+own `POST /auth/refresh` wrongly and goes back to its author), and the Android app over them (`:app`: compiles, passes Lint, shrinks with R8 for release; no tests of
 its own yet, never run on a device). How to build and test, the versions, which web tests were
 ported, changed or dropped, and the decisions of the implementation (transport, locks, scopes, storage):
 `android/README.md`.
@@ -3172,7 +3173,38 @@ store still finishing). The SharedPreferences (owed-logout note, last account id
 either. `SendOnce` imports `okhttp3.internal.http2` classes, which pins the OkHttp version. IPv6 loopback (`[::1]`) is
 not accepted as a development address.
 
-**Not built yet:** WorkManager (nothing is sent while the app is closed), FCM, an app icon, sounds and animations.
+**The second audit of the screens.** A real deadlock: the session calls `AppModel`'s listener under the session's lock,
+and `AppModel` asked the session under its own lock. Rule since: `AppModel` never calls the session (or a store, a
+logbook, another model) while it holds its lock; it reads first, takes the lock only for the change, and re-validates
+with a counter its session listeners raise under that lock. A start that cannot go on while the session ends ends at
+the login. The dashboard: a failed undo keeps the count and "Undo"; the earlier open days are asked again after a
+failure, dropped with a new date, and only the two days before the server's today are open; an older answer never
+replaces newer progress or a newer day (a check-in's answer only marks the newer day checked in); the first sync never
+shows a day of its answer as today (only the dashboard's answer says what today is, and a sync that changed the server's
+day makes reloads asked before it count as older); a new date drops the celebration, "Undo" and the optimistic +1s; a
+partial sync does not count a log twice (more written changes than items waiting: the oldest have left the outbox);
+nothing escapes uncaught (a handler on the model's scope says "something unexpected"); a log or a product written while
+the logout runs is taken out again afterwards (the clearing is never waited for); log and check-in are refused while
+the logout runs; a dashboard asked with another account's token says so with a working "Try again". States and texts
+print keys and type names only.
+
+**Slice 3: friends, duels, leagues and the main menu.** The main menu is in `AppModel` (`MainTab`, `openMain`). An invite
+link is held in `AppModel`'s memory with the account it belongs to, dropped at a logout, an ended session or another
+account, and a friend request from it is sent only after the user's yes on the friends screen. Each screen model maps an
+answer at once to what the screen shows and keeps nothing else: the friends screen holds no time of anything, a running
+duel only who is ahead and the friend's counted days, a running league no rank and no percentage of a friend. Friends and
+duels change one thing at a time; a load's answer is shown only when it is the newest. The app shows them above a bottom
+bar of the five entries; invite links arrive as `smokedetector://invite#<code>` (one activity, `singleTask`, once per
+intent). An https App Link needs `/.well-known/assetlinks.json` on the web host: a deployment decision for the owner.
+
+**From the audit of the app:** the logbook database is opened with `secure_delete` on; the compaction at a logout reads
+the checkpoint's answer and tries again while it is busy; a function deletes an account's logbook files for good (no
+account deletion on Android yet, so nothing calls it); a key that is unusable for good counts as "never readable" and is
+replaced at the next write; the day receiver is registered only while the dashboard is in front; a screen whose account
+is gone in that instant shows "Loading…" instead of crashing.
+
+**Not built yet:** WorkManager (nothing is sent while the app is closed), FCM, an app icon, sounds and animations, focus
+handling (the app moves the focus nowhere yet), the "More" page's screens (feed, progress, settings).
 
 **What only a device can show** (`android/README.md` "What to check on a real device" and the lists of the screens, of
 the dashboard and of the app; from the audit also: process death with typed input, the stale-connection probe on a
