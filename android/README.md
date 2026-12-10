@@ -911,9 +911,53 @@ New (`SocialNativeTest`, the lessons of the audit of the iOS port):
 - Font scaling up to 200 % and a narrow phone: a friend's card with many badges wraps, the days table of a half-year
   duel scrolls, buttons at least 48 dp.
 
-## The screens, slice 4: the feed, the progress, the settings, "More", notifications and the background sync (tests written, models not built yet)
+## The screens, slice 4: the feed, the progress, the settings, "More", notifications and the background sync (built)
 
-**State:** declarations and tests written, the models are not built yet. New in `:screens`: `FeedModel.kt`,
+**State:** built. With slices 1 to 3, `./gradlew :screens:test` has 594 test runs, and all pass. How slice 4 is built:
+
+- **"More" and its screens:** `AppModel.open` puts the feed, the progress and the settings right above "More"
+  (`[Home, More, it]`), wherever they are opened from; the menu marks "More" on all three. A tapped notification goes
+  through `routeOfPush` ("Today", Duels and Leagues as entries of the main menu, the feed and the progress above
+  "More"); only its type is taken.
+- **Each screen model** keeps its fields under one monitor and its work in a child job of the caller's scope that
+  `close()` cancels. The settings are seven regions, each with its own state, monitor and lane; a region that could
+  not be loaded saves nothing.
+- **Privacy:** answers are mapped to the views at once, through private contract classes that are never kept. A feed
+  entry holds its sentence, the avatar, the chosen reaction and, on own entries only, who reacted; a badge holds its day
+  in the account's zone. The export's bytes live in the state alone until `handedOver()`, `handOverFailed()` or
+  `close()`. The password is emptied after every answer.
+- **Feed:** one request at a time; a load's answer is shown only when it is the newest and no reaction changed an entry
+  while it was on its way; after `feed_entry_not_found` the feed is loaded again.
+- **Progress:** the two regions load by themselves; the badges to celebrate are kept outside the state and written to
+  `ShownBadgesStore` only at `celebrationShown()`, never after `close()`.
+- **A saved profile or plan** goes to `AppModel.accountSaved`, which takes it only while the session is still that
+  account's (read before the lock, checked again under it: the lock rule of the second audit); the plan form takes a
+  plan that changed elsewhere instead of its own choice.
+- **Deleting the account** runs in the app's scope, so an answer after the screen went is still handled. After a 204 it
+  cleans the device in a part that cannot be cancelled, each step by itself: the logbook erased (`Logbooks.erase`),
+  `AccountDeviceData.forget`, the remembered account if it is this one, and the push device without a request; then it
+  ends the session only when `userId()` is still the deleted account's (or unknown). `deletedNote` is set, in the
+  account's language, only when nobody signed in since, and goes as soon as somebody signs in.
+- **Notifications on this device (`PushDevice`, one per process):** once an account is loaded, another account's token
+  is deleted and forgotten, the own registration is sent again (once per account and token in this process), and a
+  device whose permission was taken back is removed. A logout asks the push device first, while the token is good
+  (remove, delete, forget; a failure never stops the logout). Registrations take turns on a `Mutex`; logout, turn-off
+  and deletion raise an epoch and never wait for it; a registration checks the epoch and the session's account after
+  every suspension, writes the owner before the request, and removes again one that went out after it was overtaken.
+  The settings ask the system nothing on opening; the permission is asked on the button only.
+- **The background sync** (`syncInBackground`) sends the logbook of the account last signed in only with that account's
+  own session: it uses a session that is signed in as it is, restores one that is not known yet, and answers `Done` or
+  `Retry`; it shows and forgets nothing itself.
+- **Decided here:** the default `Logbooks.erase` empties the logbook and throws (`:app` overrides it); a re-registration
+  that fails keeps the owner (the region says `PushNotRegistered`), only a turn-on that fails forgets it and deletes the
+  token; a badge or milestone whose time cannot be read is left out; the export's bytes are the answer's JSON as the
+  core read it.
+- **Risks left:** a renewal to another account between the check and `Session.end()` of a deletion (a tiny window: the
+  session has no compare-and-end); a registration overtaken while its request is out is removed again through an API
+  whose session may be gone (the token is deleted all the same); a profile save whose screen closes before the answer
+  leaves the app on the old account until the next `GET /me`.
+
+New in `:screens` for slice 4: `FeedModel.kt`,
 `ProgressModel.kt` (with `ShownBadgesStore` and the word tables `BadgeKey.about`, `HealthMilestoneKey.nameWords`,
 `.after`, `.summary`), `SettingsModel.kt` (`SettingsModel` and its regions `ProfileModel`, `PlanSettingsModel`,
 `PrivacyModel`, `NotificationSettingsModel`, `DataExportModel` with `ExportFile`; `DeviceZone`, `OneDecimal`,
@@ -981,9 +1025,9 @@ Where the app does what the web does not (decided for this slice):
   `content://` URI to the share sheet, and deletes the file when the share sheet comes back (and every file of that
   folder at the next start, in case the app died); or, without a file of its own, `ACTION_CREATE_DOCUMENT` and the bytes
   written to the URI the user chose. After it: "Your data was handed over as a file." (`settings_data_handedOver`,
-  app-only). **Known limit:** the core reads at most 1 MiB of an answer (`MAX_ANSWER_BYTES`); a very large export (about
-  a year of heavy logging) fails as "unexpected". A streamed download for the export is a change of `:core` (not made
-  here; for the owner to decide).
+  app-only). The core reads `GET /me/export` up to 16 MiB (`MAX_EXPORT_BYTES`, with its own test
+  `ExportSizeTest`); every other answer keeps 1 MiB (`MAX_ANSWER_BYTES`). A larger export fails as "unexpected"; a
+  streamed download would be a further change of `:core`.
 - **Deleting the account** follows the web's `session.end()` rules, and erases the account's logbook for good
   (`Logbooks.erase`: the database files deleted, not only emptied); the word for the login screen is
   `AppModel.deletedNote`, a `TextIn` in the deleted account's language while the login speaks the device's again. "No
@@ -1080,8 +1124,8 @@ minutes, no "browser" in the app's notification words).
   without opening the app (WorkManager's network constraint, Doze and App Standby may delay it by hours); after a
   logout or with another account signed in nothing goes out; nothing in logcat.
 - The export: the share sheet offers the JSON file (Drive, Files, mail); the cache file is gone afterwards (`adb shell
-  run-as … ls cache/`), also after the app was killed while the sheet was open; a large export (a year of logs) and the
-  1 MiB limit of the core.
+  run-as … ls cache/`), also after the app was killed while the sheet was open; a large export (a year of logs) well
+  above 1 MiB.
 - Deleting the account: the password field hidden with the password keyboard and autofill "password" (never "new
   password"); after the deletion the login says the word in the account's language and TalkBack reads it once (a region
   that was there first); the logbook's database files are gone (`run-as … ls databases/`); the app's other data of the
