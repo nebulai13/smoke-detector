@@ -18,8 +18,8 @@ public enum class BackgroundSyncResult {
 }
 
 /**
- * What WorkManager runs while the app is closed (a `CoroutineWorker` of :app, unique periodic work with a network
- * constraint, plus a one-time run when the app goes to the background with logs waiting): sends the waiting logs of the
+ * What WorkManager runs while the app is closed (a `CoroutineWorker` of :app, unique one-time work with a network
+ * constraint, enqueued when the app goes to the background with logs waiting; no periodic work): sends the waiting logs of the
  * account last signed in, **if and only if** the stored session is that account's.
  *
  * 1. Reads the account last signed in ([LastAccountStore.read]); none (or the store cannot be read): [Done], nothing
