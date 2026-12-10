@@ -100,14 +100,27 @@ class MemoryLastAccount(initial: String? = null) : LastAccountStore {
     @Volatile var userId: String? = initial
     val written = CopyOnWriteArrayList<String>()
 
+    /**
+     * When set, a write waits until it is completed (after noting [writeStarted]): to make a logout or a refused renewal
+     * happen while the account id is being written.
+     */
+    @Volatile var holdWrites: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    val writeStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    /** The number of calls of [clear] that throw [StorageBroken] (the storage of the device fails). */
+    @Volatile var clearFails = 0
+
     override suspend fun read(): String? = userId
 
     override suspend fun write(userId: String) {
+        writeStarted.complete(Unit)
+        holdWrites?.await()
         written += userId
         this.userId = userId
     }
 
     override suspend fun clear() {
+        if (clearFails > 0) { clearFails--; throw StorageBroken("clear the last account") }
         userId = null
     }
 }
