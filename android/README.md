@@ -1,12 +1,12 @@
 # Smoke Detector — Android client
 
-Step 10 of the build plan (`docs/HLD.md` §10): the Android client. **Built:** `:core`, with the rules of both audits
-and a larger limit for the data export: all 161 of its test runs pass. **Built:** the screens of slice 1 (the start and
+Step 10 of the build plan (`docs/HLD.md` §10): the Android client. **Built:** `:core`, with the rules of both audits,
+a larger limit and a raw call for the data export: all 162 of its test runs pass. **Built:** the screens of slice 1 (the start and
 the account screens), slice 2 (the dashboard), slice 3 (friends, duels, leagues, the main menu, the invite link) and
 slice 4 (the feed, the progress, the settings, "More", deleting the account, notifications on this device, the
-background sync) in `:screens`: all 594 of its test runs pass. **Built, untested:** the Android app in `:app` (Compose
-UI for all four slices, Keystore token store, Room logbook, WorkManager background sync, the export through a
-FileProvider; see "The app" below), which compiles, passes Lint and shrinks with R8 for release; no test of the Android
+background sync) in `:screens`, with the rules of every audit: all 623 of its test runs pass. **Built, untested:** the
+Android app in `:app` (Compose UI for all four slices, Keystore token store, Room logbook, WorkManager background sync,
+the export saved through the system's "save as" picker; see "The app" below), which compiles, passes Lint and shrinks with R8 for release; no test of the Android
 classes is written yet, and nothing has run on a device. **Not built:** FCM (there is no Firebase project; see "First
 run on a real phone").
 
@@ -440,11 +440,20 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
   disclaimer and the sources. The settings are seven regions with their own buttons; a region that could not be loaded
   shows its problem and "Try again" only. Long choices (the time zone, the 96 quarter hours) open a dialog with a radio
   list that scrolls, the zones with a filter. `OneDecimal` is written for the language ("7.4" / "7,4" / "7").
-- **The export:** written to the one file `cache/export/smoke-detector-data.json`, served by a `FileProvider`
-  (`${applicationId}.export`, not exported, `grantUriPermissions`) limited to that folder (`res/xml/export_paths.xml`),
-  handed to the share sheet with a read grant on the intent and the chooser, deleted when the sheet comes back and at
-  every start (`Application.onCreate`). The model is told at once (`handedOver`, or `handOverFailed` when the file cannot
-  be written or no app takes it). The bytes are never logged.
+- **The export** (final audit, J6): saved where the user picks, through the system's "save as" picker
+  (`ActivityResultContracts.CreateDocument("application/json")`, suggested name `smoke-detector-data.json`). The
+  launcher is registered in the activity (as the notification-permission launcher), so a rotation or leaving the
+  screen does not lose the result; the export waiting in the model is taken when the result arrives. The bytes the
+  server sent (`Api.downloadExport`) are written to the chosen document's stream off the main thread, then
+  `handedOver()`; a cancelled picker or a failed write is `handOverFailed()`, and the export stays ready (no second
+  download). The bytes are never logged. No cache file and no `FileProvider` any more: `ExportFiles.removeLeftovers`
+  deletes a `cache/export` folder left by an older build, at every start, at a logout and at the deletion of the
+  account.
+- **The background sync's enqueue rule** (final audit): only when the app goes to the background with logs of the
+  remembered account waiting, or when a sync of the dashboard ended with logs still waiting; not on every change of the
+  waiting count while the app is in front.
+- **Picker dialogs** (the time zone, the quarter hours) have a visible "OK" that closes them, besides the back button
+  and a tap outside.
 - **Deleting the account:** `RoomLogbooks.erase` marks the account as erased (the process never opens that logbook
   again), closes and drops its database under its lock, and deletes the database file with its `-journal`, `-shm` and
   `-wal` files (checked afterwards; an `IOException` if one is left). The badges shown live with the other per-account
@@ -552,8 +561,11 @@ the simple way). The detailed hand checks of each slice are in its section; this
 3. Onboarding: the plan, the disclaimer, the number keyboard. TalkBack on for this and every later step once.
 4. The dashboard: log, undo, "Something else", the count read as a whole. Flight mode: log, then back online: sent
    without a tap. The check-in and its words.
-5. Kill the app while logs wait in flight mode, turn flight mode off, wait (Doze may delay it): the logs reach the
-   server without opening the app (WorkManager). Nothing in logcat (`adb logcat | grep -i -E 'token|password'`).
+5. With logs waiting in flight mode, send the app to the background and swipe it away in the recents screen (not "Force
+   stop": that also stops scheduled work), turn flight mode off, wait (Doze may delay it; `adb shell cmd jobscheduler
+   run -f org.smokedetector.app <job id>` runs the worker at once, the id from `adb shell dumpsys jobscheduler`): the
+   logs reach the server without opening the app (WorkManager). Nothing in logcat
+   (`adb logcat | grep -i -E 'token|password'`).
 6. Restart the app and the phone: still signed in (the Keystore token). Then "clear storage": signed out, nothing left.
 7. Offline start: flight mode, cold start: only "+1" and undo, nothing of the account shown.
 8. Friends with a second account on another phone: the invite link `smokedetector://invite#<code>` (from the share
@@ -563,22 +575,35 @@ the simple way). The detailed hand checks of each slice are in its section; this
    settings.
 10. Notifications on this device: without Firebase the region says the device cannot get notifications yet, and no
     system question appears.
-11. The export: the share sheet offers the JSON file; afterwards `adb shell run-as org.smokedetector.app ls
-    cache/export` is empty, also after the app was killed while the sheet was open.
+11. The export: "Download" opens the system's "save as" picker; save to Downloads and open the file: it is the JSON the
+    server sent. Cancel the picker once: the export stays ready, no second download. Kill the process while the picker
+    is open (`adb shell am kill org.smokedetector.app` after sending the app to the background): coming back, nothing
+    is written and nothing is said falsely. `adb shell run-as org.smokedetector.app ls cache/` shows no `export`
+    folder (older builds' leftovers are removed at the start).
 12. The recents screen shows no picture of the app (`FLAG_SECURE`); screenshots are refused.
 13. Log out with logs waiting: the question; "Log out anyway": nothing is sent afterwards, and a second account on the
-    same phone sees nothing of the first.
-14. Delete the account with the password: the login says so in the account's language; `run-as … ls databases/` lists
-    no logbook of that id; `shared_prefs/smoke-detector-account-data.xml` has no key of that id.
-15. 200 % font and a narrow phone on every screen; the back button through every screen.
-16. A release build (`-Psmokedetector.releaseApiBaseUrl=…`, R8 on): open every screen once (only the R8 step ran here).
-17. **Needs Firebase (an owner decision):** create the Firebase project, add `google-services.json`, the Google services
+    same phone sees nothing of the first. Log in again (the next step needs a signed-in account).
+14. Delete the account with the password (watch whether a password manager offers itself on that field): the login says
+    so in the account's language; `run-as … ls databases/` lists no logbook of that id (nor its `-wal`, `-shm`,
+    `-journal`); `run-as … ls no_backup/` has no `refresh-token`; both preference files hold no key of that id
+    (`shared_prefs/smoke-detector-account-data.xml`, and the push memory, whose device id stays by design);
+    `cache/export` does not exist.
+15. A notification tap without Firebase, by hand: `adb shell am start -n org.smokedetector.app/.MainActivity --es type
+    duel_result` at a cold start signed in (the duels open once the account is loaded, never the login in between),
+    while offline (nothing changes) and signed out (the login, the target dropped); once more with a foreign extra
+    (`--es type nonsense`, and an extra of another type) that opens nothing.
+16. The notification permission on one Android 12 phone (no question: the system switch decides) and one Android 13+
+    phone (the question only after the button; "refused for good" is only seen after the second refusal).
+17. 200 % font and a narrow phone on every screen; the back button through every screen.
+18. A release build (`-Psmokedetector.releaseApiBaseUrl=…`, R8 on): open every screen once, and let the background
+    worker run once (`adb shell cmd jobscheduler run …` as in step 5): only the R8 step ran here.
+19. **Needs Firebase (an owner decision):** create the Firebase project, add `google-services.json`, the Google services
     plugin, `firebase-messaging` and a `FirebaseMessagingService` (`onNewToken` → `PushDevice.tokenChanged()`; a tap →
     `MainActivity` with the extra `type`), replace `NoPushTokens` (see its NOTE), and give the server its FCM
     credentials. Then: the Android 13+ question only after the button; "Don't allow" twice gives "denied"; a
     notification of each type; a tap from a cold start and while running; nothing after a logout or a deletion; a
     second account inherits nothing; a token renewal is registered again.
-18. **Needs the web host (an owner decision):** an https App Link for invites needs `/.well-known/assetlinks.json` with
+20. **Needs the web host (an owner decision):** an https App Link for invites needs `/.well-known/assetlinks.json` with
     the app's signing certificate; until then only the custom scheme works.
 
 ## State of the core
@@ -631,6 +656,20 @@ What is built, and the decisions the tests do not pin down:
 - **The auto sync tests** were rewritten by their author (they run what is due after each trigger) and pass.
 
 ## State of the screens
+
+- **Final audit of slice 4 (built):** a tapped notification that arrives while the start is still loading the account
+  waits and opens once the account is loaded (never the login in between); if nobody turns out to be signed in it is
+  dropped and the login shown; at the offline start and at "cannot start" it changes nothing. A session that ends by
+  itself (a refused renewal, `Session.end()`) ends this device's push registration at once: the token is deleted and
+  the owner forgotten, with no request, and the logs that wait stay. Profile and plan saves are not cut by closing the
+  settings (`ATOMIC` + `NonCancellable`, like the dashboard's +1): their answer still becomes the app's account, and the
+  closed screen shows nothing. The plan form follows a plan from elsewhere only when goal, target, pace or product
+  changed; the profile form follows the fields it has not edited. The export is the server's bytes unchanged
+  (`Api.downloadExport`), saved through the system's "save as" picker; a cancelled picker keeps it ready, without a
+  second download and without a word (the model cannot tell a cancel from a failed write). The first load of friends
+  and duels never stays "Loading". The saved export's sentence still says "handed over as a file"
+  (`settings_data_handedOver` in `tools/native-strings.json`, not to be changed here): "Your data was saved." would fit
+  the picker better.
 
 - **Third audit (built):** closing the dashboard (a switch of tab) is no logout: a +1 or a product write still running
   is finished and kept (the work starts even when the model is closed first, its writes run `NonCancellable`), and only
@@ -887,9 +926,9 @@ construction no id goes into a URL: every id travels in the body. How slice 3 is
 - **Risks left:** when the friends screen's scope is `Dispatchers.Main.immediate` (a `viewModelScope`) and the link
   arrives on the main thread, the invite question is asked inline (the collector runs right where `heldInvite` is
   published); on any other dispatcher a moment later. An invite taken just as the screen closes is lost. While another
-  thread is publishing, a caller of `inviteLinkOpened` may return a moment before its value shows in `heldInvite`. The
-  friends and duels screens' first load whose answer the core drops (neither an answer nor an error) still stays
-  "Loading" (the leagues' fix of the audit was not carried over to them in this round).
+  thread is publishing, a caller of `inviteLinkOpened` may return a moment before its value shows in `heldInvite`. (The
+  friends and duels screens' first load that ends with neither an answer nor an error no longer stays "Loading": fixed
+  in the final audit as for the leagues.)
 
 New in `:screens` for slice 3: `SocialContract.kt` (the
 contract shapes of `/me/invite`, `/friends…`, `/friends/nudge`, `/friends/block`, `/friends/unblock`,
@@ -1096,8 +1135,8 @@ delete the database and its `-wal`/`-shm`, refuse `logbookFor` of that account a
 `POST_NOTIFICATIONS` through an `ActivityResultLauncher`, asked from the button only; before Android 13
 `areNotificationsEnabled()`), `PushTokens` (a "not available" one now, Firebase later), `PushMemory` (SharedPreferences,
 not per account, never forgotten by a logout), the one `PushDevice` given to `AppModel.usePush` before `start`; a
-notification's tap handing its `type` alone to `AppModel.openFromPush`; the export handed to the share sheet (see
-`ExportFile`); the WorkManager worker over `syncInBackground` (built as one unique one-time request with a network
+notification's tap handing its `type` alone to `AppModel.openFromPush`; the export saved through the system's "save as" picker (see
+`ExportFile`; first planned as the share sheet); the WorkManager worker over `syncInBackground` (built as one unique one-time request with a network
 constraint and backoff, enqueued when logs wait and when the app goes to the background with logs waiting, instead of a
 periodic work; `Done` is `Result.success()`, `Retry` `Result.retry()`); the login screen's region for
 `AppModel.deletedNote`.
@@ -1141,10 +1180,10 @@ Where the app does what the web does not (decided for this slice):
 
 - **The export is handed over, not downloaded.** `DataExportModel` fetches `GET /me/export` on the button, holds the
   bytes once (`DataState.export`, an `ExportFile` that prints its size only) and drops them at `handedOver()`,
-  `handOverFailed()` or `close()`. The UI writes them to a file in a `FileProvider` folder of `cacheDir`, hands its
-  `content://` URI to the share sheet, and deletes the file when the share sheet comes back (and every file of that
-  folder at the next start, in case the app died); or, without a file of its own, `ACTION_CREATE_DOCUMENT` and the bytes
-  written to the URI the user chose. After it: "Your data was handed over as a file." (`settings_data_handedOver`,
+  `handOverFailed()` or `close()`; `handOverFailed()` keeps them (final audit, J6: a cancelled picker can be tried again
+  without a second download). The UI saves them through the system's "save as" picker (`ACTION_CREATE_DOCUMENT`) to the
+  document the user chose (decided in the final audit; the share sheet from a cache file was dropped). The bytes are the
+  server's, unchanged (`Api.downloadExport`). After it: "Your data was handed over as a file." (`settings_data_handedOver`,
   app-only). The core reads `GET /me/export` up to 16 MiB (`MAX_EXPORT_BYTES`, with its own test
   `ExportSizeTest`); every other answer keeps 1 MiB (`MAX_ANSWER_BYTES`). A larger export fails as "unexpected"; a
   streamed download would be a further change of `:core`.
@@ -1243,9 +1282,9 @@ minutes, no "browser" in the app's notification words).
 - The background sync: logs made in flight mode, the app swiped away, the connection back: the logs reach the server
   without opening the app (WorkManager's network constraint, Doze and App Standby may delay it by hours); after a
   logout or with another account signed in nothing goes out; nothing in logcat.
-- The export: the share sheet offers the JSON file (Drive, Files, mail); the cache file is gone afterwards (`adb shell
-  run-as … ls cache/`), also after the app was killed while the sheet was open; a large export (a year of logs) well
-  above 1 MiB.
+- The export: the "save as" picker offers Downloads, Drive and the like; the saved file is the JSON the server sent; a
+  cancelled picker keeps the export ready; no `cache/export` folder (`adb shell run-as … ls cache/`); a large export (a
+  year of logs) well above 1 MiB.
 - Deleting the account: the password field hidden with the password keyboard and autofill "password" (never "new
   password"); after the deletion the login says the word in the account's language and TalkBack reads it once (a region
   that was there first); the logbook's database files are gone (`run-as … ls databases/`); the app's other data of the

@@ -3040,10 +3040,11 @@ light and of dark mode, one per colour scheme.
 
 ### 6.4 Android client: the core, the screens of slices 1 to 4, the app (step 10)
 
-**Built.** The core (`:core`, all 158 test runs pass, with the rules of the second audit), the screens of slice 1 (the
-start and the account screens), slice 2 (the dashboard) and slice 3 (friends, duels, leagues, the main menu, the invite
-link) in `:screens`, with the rules of both audits (385 of 386 test runs pass; the one that fails counts the start's
-own `POST /auth/refresh` wrongly and goes back to its author), and the Android app over them (`:app`: compiles, passes Lint, shrinks with R8 for release; no tests of
+**Built.** The core (`:core`, all 162 test runs pass, with the rules of the second audit and the raw call of the data
+export), the screens of slice 1 (the start and the account screens), slice 2 (the dashboard), slice 3 (friends, duels,
+leagues, the main menu, the invite link) and slice 4 (the feed, the progress, the settings, "More", deleting the
+account, notifications, the background sync) in `:screens`, with the rules of every audit (all 623 test runs pass),
+and the Android app over them (`:app`: compiles, passes Lint, shrinks with R8 for release; no tests of
 its own yet, never run on a device). How to build and test, the versions, which web tests were
 ported, changed or dropped, and the decisions of the implementation (transport, locks, scopes, storage):
 `android/README.md`.
@@ -3230,14 +3231,37 @@ sends only the logbook of the account last signed in, with that account's own se
 The core reads `GET /me/export` up to 16 MiB (`MAX_EXPORT_BYTES`, with a test of its own); every other answer keeps
 1 MiB.
 
-The app: the export goes to one file in `cache/export/`, served by a `FileProvider` limited to that folder (not
-exported, a read grant per intent) and deleted when the share sheet returns and at the next start. `Logbooks.erase`
+The app: the export is saved where the user picks, through the system's "save as" picker
+(`ACTION_CREATE_DOCUMENT`): the bytes the server sent (`Api.downloadExport`, never parsed and written again) go to the
+chosen file, and only then is it "handed over"; a cancelled picker or a failed write keeps the export ready, without a
+second download. No cache file and no `FileProvider` any more (a leftover `cache/export` of older builds is removed at
+the start, at a logout and at a deletion). `Logbooks.erase`
 closes the account's Room database under its lock and deletes its files (`-journal`, `-shm`, `-wal`); the process never
 opens it again. `POST_NOTIFICATIONS` is asked from the button only; `PushTokens` answers "not available" until a
 Firebase project exists (an owner decision: `google-services.json`, `firebase-messaging`, the server's FCM
 credentials). The background sync is a WorkManager 2.12 `CoroutineWorker` over `syncInBackground`: one unique one-time
 request (`KEEP`) with a network constraint and exponential backoff, enqueued when logs wait, cancelled when the account
 goes. A placeholder adaptive launcher icon in the brand's colour.
+
+**The final audit of slice 4.** A tapped notification during the start is held while the route is `Loading` and opened
+once the account is loaded; a sign-out or a failed start drops it; the offline start and "cannot start" ignore it. A
+session that ends by itself launches `PushDevice.sessionEnded` for the account that was loaded: registrations under way
+are overtaken, and the token is deleted and the owner forgotten without a request (the server removes the device when
+FCM reports the token gone). Profile and plan saves run `ATOMIC` and `NonCancellable`: closing the settings cannot cut
+a request that was sent, and its answer still reaches `AppModel.account`. The plan form follows a changed choice only
+(goal, target, pace, product), the profile form each field it has not edited. The first load of friends, duels and
+leagues that ends with neither an answer nor an error shows "something unexpected" with "Try again".
+
+**Known limits (Android):**
+
+- A deletion of the account whose answer was lost (the server deleted it, the app never heard the 204) leaves the
+  account's data on the phone until the next logout there, as on iOS and the web.
+- Between the check that the session is still the deleted account's and `Session.end()` there is a tiny window in
+  which a renewal to another account could slip in: the session has no "end if it is still this account".
+- A `/devices/remove` that fails (at a logout or a deletion) is not repeated; the server keeps that device until FCM
+  reports the token gone (the token is deleted on the phone in any case).
+- The notification permission's "refused for good" is only seen after the second refusal (Android offers no other
+  signal).
 
 **Not built yet:** FCM, sounds and animations, focus handling (the app moves the focus nowhere yet). The owner's first
 run on a real phone: the ordered checklist in `android/README.md` ("First run on a real phone").
