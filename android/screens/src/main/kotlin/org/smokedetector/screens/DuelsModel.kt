@@ -1,12 +1,21 @@
 package org.smokedetector.screens
 
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.smokedetector.core.Services
 
 // Slice 3: the duels screen (SRS FR-COMP-01 to FR-COMP-05, FR-COMP-09; HLD §4.8, §6.2 "The duels screen"; the web's
-// `app/useDuels.ts`, `screens/DuelsScreen.tsx` and `screens/duels/*`). Declarations only: not built yet.
+// `app/useDuels.ts`, `screens/DuelsScreen.tsx` and `screens/duels/*`).
 
 /** The four lengths of a duel (`DuelPeriod`), in their order; [OneWeek] is chosen when the screen opens. */
 public enum class DuelPeriod(public val days: Int, public val words: StringKey) {
@@ -155,6 +164,12 @@ public data class DuelsState(
 ) {
     /** A change is on its way: every other change is disabled. */
     val locked: Boolean get() = working != null
+
+    /** Keys, numbers of entries and flags only (NFR-06): no name, no figure, no id. */
+    override fun toString(): String =
+        "DuelsState(loaded=$loaded, loadError=$loadError, none=$none, incoming=${incoming.size}, outgoing=${outgoing.size}, " +
+            "running=${running.size}, finished=${finished.size}, newDuel=${newDuel != null}, days=${days.size}, " +
+            "loadingDays=${loadingDays.size}, message=$message, status=$status, working=${working?.javaClass?.simpleName})"
 }
 
 /**
@@ -179,36 +194,398 @@ public data class DuelsState(
 public class DuelsModel internal constructor(
     private val services: Services,
     private val me: Me,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
 ) {
-    public val state: StateFlow<DuelsState>
-        get() = TODO("not built yet")
+    // How it keeps its state (as the friends screen): its fields under [lock], a plain monitor, the whole state built
+    // from them in one step ([publish]); its work in [own], a child job of the caller's scope that [close] cancels. An
+    // answer is mapped at once to the views the screen shows ([Row]): of a running duel nothing of the friend but who is
+    // ahead and the friend's counted days is kept, and no time of a duel but the day until which a challenge to the user
+    // can be answered.
+    private val lock = Any()
+    private val job = SupervisorJob(scope.coroutineContext[Job])
+    private val nothingEscapes = CoroutineExceptionHandler { _, _ -> change { message = words(StringKey.ProblemUnexpected) } }
+    private val own = CoroutineScope(scope.coroutineContext + job + nothingEscapes)
+    private val api = services.apiFor(me.id)
+
+    // Guarded by `lock`.
+    private var alive = true
+    private var started = false
+    private var loaded = false
+    private var loadError: Text? = null
+    private var rows: List<Row> = emptyList()
+    private var friends: List<Challengeable> = emptyList()
+    private var chosen: String? = null
+    private var period = DuelPeriod.OneWeek
+    private var days: Map<String, DuelDaysView> = emptyMap()
+    private var loadingDays: Set<String> = emptySet()
+    private var message: Text? = null
+    private var status: Text? = null
+    private var working: DuelsAction? = null
+    private var newest = 0L
+    private var changes = 0L
+
+    /** Which list a duel is in. */
+    private enum class Place { Incoming, Outgoing, Running, Finished }
+
+    /**
+     * A duel as the screen shows it: [view] is a [ChallengeView], [RunningDuelView] or [FinishedDuelView]; [name] the
+     * opponent's name or [StringKey.DuelsFormerFriend] (for the statuses); [opponent] the name for the days' table,
+     * `null` when the days cannot be shown.
+     */
+    private class Row(val duelId: String, val place: Place, val view: Any, val name: Any, val opponent: String?)
+
+    private val _state = MutableStateFlow(DuelsState())
+
+    public val state: StateFlow<DuelsState> = _state.asStateFlow()
 
     /** Loads the duels and the friends. Called once, when the screen is shown. */
-    public fun start(): Job = TODO("not built yet")
+    public fun start(): Job {
+        if (synchronized(lock) { started.also { started = true } }) return doneJob()
+
+        return own.launch { load() }
+    }
 
     /** The screen is gone: nothing more is sent or asked, no answer changes the state. */
-    public fun close(): Unit = TODO("not built yet")
+    public fun close() {
+        synchronized(lock) { alive = false }
+        job.cancel()
+    }
 
     /** "Try again" after [DuelsState.loadError]. */
-    public fun retry(): Job = TODO("not built yet")
+    public fun retry(): Job = act(DuelsAction.Load, quiet = true) { load() }
 
     /** "Whom do you challenge?" */
-    public fun chooseOpponent(userId: String): Unit = TODO("not built yet")
+    public fun chooseOpponent(userId: String) {
+        change { chosen = userId }
+    }
 
     /** "For how long?" */
-    public fun choosePeriod(period: DuelPeriod): Unit = TODO("not built yet")
+    public fun choosePeriod(period: DuelPeriod) {
+        change { this.period = period }
+    }
 
     /** "Challenge": the friend and the period chosen. Without a friend nothing is sent. */
-    public fun challenge(): Job = TODO("not built yet")
+    public fun challenge(): Job {
+        val (friend, periodDays) = synchronized(lock) { (opponent() ?: return doneJob()) to period.days }
 
-    public fun accept(duelId: String): Job = TODO("not built yet")
+        return act(DuelsAction.Challenge) {
+            val body = buildJsonObject {
+                put("opponentId", friend.userId)
+                put("periodDays", periodDays)
+            }
+            val answer = attempt { api.post("/duels", body) } ?: return@act
+            answer.fold(
+                onSuccess = {
+                    change { status = words(StringKey.DuelsChallenged, friend.name) }
+                    load()
+                },
+                onFailure = { refused(it) },
+            )
+        }
+    }
 
-    public fun decline(duelId: String): Job = TODO("not built yet")
+    public fun accept(duelId: String): Job {
+        val name = rowIn(Place.Incoming, duelId)?.name ?: return doneJob()
+
+        return act(DuelsAction.Accept(duelId)) {
+            val answer = attempt { api.post("/duels/accept", duelBody(duelId)).decodeAs(Duel.serializer()) } ?: return@act
+            answer.fold(
+                onSuccess = { active ->
+                    val row = rowOf(active)
+                    update {
+                        rows = rows.mapNotNull { if (it.duelId == active.id) row else it }
+                        status = active.startsOn?.let { words(StringKey.DuelsAccepted, name, DayAndMonth(it)) }
+                            ?: words(StringKey.DuelsAcceptedNoDate, name)
+                    }
+                    load()
+                },
+                onFailure = { refused(it) },
+            )
+        }
+    }
+
+    public fun decline(duelId: String): Job {
+        val name = rowIn(Place.Incoming, duelId)?.name ?: return doneJob()
+
+        return closeDuel(DuelsAction.Decline(duelId), "/duels/decline", duelId, words(StringKey.DuelsDeclined, name))
+    }
 
     /** "Take back" of an own challenge. */
-    public fun withdraw(duelId: String): Job = TODO("not built yet")
+    public fun withdraw(duelId: String): Job {
+        val name = rowIn(Place.Outgoing, duelId)?.name ?: return doneJob()
+
+        return closeDuel(DuelsAction.Withdraw(duelId), "/duels/cancel", duelId, words(StringKey.DuelsWithdrawn, name))
+    }
 
     /** "Show the days": opens the table of the duel, or closes it. */
-    public fun toggleDays(duelId: String): Job = TODO("not built yet")
+    public fun toggleDays(duelId: String): Job {
+        val opponent = synchronized(lock) {
+            if (!alive || duelId in loadingDays) return doneJob()
+            if (duelId in days) {
+                days = days - duelId
+                publish()
+                return doneJob()
+            }
+            val opponent = rows.firstOrNull { it.duelId == duelId }?.opponent ?: return doneJob()
+            loadingDays = loadingDays + duelId
+            message = null
+            publish()
+            opponent
+        }
+
+        // A read, outside the lane of changes.
+        return own.launch {
+            try {
+                val answer = attempt { api.post("/duels/show", duelBody(duelId)).decodeAs(DuelDetail.serializer()) }
+                val error = answer?.exceptionOrNull()
+                val table = answer?.getOrNull()?.let { detail ->
+                    // The days as levels, never a number; nothing else of the answer is kept.
+                    DuelDaysView(
+                        caption = words(StringKey.DuelsDaysTable, opponent),
+                        opponent = opponent,
+                        rows = detail.days.map { day ->
+                            DuelDayRow(day.day, levelOf(day.mine) ?: words(StringKey.DuelsStillOpen), levelOf(day.theirs) ?: words(StringKey.DuelsNotFinal))
+                        },
+                    )
+                }
+                change {
+                    if (table != null) days = days + (duelId to table)
+                    if (error != null) message = explainDuels(error)
+                }
+                // Lists that were out of date are loaded again, in the lane (not while a change is on its way).
+                if (error != null && isStaleDuels(error)) act(DuelsAction.Load, quiet = true) { load() }
+            } finally {
+                synchronized(lock) {
+                    loadingDays = loadingDays - duelId
+                    if (alive) publish()
+                }
+            }
+        }
+    }
+
+    // --- the work ---
+
+    /** `GET /duels` and `GET /friends` together; only the newest answer is shown. */
+    private suspend fun load() {
+        val (number, changesBefore) = synchronized(lock) { ++newest to changes }
+        val answer = attempt {
+            coroutineScope {
+                val duels = async { api.get("/duels").decodeAs(DuelList.serializer()) }
+                val overview = async { api.get("/friends").decodeAs(FriendOverview.serializer()) }
+                // Mapped at once to what the screen shows.
+                val rows = duels.await().duels.mapNotNull { rowOf(it) }
+                val friends = overview.await().friends.map { Challengeable(it.user.userId, it.user.displayName) }.sortedByName { it.name }
+                rows to friends
+            }
+        } ?: return
+        change {
+            if (number != newest) return
+            answer.fold(
+                onSuccess = { (newRows, newFriends) ->
+                    if (changesBefore == changes) {
+                        rows = newRows
+                        friends = newFriends
+                        loaded = true
+                    }
+                    loadError = null
+                },
+                onFailure = { loadError = explain(it).message ?: words(StringKey.ProblemUnexpected) },
+            )
+        }
+    }
+
+    /** Declining and taking back answer 204: the duel goes from the lists, and the status says what happened. */
+    private fun closeDuel(action: DuelsAction, path: String, duelId: String, said: Text): Job = act(action) {
+        val answer = attempt { api.post(path, duelBody(duelId)) } ?: return@act
+        answer.fold(
+            onSuccess = {
+                update {
+                    rows = rows.filter { it.duelId != duelId }
+                    status = said
+                }
+            },
+            onFailure = { refused(it) },
+        )
+    }
+
+    /** A refusal in the words of the app; lists that were out of date are loaded again. */
+    private suspend fun refused(error: Throwable) {
+        change { message = explainDuels(error) }
+        if (isStaleDuels(error)) load()
+    }
+
+    /** One change at a time, for the whole screen (see [FriendsModel]). */
+    private fun act(action: DuelsAction, quiet: Boolean = false, task: suspend () -> Unit): Job {
+        synchronized(lock) {
+            if (!alive || working != null) return doneJob()
+            working = action
+            if (!quiet) {
+                message = null
+                status = null
+            }
+            publish()
+        }
+
+        return own.launch {
+            try {
+                task()
+            } finally {
+                synchronized(lock) {
+                    working = null
+                    if (alive) publish()
+                }
+            }
+        }
+    }
+
+    private fun rowIn(place: Place, duelId: String): Row? = synchronized(lock) { rows.firstOrNull { it.duelId == duelId && it.place == place } }
+
+    /** A duel as the screen shows it; `null` for one it does not list (declined by the user, or of a kind it does not know). */
+    private fun rowOf(duel: Duel): Row? {
+        val period = DuelPeriod.entries.firstOrNull { it.days == duel.periodDays } ?: return null
+        val periodWords = words(period.words)
+        val opponent = duel.opponent?.displayName
+        val name: Any = opponent ?: words(StringKey.DuelsFormerFriend)
+        val dates = datesOf(periodWords, duel.startsOn, duel.endsOn)
+
+        return when (duel.status) {
+            "proposed" -> if (duel.challenger) {
+                Row(duel.id, Place.Outgoing, ChallengeView(duel.id, words(StringKey.DuelsOutgoing, name), periodWords, null, listOf(words(StringKey.DuelsWithdrawName, name))), name, null)
+            } else {
+                val until = localDayAt(duel.expiresAt, me.timeZone)?.let { words(StringKey.DuelsAnswerUntil, DayAndMonth(it)) }
+                val actions = listOf(words(StringKey.DuelsAcceptName, name), words(StringKey.DuelsDeclineName, name))
+                Row(duel.id, Place.Incoming, ChallengeView(duel.id, words(StringKey.DuelsIncoming, name, periodWords), periodWords, until, actions), name, null)
+            }
+            "active" -> {
+                val standing = when (duel.standing) {
+                    "ahead" -> words(StringKey.DuelsAhead)
+                    "behind" -> words(StringKey.DuelsBehind, name)
+                    "level" -> words(StringKey.DuelsLevel)
+                    else -> if ((duel.mine?.countedDays ?: 0) + (duel.theirs?.countedDays ?: 0) == 0) words(StringKey.DuelsNoDayYet) else words(StringKey.DuelsStandingLater)
+                }
+                // Of the friend only the counted days: never a percentage, smoke-free days or check-ins.
+                val counted = duel.theirs?.countedDays?.let { words(if (it == 1) StringKey.DuelsCountedOne else StringKey.DuelsCountedOther, name, it) }
+                val view = RunningDuelView(
+                    duelId = duel.id,
+                    against = words(StringKey.DuelsAgainst, name),
+                    dates = dates,
+                    standing = standing,
+                    own = duel.mine?.reductionPercent?.let(::ownReduction),
+                    theirCounted = counted,
+                    showDays = opponent?.let { words(StringKey.DuelsShowDaysName, it) },
+                )
+                Row(duel.id, Place.Running, view, name, opponent)
+            }
+            // What the user declined themself is nothing to list.
+            "declined" -> when {
+                !duel.challenger -> null
+                opponent == null -> finished(duel, name, null, dates, words(StringKey.DuelsDeclinedAnonymous))
+                else -> finished(duel, name, opponent, dates, words(StringKey.DuelsDeclinedByThem, opponent))
+            }
+            "expired" -> finished(
+                duel, name, opponent, dates,
+                when {
+                    duel.challenger && opponent == null -> words(StringKey.DuelsExpiredMineAnonymous)
+                    duel.challenger -> words(StringKey.DuelsExpiredMine, opponent!!)
+                    opponent == null -> words(StringKey.DuelsExpiredTheirsAnonymous)
+                    else -> words(StringKey.DuelsExpiredTheirs, opponent)
+                },
+            )
+            "cancelled" -> finished(duel, name, opponent, dates, words(StringKey.DuelsCancelled))
+            "forfeited" -> finished(duel, name, opponent, dates, words(StringKey.DuelsForfeited))
+            "completed" -> {
+                val ending = when (duel.outcome) {
+                    "won" -> if (opponent == null) words(StringKey.DuelsWonAnonymous) else words(StringKey.DuelsWon, opponent)
+                    "lost" -> if (opponent == null) words(StringKey.DuelsLostAnonymous) else words(StringKey.DuelsLost, opponent)
+                    else -> if (opponent == null) words(StringKey.DuelsDrawAnonymous) else words(StringKey.DuelsDraw, opponent)
+                }
+                finished(duel, name, opponent, dates, ending)
+            }
+            // A status this version does not know is left out.
+            else -> null
+        }
+    }
+
+    /** A duel that is over; only a decided one has results, XP and its days. */
+    private fun finished(duel: Duel, name: Any, opponent: String?, dates: Text, ending: Text): Row {
+        val decided = duel.status == "completed"
+        val theirs = duel.theirs?.reductionPercent
+        val xp = duel.xp ?: 0
+        val view = FinishedDuelView(
+            duelId = duel.id,
+            ending = ending,
+            dates = dates,
+            own = if (decided) duel.mine?.reductionPercent?.let(::ownReduction) else null,
+            theirs = if (decided && opponent != null && theirs != null) theirReduction(opponent, theirs) else null,
+            // A reward of 0 is not celebrated (FR-COMP-03).
+            xp = if (decided && xp > 0) words(StringKey.DuelsXp, Amount(xp)) else null,
+            showDays = if (decided && opponent != null) words(StringKey.DuelsShowDaysName, opponent) else null,
+        )
+
+        return Row(duel.id, Place.Finished, view, name, if (decided) opponent else null)
+    }
+
+    // --- the state; every function below is called holding [lock] ---
+
+    /** The friend chosen, or the first one (also when the one chosen is not a friend any more). */
+    private fun opponent(): Challengeable? = friends.firstOrNull { it.userId == chosen } ?: friends.firstOrNull()
+
+    private inline fun update(block: () -> Unit) = change {
+        if (loaded) changes += 1
+        block()
+    }
+
+    private inline fun change(block: () -> Unit) {
+        synchronized(lock) {
+            if (!alive) return
+            block()
+            publish()
+        }
+    }
+
+    private fun publish() {
+        @Suppress("UNCHECKED_CAST")
+        fun <T> viewsIn(place: Place): List<T> = rows.filter { it.place == place }.map { it.view as T }
+        val shown = rows.isNotEmpty()
+        _state.value = DuelsState(
+            loaded = loaded,
+            loadError = loadError,
+            none = if (loaded && !shown) words(StringKey.DuelsNone) else null,
+            incoming = viewsIn(Place.Incoming),
+            outgoing = viewsIn(Place.Outgoing),
+            running = viewsIn(Place.Running),
+            finished = viewsIn(Place.Finished),
+            newDuel = if (loaded) NewDuelView(friends, opponent()?.userId, period, if (friends.isEmpty()) words(StringKey.DuelsNoFriends) else null) else null,
+            days = days,
+            loadingDays = loadingDays,
+            message = message,
+            status = status,
+            working = working,
+        )
+    }
+
+    private companion object {
+        /** "1 week, 30 November to 6 December 2026", or the period alone before the duel has dates. */
+        fun datesOf(period: Text, startsOn: String?, endsOn: String?): Text {
+            val ends = if (startsOn == null || endsOn == null) null else periodEnds(startsOn, endsOn)
+
+            return if (ends == null) period else words(StringKey.DuelsDates, period, ends.first, ends.second)
+        }
+
+        /** "You: 40 % less", "You: 12 % more": never a minus sign. */
+        fun ownReduction(percent: Int): Text =
+            if (percent < 0) words(StringKey.DuelsYouMore, -percent) else words(StringKey.DuelsYouLess, percent)
+
+        fun theirReduction(name: String, percent: Int): Text =
+            if (percent < 0) words(StringKey.DuelsTheyMore, name, -percent) else words(StringKey.DuelsTheyLess, name, percent)
+
+        /** A day's level (`DuelDayLevel`); `null` while it does not count, and for a level this version does not know. */
+        fun levelOf(level: String?): Text? = when (level) {
+            "smoke_free" -> words(StringKey.DuelsDayLevelSmokeFree)
+            "well_under" -> words(StringKey.DuelsDayLevelWellUnder)
+            "under" -> words(StringKey.DuelsDayLevelUnder)
+            "not_under" -> words(StringKey.DuelsDayLevelNotUnder)
+            else -> null
+        }
+    }
 }
