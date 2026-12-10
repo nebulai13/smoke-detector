@@ -1775,6 +1775,78 @@
         }
       }
     },
+    "duels.percentTheyLess": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %lld %% less"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %lld %% weniger"
+          }
+        }
+      },
+      "comment": "The web's words with the percent sign escaped."
+    },
+    "duels.percentTheyMore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %lld %% more"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %lld %% mehr"
+          }
+        }
+      },
+      "comment": "The web's words with the percent sign escaped."
+    },
+    "duels.percentYouLess": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You: %lld %% less"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du: %lld %% weniger"
+          }
+        }
+      },
+      "comment": "The web's words with the percent sign escaped."
+    },
+    "duels.percentYouMore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You: %lld %% more"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du: %lld %% mehr"
+          }
+        }
+      },
+      "comment": "The web's words with the percent sign escaped."
+    },
     "duels.period": {
       "extractionState": "manual",
       "localizations": {
@@ -2064,40 +2136,6 @@
         }
       }
     },
-    "duels.theyLess": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: %lld % less"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: %lld % weniger"
-          }
-        }
-      }
-    },
-    "duels.theyMore": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: %lld % more"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: %lld % mehr"
-          }
-        }
-      }
-    },
     "duels.title": {
       "extractionState": "manual",
       "localizations": {
@@ -2264,40 +2302,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Du"
-          }
-        }
-      }
-    },
-    "duels.youLess": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You: %lld % less"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Du: %lld % weniger"
-          }
-        }
-      }
-    },
-    "duels.youMore": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You: %lld % more"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Du: %lld % mehr"
           }
         }
       }
@@ -4656,23 +4660,6 @@
         }
       }
     },
-    "leagues.less": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld % less"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld % weniger"
-          }
-        }
-      }
-    },
     "leagues.level": {
       "extractionState": "manual",
       "localizations": {
@@ -4703,23 +4690,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Monat"
-          }
-        }
-      }
-    },
-    "leagues.more": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld % more"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld % mehr"
           }
         }
       }
@@ -4808,6 +4778,42 @@
           }
         }
       }
+    },
+    "leagues.percentLess": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld %% less"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld %% weniger"
+          }
+        }
+      },
+      "comment": "The web's words with the percent sign escaped."
+    },
+    "leagues.percentMore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld %% more"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld %% mehr"
+          }
+        }
+      },
+      "comment": "The web's words with the percent sign escaped."
     },
     "leagues.problem.planRequired": {
       "extractionState": "manual",

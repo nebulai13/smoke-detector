@@ -76,11 +76,11 @@ kinds = {
     'duels.incoming': 'tt', 'duels.answerUntil': 't', 'duels.acceptName': 't', 'duels.declineName': 't',
     'duels.accepted': 'tt', 'duels.acceptedNoDate': 't', 'duels.declined': 't', 'duels.outgoing': 't',
     'duels.withdrawName': 't', 'duels.withdrawn': 't', 'duels.against': 't', 'duels.dates': 'ttt',
-    'duels.youLess': 'n', 'duels.youMore': 'n', 'duels.theyLess': 'tn', 'duels.theyMore': 'tn',
+    'duels.percentYouLess': 'n', 'duels.percentYouMore': 'n', 'duels.percentTheyLess': 'tn', 'duels.percentTheyMore': 'tn',
     'duels.counted': 'tn', 'duels.behind': 't', 'duels.showDaysName': 't', 'duels.daysTable': 't',
     'duels.won': 't', 'duels.lost': 't', 'duels.draw': 't', 'duels.xp': 'n', 'duels.declinedByThem': 't',
     'duels.expiredMine': 't', 'duels.expiredTheirs': 't', 'duels.challenged': 't',
-    'leagues.dates': 'tt', 'leagues.rank': 'n', 'leagues.less': 'n', 'leagues.more': 'n',
+    'leagues.dates': 'tt', 'leagues.rank': 'n', 'leagues.percentLess': 'n', 'leagues.percentMore': 'n',
     'leagues.smokeFree': 'n', 'leagues.checkIns': 'n', 'leagues.counted': 'n',
     'leagues.award': 'tnn', 'leagues.awardNoXp': 'tn', 'leagues.xp': 'n',
 }
@@ -132,6 +132,17 @@ def convert(key, value):
     return result
 
 
+# slice 3: the sentences with a percentage are the web's words with the percent sign escaped (`%%`), which a format
+# string needs; under keys of the app's own (`TextKey.percentKeysOfTheWeb`).
+percent_keys = {
+    'duels.percentYouLess': 'duels.youLess', 'duels.percentYouMore': 'duels.youMore',
+    'duels.percentTheyLess': 'duels.theyLess', 'duels.percentTheyMore': 'duels.theyMore',
+    'leagues.percentLess': 'leagues.less', 'leagues.percentMore': 'leagues.more',
+}
+for app_key, web_key in percent_keys.items():
+    app_only[app_key] = tuple(convert(app_key, table[web_key].replace('%', '%%')) for table in (en, de))
+
+
 def unit(value):
     return {'stringUnit': {'state': 'translated', 'value': value}}
 
@@ -151,7 +162,8 @@ for key in keys:
             locs[lang] = unit(convert(key, table[key]))
     strings[key] = {'extractionState': 'manual', 'localizations': locs}
     if key in app_only:
-        strings[key]['comment'] = 'The app\'s own words (not on the web).'
+        strings[key]['comment'] = ('The web\'s words with the percent sign escaped.' if key in percent_keys
+                                   else 'The app\'s own words (not on the web).')
 catalog = {'sourceLanguage': 'en', 'strings': dict(sorted(strings.items())), 'version': '1.0'}
 print(json.dumps(catalog, ensure_ascii=False, indent=2))
 print(len(keys), 'keys', file=sys.stderr)

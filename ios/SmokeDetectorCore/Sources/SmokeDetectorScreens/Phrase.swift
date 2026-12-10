@@ -510,12 +510,14 @@ public enum TextKey: String, Hashable, Sendable, CaseIterable {
     case duelsAgainst = "duels.against"
     /// `%@, %@ to %@`: the period (`.key`), the two ends.
     case duelsDates = "duels.dates"
+    // The four sentences with a percentage are the app's own keys: the web's words (`duels.youLess`, …) with the
+    // percent sign escaped (`%%`), which a format string needs (`TextKey.percentKeysOfTheWeb`).
     /// `%lld`: the percentage.
-    case duelsYouLess = "duels.youLess"
-    case duelsYouMore = "duels.youMore"
+    case duelsYouLess = "duels.percentYouLess"
+    case duelsYouMore = "duels.percentYouMore"
     /// `%@: %lld`: the name, the percentage.
-    case duelsTheyLess = "duels.theyLess"
-    case duelsTheyMore = "duels.theyMore"
+    case duelsTheyLess = "duels.percentTheyLess"
+    case duelsTheyMore = "duels.percentTheyMore"
     /// Plural, `%@: %lld`: the name, the friend's counted days.
     case duelsCounted = "duels.counted"
     case duelsAhead = "duels.ahead"
@@ -580,9 +582,10 @@ public enum TextKey: String, Hashable, Sendable, CaseIterable {
     case leaguesYou = "leagues.you"
     /// `%lld.`
     case leaguesRank = "leagues.rank"
-    /// `%lld % less`.
-    case leaguesLess = "leagues.less"
-    case leaguesMore = "leagues.more"
+    /// `%lld %% less`: the app's own key, the web's `leagues.less` with the percent sign escaped.
+    case leaguesLess = "leagues.percentLess"
+    /// The web's `leagues.more` with the percent sign escaped.
+    case leaguesMore = "leagues.percentMore"
     case leaguesAhead = "leagues.ahead"
     case leaguesLevel = "leagues.level"
     case leaguesBehind = "leagues.behind"
@@ -642,7 +645,15 @@ public enum TextKey: String, Hashable, Sendable, CaseIterable {
     ]
 
     /// The keys of slice 3 the web does not have (`appOnly`).
-    static let slice3AppOnly: Set<TextKey> = [.friendsShare]
+    static let slice3AppOnly: Set<TextKey> = [
+        .friendsShare, .duelsYouLess, .duelsYouMore, .duelsTheyLess, .duelsTheyMore, .leaguesLess, .leaguesMore,
+    ]
+
+    /// The keys whose words are the web's with the percent sign escaped (`%` → `%%`), and the web's key of each.
+    public static let percentKeysOfTheWeb: [TextKey: String] = [
+        .duelsYouLess: "duels.youLess", .duelsYouMore: "duels.youMore", .duelsTheyLess: "duels.theyLess",
+        .duelsTheyMore: "duels.theyMore", .leaguesLess: "leagues.less", .leaguesMore: "leagues.more",
+    ]
 }
 
 extension ProductType {
