@@ -173,6 +173,13 @@ public final class DashboardModel {
     @ObservationIgnored private var writtenOrder: [String] = []
     /// The last request for the earlier days failed: the next reload asks again (B1).
     @ObservationIgnored private var earlierFailed = false
+    /// The id in the outbox of each written key of `unsettled`: the log's id (a log), or the id of the log it takes back
+    /// (an "Undo").
+    @ObservationIgnored private var outboxIds: [String: String] = [:]
+    /// A sync did not end cleanly (it threw, perhaps after batches the server took, G7a): what the server holds of this
+    /// visit's logs is not known from the order. The next dashboard answer settles it without the order: its count, and
+    /// on top only the changes whose entry is still in the outbox.
+    @ObservationIgnored private var syncBroke = false
 
     /// How often one sync goes round again while the outbox empties.
     private static let maxRounds = 10
@@ -396,6 +403,7 @@ public final class DashboardModel {
             if let undoKey {
                 unsettled[undoKey]?.written = true
                 writtenOrder.append(undoKey)
+                outboxIds[undoKey] = last.id
             }
             let waiting = try await book.pending()
             if alive {
@@ -510,6 +518,12 @@ public final class DashboardModel {
         try app.services.logbook(for: accountId)
     }
 
+    /// Drops what belongs to keys no longer in `unsettled`.
+    private func forgetSettled() {
+        writtenOrder.removeAll { unsettled[$0] == nil }
+        outboxIds = outboxIds.filter { unsettled[$0.key] != nil }
+    }
+
     /// Works out what is shown from the server's day, the changes on top, the earlier days and the nudges.
     private func recount() {
         if let server {
@@ -552,7 +566,7 @@ public final class DashboardModel {
             lastLog = nil
             canUndo = false
             unsettled = [:]
-            writtenOrder = []
+            forgetSettled()
             recount()
             async let asked: Void = loadNudges()
             async let days: Void = loadEarlier(for: day.date)
@@ -576,6 +590,17 @@ public final class DashboardModel {
             }
             loadedOnce = true
             loadProblem = nil
+            if stamp == at, syncBroke, let stillOut = try? await logbook().pendingIds(), alive, stamp == at {
+                // After a broken sync (G7a): what is no longer in the outbox, the server took (or refused); its count
+                // holds it (or never will), so it is not counted on top.
+                syncBroke = false
+                for (key, change) in unsettled where change.written {
+                    if let id = outboxIds[key], !stillOut.contains(id) {
+                        unsettled[key] = nil
+                    }
+                }
+                forgetSettled()
+            }
             if stamp == at {
                 // Neither the day nor the progress of an answer asked before a newer one was taken over (B2).
                 progress = dashboard.progress
@@ -679,6 +704,7 @@ public final class DashboardModel {
         }
         unsettled[key]?.written = true
         writtenOrder.append(key)
+        outboxIds[key] = entry.id
         if alive {
             lastLog = (key, entry.id, entry.count)
             canUndo = true
@@ -768,11 +794,13 @@ public final class DashboardModel {
                     for key in written {
                         unsettled[key] = nil
                     }
-                    writtenOrder.removeAll { unsettled[$0] == nil }
+                    forgetSettled()
+                    syncBroke = false
                 }
                 break
             }
         } catch {
+            syncBroke = true
             if let waiting = try? await book.pending(), alive {
                 pending = waiting
             }
@@ -794,7 +822,7 @@ public final class DashboardModel {
                 for key in order.prefix(ownDone) {
                     unsettled[key] = nil
                 }
-                writtenOrder.removeAll { unsettled[$0] == nil }
+                forgetSettled()
                 if let day, !refused {
                     await takeDay(day)
                 } else {
