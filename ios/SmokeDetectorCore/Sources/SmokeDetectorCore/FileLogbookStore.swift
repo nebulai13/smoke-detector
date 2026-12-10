@@ -3,10 +3,10 @@ import Foundation
 // The logbook's storage in the app (HLD §6.5; protocol `LogbookStore`): one JSON file per user, instead of SwiftData.
 // Foundation only, so it lives in the package and is tested on Linux (`FileLogbookStoreTests`, and the store contract
 // that `InMemoryLogbookStore` meets too: `LogbookStoreContractTests`). It replaces the uncompiled copy in
-// `ios/App/Sources/Storage/FileLogbookStore.swift`, which is to be DELETED when this one is built (the app then uses
-// this one; `defaultDirectory()` with its Apple-only backup flag stays in the app).
+// `ios/App/Sources/Storage/FileLogbookStore.swift` (deleted; the app uses this one; `defaultDirectory()` with its
+// Apple-only backup flag stays in the app).
 //
-// NOT BUILT YET: every body below is a placeholder. What it must do:
+// What it does:
 //
 // - **One file per user**: `file(of:in:)`, `logbook-<userId percent-encoded>.json` in the directory (created when
 //   missing). An actor: every call is one atomic step.
@@ -34,56 +34,178 @@ public actor FileLogbookStore: LogbookStore {
     /// The file of this store.
     public nonisolated let file: URL
 
+    /// What the file holds. `known` and `kept` (and anything a later version adds) are optional when read.
+    private struct Contents: Codable {
+        var version = FileLogbookStore.fileVersion
+        /// Oldest first: a new entry always has the highest `seq`.
+        var outbox: [OutboxEntry] = []
+        /// Never lowered, also not by `clear()`.
+        var lastGivenSeq: Int64 = 0
+        /// The ids the server may know: sent at least once, or corrected here.
+        var known: Set<String> = []
+        var kept: [Rejected] = []
+
+        init() {}
+
+        private enum CodingKeys: String, CodingKey {
+            case version, outbox, lastGivenSeq, known, kept
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            // A file without `version` is of the uncompiled app store: version 1.
+            version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+            outbox = try container.decode([OutboxEntry].self, forKey: .outbox)
+            lastGivenSeq = try container.decode(Int64.self, forKey: .lastGivenSeq)
+            known = try container.decodeIfPresent(Set<String>.self, forKey: .known) ?? []
+            kept = try container.decodeIfPresent([Rejected].self, forKey: .kept) ?? []
+            // The counter never goes behind what the outbox holds (a file written by hand, or by a build with a bug).
+            lastGivenSeq = max(lastGivenSeq, outbox.map(\.seq).max() ?? 0)
+        }
+    }
+
+    private var contents: Contents
+
     /// The file of `userId`'s logbook in `directory`.
     public static func file(of userId: String, in directory: URL) -> URL {
-        directory.appendingPathComponent("NOT-BUILT-YET") // NOT BUILT YET
+        // The user id is a UUID (the server's): safe as a file name. Anything else is percent-encoded to be safe.
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")
+        let name = userId.addingPercentEncoding(withAllowedCharacters: allowed) ?? "user"
+        return directory.appendingPathComponent("logbook-\(name).json")
     }
 
     /// Opens (or begins) the logbook file of `userId` in `directory`.
     /// - Parameter onUnreadable: Called once when an existing file could not be read or decoded and was moved aside,
     ///   with the place it was moved to.
     public init(userId: String, directory: URL, onUnreadable: (@Sendable (URL) -> Void)? = nil) throws {
-        file = directory.appendingPathComponent("NOT-BUILT-YET") // NOT BUILT YET
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = Self.file(of: userId, in: directory)
+        self.file = file
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            contents = Contents()
+            return
+        }
+        do {
+            contents = try JSONDecoder().decode(Contents.self, from: Data(contentsOf: file))
+        } catch {
+            // Never deleted and never blocking: moved aside for a person to look at, and the logbook starts empty.
+            let place = try Self.moveAside(file)
+            contents = Contents()
+            onUnreadable?(place)
+        }
     }
 
     public func enqueue(_ item: LogItem, markKnown: Bool) async throws {
-        throw FileLogbookStoreNotBuilt() // NOT BUILT YET
+        try change { contents in
+            contents.outbox.removeAll { $0.item.id == item.id }
+            Self.append(item, to: &contents)
+            if markKnown {
+                contents.known.insert(item.id)
+            }
+        }
     }
 
     public func remove(id: String) async throws {
-        throw FileLogbookStoreNotBuilt() // NOT BUILT YET
+        try change { contents in
+            let pending = contents.outbox.first { $0.item.id == id }
+            if pending?.item.deleted == true {
+                // Already a deletion on the way (a double tap): it stays as it is.
+                return
+            }
+            if pending != nil {
+                contents.outbox.removeAll { $0.item.id == id }
+            }
+            if contents.known.contains(id) || pending == nil {
+                Self.append(.deletion(of: id), to: &contents)
+            }
+        }
     }
 
     public func pendingCount() async throws -> Int {
-        throw FileLogbookStoreNotBuilt() // NOT BUILT YET
+        contents.outbox.count
     }
 
     public func lastSeq() async throws -> Int64? {
-        throw FileLogbookStoreNotBuilt() // NOT BUILT YET
+        contents.outbox.last?.seq
     }
 
     public func takeBatch(after: Int64, upTo: Int64, limit: Int) async throws -> [OutboxEntry] {
-        throw FileLogbookStoreNotBuilt() // NOT BUILT YET
+        let batch = Array(contents.outbox.lazy.filter { $0.seq > after && $0.seq <= upTo }.prefix(limit))
+        let unknown = batch.filter { !contents.known.contains($0.item.id) }
+        if !unknown.isEmpty {
+            try change { contents in
+                for entry in unknown {
+                    contents.known.insert(entry.item.id)
+                }
+            }
+        }
+        return batch
     }
 
     public func settle(removing seqs: [Int64], rejections: [Rejected]) async throws {
-        throw FileLogbookStoreNotBuilt() // NOT BUILT YET
+        let removing = Set(seqs)
+        try change { contents in
+            contents.outbox.removeAll { removing.contains($0.seq) }
+            for rejection in rejections {
+                contents.kept.removeAll { $0.id == rejection.id }
+                contents.kept.append(rejection)
+            }
+        }
     }
 
     public func rejections() async throws -> [Rejected] {
-        throw FileLogbookStoreNotBuilt() // NOT BUILT YET
+        contents.kept
     }
 
     public func dismissRejection(id: String) async throws {
-        throw FileLogbookStoreNotBuilt() // NOT BUILT YET
+        try change { contents in
+            contents.kept.removeAll { $0.id == id }
+        }
     }
 
     public func clear() async throws {
-        throw FileLogbookStoreNotBuilt() // NOT BUILT YET
+        try change { contents in
+            contents.outbox = []
+            contents.known = []
+            contents.kept = []
+        }
     }
-}
 
-/// NOT BUILT YET: what the placeholders throw. To be removed with them.
-struct FileLogbookStoreNotBuilt: Error, CustomStringConvertible {
-    var description: String { "FileLogbookStore is not built yet" }
+    // MARK: - Inside
+
+    /// Changes a copy, writes it whole, and takes it over only when the write succeeded.
+    private func change(_ body: (inout Contents) -> Void) throws {
+        var next = contents
+        body(&next)
+        next.version = Self.fileVersion
+        let data = try JSONEncoder().encode(next)
+        #if os(iOS) || os(watchOS) || os(tvOS) || os(visionOS)
+        // Readable after the first unlock (not only while the device is unlocked), so that a background refresh can
+        // send the outbox while the phone is locked; on disk it is encrypted until the first unlock after a boot.
+        try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try data.write(to: file, options: [.atomic])
+        #endif
+        contents = next
+    }
+
+    private static func append(_ item: LogItem, to contents: inout Contents) {
+        contents.lastGivenSeq += 1
+        contents.outbox.append(OutboxEntry(seq: contents.lastGivenSeq, item: item))
+    }
+
+    /// Renames the file to `<name>.corrupt`, or `.corrupt-2`, `.corrupt-3`, … when that exists. Throws when it
+    /// cannot be moved.
+    private static func moveAside(_ file: URL) throws -> URL {
+        var number = 1
+        while true {
+            let suffix = number == 1 ? ".corrupt" : ".corrupt-\(number)"
+            let place = file.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent + suffix)
+            if !FileManager.default.fileExists(atPath: place.path) {
+                try FileManager.default.moveItem(at: file, to: place)
+                return place
+            }
+            number += 1
+        }
+    }
 }

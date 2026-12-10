@@ -35,7 +35,7 @@ struct SmokeDetectorApp: App {
             tokenStore: tokens,
             flags: flags
         ) { userId in
-            try FileLogbookStore(userId: userId, directory: FileLogbookStore.defaultDirectory())
+            try LogbookFiles.open(userId: userId)
         }
         _app = State(initialValue: AppModel(
             services: services,
