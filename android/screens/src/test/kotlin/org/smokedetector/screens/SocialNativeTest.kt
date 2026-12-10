@@ -170,7 +170,8 @@ class SocialNativeTest {
         duels.decline(duelId(1)).join()
         duels.toggleDays(duelId(2)).join()
 
-        assertEquals(4, server.received.count { it.method == "POST" })
+        // The start renews the session with a POST of its own: only the calls of the screens are counted.
+        assertEquals(4, server.received.count { it.method == "POST" && !it.path.contains("/auth/") })
         for (request in server.received) {
             val url = request.path + "?" + (request.query ?: "")
             assertFalse(url.contains("0193"), url)
