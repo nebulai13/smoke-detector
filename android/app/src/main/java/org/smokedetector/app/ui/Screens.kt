@@ -66,7 +66,12 @@ fun SmokeDetectorUi(app: SmokeDetectorApp, leave: () -> Unit) {
                     Route.Register -> RegisterScreen(app)
                     Route.ForgotPassword -> ForgotPasswordScreen(app)
                     Route.Onboarding -> OnboardingScreen(app)
-                    Route.Home -> HomeScreen(app)
+                    // The signed-in area: each screen of the main menu above the bar of its entries.
+                    Route.Home -> MainArea(model) { SignedIn(app) { DashboardScreen(app, it) } }
+                    Route.Friends -> MainArea(model) { SignedIn(app) { FriendsScreen(app, it) } }
+                    Route.Duels -> MainArea(model) { SignedIn(app) { DuelsScreen(app, it) } }
+                    Route.Leagues -> MainArea(model) { SignedIn(app) { LeaguesScreen(app, it) } }
+                    Route.More -> MainArea(model) { SignedIn(app) { MoreScreen(app, it) } }
                 }
             }
         }
@@ -124,19 +129,26 @@ private fun CannotStartScreen(route: Route.CannotStart, model: AppModel) {
     }
 }
 
-/** The home screen is the dashboard of the account loaded (slice 2); until the account is known, "Loading…". */
+/**
+ * A screen of the signed-in area for the account loaded (its id names the screen's view model, so one made for another
+ * account is never shown); until an account with a plan is known, "Loading…". The home screen is the dashboard
+ * (slice 2), the others are slice 3's.
+ */
 @Composable
-private fun HomeScreen(app: SmokeDetectorApp) {
+private fun SignedIn(app: SmokeDetectorApp, screen: @Composable (accountId: String) -> Unit) {
     val me by app.appModel.account.collectAsStateWithLifecycle()
-    if (me?.onboardingComplete != true) return Loading(stringResource(R.string.common_loading))
-    DashboardScreen(app)
+    val account = me?.takeIf { it.onboardingComplete } ?: return Loading(stringResource(R.string.common_loading))
+    screen(account.id)
 }
 
 @Composable
 private fun LoginScreen(app: SmokeDetectorApp) {
     val model = viewModel { LoginViewModel(app) }.model
     val state by model.state.collectAsStateWithLifecycle()
+    val note by app.appModel.loginNote.collectAsStateWithLifecycle()
     Screen(stringResource(R.string.login_title)) {
+        // An invite link waits: why the login comes first.
+        note?.let { Status(words(it)) }
         Paragraph(stringResource(R.string.login_intro), muted = true)
         Field(
             state.email, model::setEmail, stringResource(R.string.common_email), state.emailError,

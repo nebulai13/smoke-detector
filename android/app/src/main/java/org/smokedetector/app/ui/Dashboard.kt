@@ -22,7 +22,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -39,8 +38,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.smokedetector.app.R
@@ -61,8 +59,11 @@ import org.smokedetector.screens.Text as ScreenText
 // with its question. Everything it shows is the model's state; the words are the resources of the keys.
 
 @Composable
-fun DashboardScreen(app: SmokeDetectorApp) {
-    val model = viewModel { DashboardViewModel(app) }.model
+fun DashboardScreen(app: SmokeDetectorApp, accountId: String) {
+    // Keyed by the account: a view model made for another account is never shown. Without an account with a plan in
+    // that instant (a logout racing the screen), "Loading…" until the route changes.
+    val model = viewModel(key = "dashboard-$accountId") { DashboardViewModel(app) }.model
+        ?: return Loading(stringResource(R.string.common_loading))
     val state by model.state.collectAsStateWithLifecycle()
     DayChanges(model)
     // The back button closes the list of products first (the model's closeProducts), then the app model decides.
@@ -104,13 +105,17 @@ fun DashboardScreen(app: SmokeDetectorApp) {
 
 /**
  * Tells the model that the date may have changed: on the system's date, time and zone broadcasts while the dashboard is
- * shown, and when the screen comes back (`ON_RESUME`, not the first one: [DashboardModel.start] has just asked). The
- * model asks the server; the device's clock decides nothing.
+ * in front (the receiver is registered at `ON_RESUME` and unregistered at `ON_PAUSE`, so a dashboard in the background
+ * or behind another screen asks nothing), and when the screen comes back (every `ON_RESUME` but the first one:
+ * [DashboardModel.start] has just asked; a day change while it was in the background is caught there). The model asks
+ * the server; the device's clock decides nothing.
  */
 @Composable
 private fun DayChanges(model: DashboardModel) {
     val context = LocalContext.current.applicationContext
-    DisposableEffect(model, context) {
+    val firstResume = remember(model) { AtomicBoolean(true) }
+    LifecycleResumeEffect(model, context) {
+        if (!firstResume.getAndSet(false)) model.dayMayHaveChanged()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 model.dayMayHaveChanged()
@@ -127,11 +132,7 @@ private fun DayChanges(model: DashboardModel) {
         } else {
             context.registerReceiver(receiver, filter)
         }
-        onDispose { context.unregisterReceiver(receiver) }
-    }
-    val firstResume = remember(model) { AtomicBoolean(true) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if (!firstResume.getAndSet(false)) model.dayMayHaveChanged()
+        onPauseOrDispose { context.unregisterReceiver(receiver) }
     }
 }
 
@@ -269,8 +270,9 @@ private fun ProgressSection(progress: ProgressView) {
     progress.note?.let { Paragraph(words(it), muted = true) }
 }
 
+/** The heading of a section of a screen (TalkBack's heading navigation finds it). */
 @Composable
-private fun Heading(text: String) {
+fun Heading(text: String) {
     Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
 }
 
