@@ -106,6 +106,8 @@ export const de: Messages = {
     normal: 'Normal',
     fast: 'Schnell',
     product: 'Was rauchst du meistens?',
+    disclaimer:
+      'Smoke Detector ist kein Medizinprodukt und gibt keinen medizinischen Rat. Wenn du Fragen zu deiner Gesundheit oder zum Aufhören hast, sprich mit einer Ärztin oder einem Arzt.',
     submit: 'Los geht’s',
   },
   dashboard: {

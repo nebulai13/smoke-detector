@@ -44,6 +44,18 @@ export function Status({ children }: { children: ReactNode }) {
 }
 
 /**
+ * Something the page always says, beside its content (`role="note"`), such as the health disclaimer of the
+ * onboarding (LEG-04). Not live: it is in the page from the start and read in its place. Neutral, like a status.
+ */
+export function Note({ children }: { children: ReactNode }) {
+  return (
+    <div role="note" className="notice notice--status">
+      {children}
+    </div>
+  );
+}
+
+/**
  * A neutral message that appears after something the user did ("a mail is on its way").
  *
  * A live region is read out when what is in it changes, not when it is put into the page together with its words:

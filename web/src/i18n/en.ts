@@ -107,6 +107,8 @@ export const en = {
     normal: 'Normal',
     fast: 'Fast',
     product: 'What do you smoke mostly?',
+    disclaimer:
+      'Smoke Detector is not a medical product and gives no medical advice. If you have questions about your health or about stopping, talk to a doctor.',
     submit: 'Start',
   },
   dashboard: {

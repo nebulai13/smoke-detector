@@ -9,14 +9,15 @@ import { homeOf, useInvites } from '@/app/invite';
 import { checkPlan, type PlanForm } from '@/app/plan';
 import { explain, without, type FieldErrors } from '@/app/problems';
 import { Button } from '@/ui/Button';
-import { Alert } from '@/ui/Notice';
+import { Alert, Note } from '@/ui/Notice';
 import { Page } from '@/ui/Page';
 import { TextField } from '@/ui/TextField';
 
 import { PlanFields } from './plan/PlanFields';
 
 // The onboarding (FR-PLAN-01, FR-PLAN-03): the plan, once, before anything else. The number of today is asked
-// once and cannot be changed afterwards, so the form says so. `lastSessionBefore` is not asked yet (HLD §6.2).
+// once and cannot be changed afterwards, so the form says so. Before "Start" a note says that the app gives no
+// medical advice (LEG-04). `lastSessionBefore` is not asked yet (HLD §6.2).
 
 const START: PlanForm = { baseline: '', goalMode: 'reduce', target: '', taperSpeed: 'normal', defaultProduct: 'cigarette' };
 
@@ -96,6 +97,10 @@ export function OnboardingScreen() {
             }
           }}
         />
+        {/* LEG-04: said before the plan starts, so that it is read before "Start". */}
+        <Note>
+          <p>{t('onboarding.disclaimer')}</p>
+        </Note>
         <Button type="submit" busy={save.busy}>
           {t('onboarding.submit')}
         </Button>

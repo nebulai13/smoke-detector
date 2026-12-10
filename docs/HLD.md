@@ -2067,7 +2067,8 @@ whole number from 1 to 80); its hint asks for an honest number and says that it 
 below the number of today), and a target typed before choosing to quit is not sent (`quit` sends 0). The pace is
 Gentle, Normal (default) or Fast; the product one of the eight of the contract (cigarette by default). The form
 checks all of this before anything is sent, and the server's codes for `startingBaseline` and `target` are said at
-the fields. `lastSessionBefore` is not asked yet. The goal, target, pace and product fields are one part
+the fields. Before "Start" a note (`role="note"`) says that Smoke Detector is not a medical product and gives no
+medical advice, and to ask a doctor about health or stopping (SRS LEG-04). `lastSessionBefore` is not asked yet. The goal, target, pace and product fields are one part
 (`screens/plan/PlanFields.tsx`) that the settings use as well ("Your plan" below), and the checks are in
 `app/plan.ts` for both.
 
