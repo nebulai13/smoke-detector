@@ -118,6 +118,8 @@ public interface PushMemory {
  * - **Overtaken:** a logout, a turn-off or a deletion overtakes a registration that is still underway (waiting for the
  *   token, or for its answer): nothing is registered after it, and a registration that went out meanwhile is removed
  *   again.
+ * - **A session that ends by itself** (a refused renewal, `Session.end()`): [AppModel] asks [sessionEnded]; the token is
+ *   deleted and the account forgotten at once, without a request.
  */
 public class PushDevice(
     private val services: Services,
@@ -311,6 +313,22 @@ public class PushDevice(
 
     /** [userId] was deleted: the server deleted its devices with it; the token is deleted and the account forgotten, without a request. */
     internal suspend fun accountDeleted(userId: String) {
+        raise()
+        if (ownerOrNull() != userId) return
+        withContext(NonCancellable) {
+            deleteToken()
+            forget(userId)
+        }
+    }
+
+    /**
+     * The session of [userId] ended by itself (a refused renewal, `Session.end()` from elsewhere): when this device is
+     * remembered for it, the token is deleted and the account forgotten, without a request (the session is gone; the
+     * server deletes the device when FCM calls the token gone). Nothing when the session is that account's again by now
+     * (a new login came first: its registration is not overtaken). Never throws.
+     */
+    internal suspend fun sessionEnded(userId: String) {
+        if (signedInAs(userId)) return
         raise()
         if (ownerOrNull() != userId) return
         withContext(NonCancellable) {
