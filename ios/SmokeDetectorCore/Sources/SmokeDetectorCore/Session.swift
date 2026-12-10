@@ -9,7 +9,7 @@ import Foundation
 // - A refresh replaces the refresh token (rotation): the token of the answer is written over the old one at once.
 // - Without a stored refresh token there is nothing to send: `restore()` and `refresh()` answer "signed out"
 //   without a request, and `logOut()` sends nothing.
-// - A logout that the server has not taken (no connection, or no 2xx) is owed, as on the web. On the web the
+// - A logout that the server has not taken (no connection, or no 204) is owed, as on the web. On the web the
 //   browser keeps the cookie; here the stored refresh token is KEPT while the logout is owed, because the logout
 //   must carry it when it is delivered. While a logout is owed, nothing renews the session with that token. It is
 //   removed from the store once the server took the logout.
@@ -89,48 +89,74 @@ public struct Unsubscribe: Sendable {
 }
 
 
-extension LogInRequest: CustomStringConvertible, CustomDebugStringConvertible {
-    /// Never the password (NFR-06).
+extension LogInRequest: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    /// Neither the password nor the e-mail address (NFR-06).
     public var description: String {
-        "LogInRequest(email: \(email), password: <redacted>, deviceLabel: \(deviceLabel ?? "nil"))"
+        "LogInRequest(email: \(redacted), password: \(redacted), deviceLabel: \(deviceLabel ?? "nil"))"
     }
 
     public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: ["email": redacted, "password": redacted, "deviceLabel": deviceLabel ?? "nil"])
+    }
 }
 
-extension VerifyEmailRequest: CustomStringConvertible, CustomDebugStringConvertible {
+extension VerifyEmailRequest: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     /// Neither the token of the link nor the password (NFR-06).
     public var description: String {
-        "VerifyEmailRequest(token: <redacted>, password: <redacted>, deviceLabel: \(deviceLabel ?? "nil"))"
+        "VerifyEmailRequest(token: \(redacted), password: \(redacted), deviceLabel: \(deviceLabel ?? "nil"))"
     }
 
     public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: ["token": redacted, "password": redacted, "deviceLabel": deviceLabel ?? "nil"])
+    }
 }
 
-/// The session of this device. Safe to use from any thread and task; listeners are called synchronously, on the
-/// thread whose call changed the state, after the change.
+/// The session of this device. Safe to use from any thread and task.
 ///
-/// Its state sits behind one lock, and so do the writes to the `TokenStore` and the `DeviceFlags` that belong to a
-/// change: "is this answer still for the session that asked?" (`generation`) and "store its refresh token" are one
-/// step. So an answer that arrives late can never write over the token of a newer login, and an `end()` cannot slip
-/// in between the check and the write. Listeners are called after the lock is released, so a listener may use the
-/// session.
+/// Two locks, never held across an `await`:
+/// - `state` guards what is in memory (status, access token, generation, the refresh in the air, the listeners).
+///   It is only ever held for a few assignments, never while the `TokenStore` or the `DeviceFlags` are called: so
+///   `status`, `accessToken`, `userId` and `generation` answer at once, also while the Keychain is slow (NFR-02).
+/// - `storeTurn` orders the calls of the `TokenStore` and the `DeviceFlags`: one step of the session at a time
+///   reads or writes them. A step checks "is this answer still for the session that asked?" (`generation`), writes,
+///   and then commits to `state`, checking `generation` once more. Whatever changed `generation` in between (only
+///   `logOut()` and `end()` can: everything else that raises it takes `storeTurn` first) does its own store step
+///   after this one, so the store ends in the state of the last change. Lock order: `storeTurn` before `state`,
+///   never the other way round.
+///
+/// Listeners are called after both locks are released, one change after the other in the order the changes
+/// happened (`Notifier`): normally on the thread whose call made the change, before that call returns; when another
+/// thread is still calling the listeners of an earlier change, that thread calls them too, after the earlier ones. A
+/// listener may use the session.
 public final class Session: Sendable {
     private let root: String
+    /// Set for a base URL that is not https: every call that would send throws it, and nothing is sent (NFR-05).
+    private let insecure: InsecureBaseURL?
     private let transport: any HTTPTransport
     private let tokenStore: any TokenStore
     private let flags: any DeviceFlags
     private let timeout: Duration
-    // NOT BUILT YET: not used so far; `refresh()` still makes one try.
     private let now: @Sendable () -> ContinuousClock.Instant
     private let state = Protected(State())
+    private let storeTurn = Protected(())
+    private let notifier = Notifier()
+
+    /// A refresh whose connection failed is asked again only while less than this has passed since its first try.
+    static let refreshRetryWindow: Duration = .seconds(8)
+    /// The most tries of one refresh.
+    static let refreshTries = 3
 
     /// - Parameters:
-    ///   - baseURL: The API root, e.g. `https://smoke-detector.witch13.org/api/v1` (no trailing slash needed).
-    ///   - timeout: How long a request may wait for its answer; then it fails as `NetworkError` (NFR-03).
-    ///   - now: NOT BUILT YET. The clock of the refresh's tries: a refresh whose connection failed
-    ///     (`NetworkError.Kind.connectionFailed`, not `timedOut`) is asked again at once with the same token, while
-    ///     less than 8 seconds have passed since its first try was sent, at most three tries in all.
+    ///   - baseURL: The API root, e.g. `https://smoke-detector.witch13.org/api/v1` (no trailing slash needed). Must be
+    ///     https (plain http only to `localhost` and `127.0.0.1`); otherwise every call that would send throws
+    ///     `InsecureBaseURL` and nothing is sent.
+    ///   - timeout: How long a request may wait for its answer; then it fails as `NetworkError` `.timedOut` (NFR-03).
+    ///     A refresh's tries keep this limit.
+    ///   - now: The clock of a refresh's tries (see `refresh()`).
     public init(
         baseURL: URL,
         transport: any HTTPTransport,
@@ -140,6 +166,7 @@ public final class Session: Sendable {
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) {
         root = apiRoot(of: baseURL)
+        insecure = insecurity(of: baseURL)
         self.transport = transport
         self.tokenStore = tokenStore
         self.flags = flags
@@ -167,27 +194,43 @@ public final class Session: Sendable {
 
     /// Finds out whether somebody is signed in on this device, at the start of the app.
     ///
-    /// - A logout that is still owed is delivered first (`POST /auth/logout` with the stored refresh token); the
-    ///   answer is then `.signedOut` without asking for a token, also when it still cannot be delivered. Once the
-    ///   server took it (2xx), the token is removed from the store and nothing is owed any more.
+    /// - A logout that is still owed is delivered first (`POST /auth/logout` with the stored refresh token, read in
+    ///   the same step as the note, so it is the token the logout is owed for); the answer is then `.signedOut`
+    ///   without asking for a token, also when it still cannot be delivered. Once the server took it (204), or
+    ///   refused it with its own problem document for 400 or 422 (it read the request and will never take it), the
+    ///   token is removed from the store and nothing is owed any more. A login that came in meanwhile is left alone.
     /// - Without a stored refresh token: `.signedOut`, without a request.
     /// - Otherwise `refresh()`.
     ///
     /// Throws `NetworkError` without a connection (or without an answer in time): the status stays `unknown`, so the
     /// app can work offline and try again. Throws what the `TokenStore` throws when it cannot be read: "cannot tell"
-    /// is not "signed out". Never answers `.unknown`.
+    /// is not "signed out". Throws `InsecureBaseURL` for a base URL that is not https. Never answers `.unknown`.
     public func restore() async throws -> SessionStatus {
-        if flags.isLogoutOwed() {
-            return try await deliverOwedLogout()
+        if let insecure {
+            throw insecure
+        }
+        let owed: (token: String?, started: Int)? = try inStoreTurn {
+            guard flags.isLogoutOwed() else {
+                return nil
+            }
+            let started = state.withLock { $0.generation }
+            return (try tokenStore.refreshToken(), started)
+        }
+        if let owed {
+            return await deliverOwedLogout(owed.token, started: owed.started)
         }
         return try await refresh() ? .signedIn : .signedOut
     }
 
     /// `POST /auth/login` with `refreshIn: body`. Keeps the access token in memory and writes the refresh token of
     /// the answer to the store. Clears an owed logout: the new token replaces the one it was owed for.
-    /// Throws the problem of the server as `APIProblem`, a missing connection as `NetworkError`; an answer without
-    /// `refreshToken` is `APIProblem` `unexpected_response`. Throws what the `TokenStore` throws when it refuses the
-    /// token: a session that cannot be kept is not begun. Nobody is signed in after a throw.
+    ///
+    /// Throws the problem of the server as `APIProblem`, a missing connection as `NetworkError`; an answer that is
+    /// not a `Session` as the contract defines it (`tokenType` `Bearer`, `expiresIn` at least 1, both tokens not
+    /// empty) is `APIProblem` `unexpected_response`. Throws what the `TokenStore` throws when it refuses the token: a
+    /// session that cannot be kept is not begun. Throws `CancellationError` when the answer arrives after
+    /// `logOut()`, `end()` or a login started later: it is dropped, writes no token and clears no owed logout.
+    /// Nobody is signed in by it after a throw.
     public func logIn(_ request: LogInRequest) async throws {
         try await signIn("/auth/login", body: LoginRequestBody(
             email: request.email,
@@ -208,29 +251,35 @@ public final class Session: Sendable {
         ))
     }
 
-    /// Renews the access token: `POST /auth/refresh` with the stored refresh token in the body, and stores the new
-    /// refresh token of the answer in place of the old one (rotation).
+    /// Renews the access token: `POST /auth/refresh` with the refresh token in the body, and stores the new refresh
+    /// token of the answer in place of the old one (rotation).
     ///
-    /// `true` with a new token. `false` when the server refuses (400, 401, 422: then signed out and the token is
-    /// removed from the store), when no token is stored (signed out, without a request), and while a logout is
-    /// owed (signed out, without a request). Overlapping calls share one request. Throws `NetworkError` without a
-    /// connection and `APIProblem` for a failure of the server (5xx): the user stays signed in and the stored token
-    /// stays. An answer that arrives after `logOut()`, `end()` or a new login changes nothing, neither the status
-    /// nor the store, and answers `false`.
+    /// `true` with a new token. `false` when the server refuses the token as the contract says (401
+    /// `invalid_refresh_token`, or 422 `validation_failed`, each with the server's problem document: then signed out
+    /// and the token is removed from the store), when no token is stored (signed out, without a request), and while
+    /// a logout is owed (signed out, without a request). Overlapping calls share one refresh, tries included.
+    ///
+    /// Tries: when the connection failed (`NetworkError.Kind.connectionFailed`: the request never got through, or
+    /// its answer was lost), the refresh is asked again at once with the same token, while less than 8 seconds have
+    /// passed since its first try was sent (the clock `now`), at most three tries in all. The server answers a
+    /// repeated refresh of the token it has just replaced with the same new token (10 seconds of grace), so a lost
+    /// answer does not cost the login. A try that ran out of time (`.timedOut`) is not asked again: it may have
+    /// reached the server. Each try keeps the normal time limit. An answer of any kind is final. A `logOut()`,
+    /// `end()` or login in between ends the tries.
+    ///
+    /// Throws `NetworkError` when no try got an answer and `APIProblem` for any other answer (5xx; a 400, 401 or 422
+    /// that is not the refusal above; an answer that is not a `Session`): the user stays signed in and the stored
+    /// token stays. Throws what the `TokenStore` throws when it cannot be read ("cannot tell"; the status stays).
+    /// When the store cannot write the rotated token, the refresh still succeeds: the token is kept in memory for
+    /// this run, written at the next refresh, and a logout carries it. An answer that arrives after `logOut()`,
+    /// `end()` or a new login changes nothing, neither the status nor the store, and answers `false`.
     public func refresh() async throws -> Bool {
-        let running: Task<Bool, any Error>? = try change { state in
-            if flags.isLogoutOwed() {
-                // The stored token may still be good on the server: renewing it would undo the logout.
-                state.forgetHere()
-                return nil
-            }
+        if let insecure {
+            throw insecure
+        }
+        let running = state.withLock { state -> Task<Bool, any Error> in
             if let refreshing = state.refreshing {
                 return refreshing.task
-            }
-            guard let token = try tokenStore.refreshToken() else {
-                // Nothing to renew with: nobody can stay signed in once the access token runs out.
-                state.forgetHere()
-                return nil
             }
             let started = state.generation
             state.lastRefreshId += 1
@@ -243,54 +292,71 @@ public final class Session: Sendable {
                         }
                     }
                 }
-                return try await self.requestRefresh(with: token, started: started)
+                return try await self.runRefresh(started: started)
             }
             state.refreshing = (id, task)
             return task
         }
-        guard let running else {
-            return false
-        }
         return try await running.value
     }
 
-    /// Forgets the access token at once, whatever the server says, and sends `POST /auth/logout` with the stored
-    /// refresh token. Never throws. When the server took it (2xx) the token is removed from the store; otherwise
-    /// the token stays and the logout stays noted as owed (`DeviceFlags`), to be delivered by the next `restore()`.
-    /// Without a stored token nothing is sent and nothing is owed.
+    /// Forgets the access token at once, whatever the server says, and sends `POST /auth/logout` with the refresh
+    /// token (the one held in memory when the store could not write it, otherwise the stored one). Never throws.
+    /// When the server took it (204), or refused it with its own problem document for 400 or 422, the token is
+    /// removed from the store; otherwise the token stays and the logout stays noted as owed (`DeviceFlags`), to be
+    /// delivered by the next `restore()`. Without a token nothing is sent and nothing is owed. When the store
+    /// cannot be read, the logout is noted as owed. With a base URL that is not https nothing is sent.
     ///
     /// The note is written before the request is sent, not after the answer (the web writes it after): an app that
     /// is ended while the logout is in the air still delivers it at the next start, instead of renewing the session
     /// the user ended.
     public func logOut() async {
-        let (started, token) = change { state -> (Int, String?) in
+        let started = change { state -> Int in
             state.generation += 1
             state.refreshing = nil
             state.set(.signedOut, token: nil)
-            let token: String?
+            return state.generation
+        }
+        guard insecure == nil else {
+            return
+        }
+        let token: String? = inStoreTurn {
+            // A login that came in meanwhile has replaced the token: this logout has nothing left to do.
+            guard state.withLock({ $0.generation }) == started else {
+                return nil
+            }
+            let unsaved = state.withLock { state -> String? in
+                defer { state.unsaved = nil }
+                return state.unsaved
+            }
+            if let unsaved {
+                // The newest token: the stored one was replaced on the server. Stored now if the store lets it, so
+                // that an owed logout can be delivered with it at the next start.
+                try? tokenStore.setRefreshToken(unsaved)
+                flags.setLogoutOwed(true)
+                return unsaved
+            }
             do {
-                token = try tokenStore.refreshToken()
+                let stored = try tokenStore.refreshToken()
+                // Without a token there is nothing to deliver, now or later.
+                flags.setLogoutOwed(stored != nil)
+                return stored
             } catch {
                 // A store that cannot be read may hold a token: owed, so the next start tries again (and finds
                 // nothing to deliver when there was none).
                 flags.setLogoutOwed(true)
-                return (state.generation, nil)
+                return nil
             }
-            // Without a token there is nothing to deliver, now or later.
-            flags.setLogoutOwed(token != nil)
-            return (state.generation, token)
         }
         guard let token else {
             return
         }
-        let answer = try? await post("/auth/logout", body: RefreshTokenRequest(refreshToken: token))
-        // Only a 2xx is delivery: a 429, a 5xx or the error page of a proxy did not end the session.
-        guard answer?.isSuccess == true else {
+        guard await sendLogout(token) != .owed else {
             return
         }
-        change { state in
+        inStoreTurn {
             // Not when a login came in between: its token replaced this one, and its login cleared the note.
-            guard state.generation == started else {
+            guard state.withLock({ $0.generation }) == started else {
                 return
             }
             flags.setLogoutOwed(false)
@@ -300,16 +366,27 @@ public final class Session: Sendable {
 
     /// The session is over on the server already (the account was deleted, the password was reset): forgets the
     /// access token at once, removes the refresh token from the store, clears an owed logout and sends nothing.
-    /// An answer still on its way (a refresh) belongs to the session that is over.
+    /// An answer still on its way (a refresh, a login) belongs to the session that is over. Never throws.
+    ///
+    /// Synchronous: it waits for a store step of the session that is under way (a slow Keychain), never for the
+    /// network.
     public func end() {
-        change { state in
+        let started = mutate { state -> Int in
             state.generation += 1
             state.refreshing = nil
+            state.set(.signedOut, token: nil)
+            return state.generation
+        }
+        inStoreTurn {
+            guard state.withLock({ $0.generation }) == started else {
+                // A login came in meanwhile: its token is not the one of the session that is over.
+                return
+            }
+            state.withLock { $0.unsaved = nil }
             flags.setLogoutOwed(false)
             // Should the store refuse, the token left there is one the server has ended: the next start's refresh
             // is refused, which removes it.
             try? tokenStore.removeRefreshToken()
-            state.set(.signedOut, token: nil)
         }
     }
 
@@ -348,14 +425,19 @@ public final class Session: Sendable {
         /// Raised by every log in, log out and end: an answer to a request made before belongs to another session
         /// and must not change this one (a refresh that returns after a log out, for example).
         var generation = 0
+        /// Raised when a login or a confirmation is sent: of two at once, only the answer of the last one counts.
+        var signIns = 0
         /// The one refresh in the air, shared by everybody who asks meanwhile.
         var refreshing: (id: Int, task: Task<Bool, any Error>)?
         var lastRefreshId = 0
+        /// The rotated refresh token of the last refresh, when the store refused to write it: the only one that
+        /// still works on the server. Used (and written again) by the next refresh, carried by a logout.
+        var unsaved: String?
         var lastListenerId = 0
         var statusListeners: [Int: @Sendable (SessionStatus) -> Void] = [:]
         var userListeners: [Int: @Sendable (String?) -> Void] = [:]
-        /// The listener calls a change has caused, made after the lock is released (`change`).
-        var notifications: [() -> Void] = []
+        /// The listener calls a change has caused, handed to the `Notifier` before the lock is released.
+        var notifications: [@Sendable () -> Void] = []
 
         mutating func set(_ nextStatus: SessionStatus, token: String?) {
             accessToken = token
@@ -380,108 +462,242 @@ public final class Session: Sendable {
                 // Like a log out: an answer to a request of the session before must not renew it.
                 generation += 1
             }
-            refreshing = nil
             set(.signedOut, token: nil)
         }
     }
 
-    /// Runs `body` under the lock, then calls the listeners it has made due, outside the lock.
-    private func change<Result>(_ body: (inout State) throws -> Result) rethrows -> Result {
-        var due: [() -> Void] = []
-        defer {
-            for notify in due {
-                notify()
-            }
-        }
-        return try state.withLock { state in
+    /// Runs `body` under the state lock and hands the listener calls it made due to the notifier, in the same locked
+    /// step (so they are queued in the order of the changes). Does not call them: see `change` and `inStoreTurn`.
+    private func mutate<Result>(_ body: (inout State) throws -> Result) rethrows -> Result {
+        try state.withLock { state in
             defer {
-                due = state.notifications
+                notifier.enqueue(state.notifications)
                 state.notifications = []
             }
             return try body(&state)
         }
     }
 
-    private func deliverOwedLogout() async throws -> SessionStatus {
-        let (started, token) = try state.withLock { state in
-            (state.generation, try tokenStore.refreshToken())
+    /// `mutate`, then calls the listeners.
+    private func change<Result>(_ body: (inout State) throws -> Result) rethrows -> Result {
+        defer { notifier.deliver() }
+        return try mutate(body)
+    }
+
+    /// Runs `body` in the turn of the store (see the class comment), then calls the listeners its changes made due,
+    /// after the turn is over. `body` may use `mutate` and `state`, never `change`.
+    private func inStoreTurn<Result>(_ body: () throws -> Result) rethrows -> Result {
+        defer { notifier.deliver() }
+        return try storeTurn.withLock { _ in try body() }
+    }
+
+    private enum LogoutOutcome {
+        /// 204: the server ended the session.
+        case delivered
+        /// The server's own 400 or 422: it read the request and will never take it. Asking again is pointless.
+        case givenUp
+        /// Anything else (no answer, 5xx, 429, a 200 of a captive portal, the page of a proxy).
+        case owed
+    }
+
+    private func sendLogout(_ token: String) async -> LogoutOutcome {
+        guard let answer = try? await post("/auth/logout", body: RefreshTokenRequest(refreshToken: token)) else {
+            return .owed
         }
-        var delivered = false
+        if answer.status == 204 {
+            return .delivered
+        }
+        if answer.status == 400 || answer.status == 422, APIProblem(response: answer).type != APIProblem.unexpectedResponse {
+            return .givenUp
+        }
+        return .owed
+    }
+
+    private func deliverOwedLogout(_ token: String?, started: Int) async -> SessionStatus {
+        // The refresh token may still be good on the server: a refresh would sign the user in again.
+        var outcome = LogoutOutcome.owed
         if let token {
-            // The refresh token may still be good on the server: a refresh would sign the user in again.
-            let answer = try? await post("/auth/logout", body: RefreshTokenRequest(refreshToken: token))
-            // A 429, a 5xx or the error page of a proxy did not end the session: it stays owed for the next start.
-            delivered = answer?.isSuccess == true
+            outcome = await sendLogout(token)
         }
-        return change { state in
-            guard state.generation == started else {
-                // Logged in meanwhile: that session is the one that counts.
-                return state.status == .signedIn ? .signedIn : .signedOut
+        return inStoreTurn {
+            guard state.withLock({ $0.generation }) == started else {
+                // Logged in (or out) meanwhile: that session is the one that counts.
+                return state.withLock { $0.status } == .signedIn ? .signedIn : .signedOut
             }
-            if delivered {
+            if outcome != .owed {
                 flags.setLogoutOwed(false)
                 try? tokenStore.removeRefreshToken()
             } else if token == nil {
                 // Owed, but there is no token to deliver it with: nothing can be delivered, ever.
                 flags.setLogoutOwed(false)
             }
-            state.set(.signedOut, token: nil)
-            return .signedOut
+            return mutate { state -> SessionStatus in
+                if state.generation == started {
+                    state.set(.signedOut, token: nil)
+                    return .signedOut
+                }
+                return state.status == .signedIn ? .signedIn : .signedOut
+            }
         }
     }
 
     /// A request whose answer is a new session (login, confirmation of the address).
     private func signIn(_ path: String, body: some Encodable & Sendable) async throws {
+        if let insecure {
+            throw insecure
+        }
+        let (started, mine) = state.withLock { state -> (Int, Int) in
+            state.signIns += 1
+            return (state.generation, state.signIns)
+        }
+        let isCurrent = { @Sendable [state] in
+            state.withLock { $0.generation == started && $0.signIns == mine }
+        }
         let response = try await post(path, body: body)
         guard response.isSuccess else {
             throw APIProblem(response: response)
         }
         let answer = try readSession(response)
-        try change { state in
+        try inStoreTurn {
+            // Too late: the user logged out, the session was ended, or a login started after this one.
+            guard isCurrent() else {
+                throw CancellationError()
+            }
             // Written first: when the store refuses it, nothing else has changed.
             try tokenStore.setRefreshToken(answer.refreshToken)
-            state.generation += 1
-            state.refreshing = nil
-            // The token of this answer has replaced the one an owed logout was meant for.
-            flags.setLogoutOwed(false)
-            state.set(.signedIn, token: answer.accessToken)
-        }
-    }
-
-    /// Throws `NetworkError`, and `APIProblem` for an answer that is neither a session nor a refusal.
-    private func requestRefresh(with token: String, started: Int) async throws -> Bool {
-        let response = try await post("/auth/refresh", body: RefreshTokenRequest(refreshToken: token))
-        if response.isSuccess {
-            let answer = try readSession(response)
-            return try change { state in
-                guard state.generation == started else {
-                    // The session that asked is over (logged out, ended, or replaced by a login).
+            let adopted = mutate { state -> Bool in
+                // A `logOut()` or `end()` that came in after the check: its own store step follows this one.
+                guard state.generation == started, state.signIns == mine else {
                     return false
                 }
-                // The server has replaced the token it was sent (rotation): the old one is no good any more.
-                try tokenStore.setRefreshToken(answer.refreshToken)
+                state.generation += 1
+                state.refreshing = nil
+                state.unsaved = nil
                 state.set(.signedIn, token: answer.accessToken)
                 return true
             }
-        }
-        if response.status == 400 || response.status == 401 || response.status == 422 {
-            // The token is missing, unknown, expired or malformed: nobody is signed in on this device.
-            change { state in
-                guard state.generation == started else {
-                    return
-                }
-                try? tokenStore.removeRefreshToken()
-                state.set(.signedOut, token: nil)
+            guard adopted else {
+                throw CancellationError()
             }
-            return false
+            // The token of this answer has replaced the one an owed logout was meant for.
+            flags.setLogoutOwed(false)
         }
-        // 5xx and the like: the server could not answer, which says nothing about the token.
-        throw APIProblem(response: response)
     }
 
-    /// The tokens of a `Session` answer in body mode; `unexpected_response` for anything else.
+    /// The refresh, inside its single-flight task: reads the token, sends the tries and adopts the answer.
+    private func runRefresh(started: Int) async throws -> Bool {
+        let isCurrent = { @Sendable [state] in state.withLock { $0.generation == started } }
+        let token: String? = try inStoreTurn {
+            if flags.isLogoutOwed() {
+                // The stored token may still be good on the server: renewing it would undo the logout.
+                forgetHere(ifStill: started)
+                return nil
+            }
+            if let unsaved = state.withLock({ $0.unsaved }) {
+                // The store refused it at the last refresh: try again, and send it whatever the store says.
+                if (try? tokenStore.setRefreshToken(unsaved)) != nil {
+                    state.withLock { state in
+                        if state.unsaved == unsaved {
+                            state.unsaved = nil
+                        }
+                    }
+                }
+                return unsaved
+            }
+            guard let stored = try tokenStore.refreshToken() else {
+                // Nothing to renew with: nobody can stay signed in once the access token runs out.
+                forgetHere(ifStill: started)
+                return nil
+            }
+            return stored
+        }
+        guard let token else {
+            return false
+        }
+
+        let firstTry = now()
+        var tries = 0
+        while true {
+            tries += 1
+            let response: HTTPResponse
+            do {
+                response = try await post("/auth/refresh", body: RefreshTokenRequest(refreshToken: token))
+            } catch let error as NetworkError where error.kind == .connectionFailed {
+                guard isCurrent() else {
+                    // Logged out, ended or replaced by a login meanwhile: nothing more to ask.
+                    return false
+                }
+                if tries < Self.refreshTries, now() - firstTry < Self.refreshRetryWindow {
+                    continue
+                }
+                throw error
+            }
+            return try adoptRefresh(response, started: started)
+        }
+    }
+
+    /// The answer of a refresh: adopted, a refusal, or thrown.
+    private func adoptRefresh(_ response: HTTPResponse, started: Int) throws -> Bool {
+        if response.isSuccess {
+            let answer = try readSession(response)
+            return inStoreTurn {
+                guard state.withLock({ $0.generation }) == started else {
+                    // The session that asked is over (logged out, ended, or replaced by a login).
+                    return false
+                }
+                // The server has replaced the token it was sent (rotation): the old one is no good any more. Should
+                // the store refuse the new one, it is kept in memory for this run (a throw would cost the user a
+                // session that works, and the caller could do nothing about a Keychain error).
+                let saved = (try? tokenStore.setRefreshToken(answer.refreshToken)) != nil
+                return mutate { state -> Bool in
+                    // Also when a `logOut()` came in after the check: its store step follows and carries it.
+                    state.unsaved = saved ? nil : answer.refreshToken
+                    guard state.generation == started else {
+                        return false
+                    }
+                    state.set(.signedIn, token: answer.accessToken)
+                    return true
+                }
+            }
+        }
+        let problem = APIProblem(response: response)
+        let refused = (response.status == 401 && problem.type == "invalid_refresh_token")
+            || (response.status == 422 && problem.type == "validation_failed")
+        guard refused else {
+            // A 5xx, a 400 (the request could not be read), or a 400, 401 or 422 that is not the server's refusal
+            // (the page of a proxy): it says nothing about the token.
+            throw problem
+        }
+        // The token is unknown, expired or can never be valid: nobody is signed in on this device.
+        inStoreTurn {
+            guard state.withLock({ $0.generation }) == started else {
+                return
+            }
+            try? tokenStore.removeRefreshToken()
+            mutate { state in
+                state.unsaved = nil
+                if state.generation == started {
+                    state.set(.signedOut, token: nil)
+                }
+            }
+        }
+        return false
+    }
+
+    private func forgetHere(ifStill started: Int) {
+        mutate { state in
+            if state.generation == started {
+                state.forgetHere()
+            }
+        }
+    }
+
+    /// The tokens of a `Session` answer in body mode, checked against the contract; `unexpected_response` for
+    /// anything else.
     private func readSession(_ response: HTTPResponse) throws -> (accessToken: String, refreshToken: String) {
         guard let body = try? JSONDecoder().decode(SessionBody.self, from: response.body),
+              body.tokenType == "Bearer",
+              body.expiresIn >= 1,
               !body.accessToken.isEmpty,
               let refreshToken = body.refreshToken, !refreshToken.isEmpty
         else {
@@ -492,6 +708,9 @@ public final class Session: Sendable {
 
     /// The auth requests carry no access token and no cookie: their body is the whole request.
     private func post(_ path: String, body: some Encodable & Sendable) async throws -> HTTPResponse {
+        if let insecure {
+            throw insecure
+        }
         let request = HTTPRequest(
             method: "POST",
             url: try apiURL(root: root, path: path),
@@ -499,5 +718,57 @@ public final class Session: Sendable {
             body: try JSONEncoder().encode(body)
         )
         return try await perform(request, via: transport, timeout: timeout)
+    }
+}
+
+extension Session: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    /// The status only: never a token, nor the API root's secrets (NFR-06).
+    public var description: String { "Session(status: \(status.rawValue))" }
+
+    public var debugDescription: String { description }
+
+    /// What `dump`, `Mirror` and the debugger show: the status, and nothing of the state behind it.
+    public var customMirror: Mirror {
+        Mirror(self, children: ["status": status.rawValue], displayStyle: .class)
+    }
+}
+
+/// Calls the listeners of the session's changes one after the other, in the order the changes happened. Whoever
+/// finds nobody calling them calls them all (its own and any that come in meanwhile); whoever finds somebody calling
+/// them leaves its own to that caller. So the listeners of a later change are never called before those of an
+/// earlier one, also when two changes happen on two threads at once, and a listener that changes the session
+/// itself does not call into the listeners again (its change is called after it returns).
+private final class Notifier: @unchecked Sendable {
+    private let lock = NSLock()
+    private var queue: [@Sendable () -> Void] = []
+    private var delivering = false
+
+    func enqueue(_ calls: [@Sendable () -> Void]) {
+        guard !calls.isEmpty else {
+            return
+        }
+        lock.withLock { queue += calls }
+    }
+
+    func deliver() {
+        let begins = lock.withLock { () -> Bool in
+            guard !delivering, !queue.isEmpty else {
+                return false
+            }
+            delivering = true
+            return true
+        }
+        guard begins else {
+            return
+        }
+        while let next = lock.withLock({ () -> (@Sendable () -> Void)? in
+            guard !queue.isEmpty else {
+                delivering = false
+                return nil
+            }
+            return queue.removeFirst()
+        }) {
+            next()
+        }
     }
 }
