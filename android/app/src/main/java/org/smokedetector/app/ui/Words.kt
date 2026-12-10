@@ -12,6 +12,7 @@ import org.smokedetector.app.R
 import org.smokedetector.screens.Amount
 import org.smokedetector.screens.DayAndMonth
 import org.smokedetector.screens.DayMonthAndYear
+import org.smokedetector.screens.OneDecimal
 import org.smokedetector.screens.Ordinal
 import org.smokedetector.screens.PluralKey
 import org.smokedetector.screens.StringKey
@@ -28,7 +29,7 @@ import java.util.Locale
 /**
  * The text of [text], its arguments first: an argument may itself be a [Text] (the name of a product), a [DayAndMonth]
  * or a [DayMonthAndYear] (a day of the user, written as the web's `dayAndMonth` / `dayMonthAndYear` do), an [Amount]
- * (grouped for the language: "1,250" / "1.250") or an [Ordinal] ("2nd" / "2.").
+ * (grouped for the language: "1,250" / "1.250"), an [Ordinal] ("2nd" / "2.") or a [OneDecimal] ("7.4" / "7,4").
  */
 @Composable
 fun words(text: Text): String = when (text) {
@@ -40,6 +41,7 @@ fun words(text: Text): String = when (text) {
                 is DayMonthAndYear -> dayMonthAndYear(arg)
                 is Amount -> amount(arg)
                 is Ordinal -> ordinal(arg)
+                is OneDecimal -> oneDecimal(arg)
                 else -> arg
             }
         }.toTypedArray()
@@ -84,6 +86,23 @@ private fun localDay(text: String, withYear: Boolean): String {
 fun amount(value: Amount): String {
     val locale = uiLocale()
     val format = remember(locale) { NumberFormat.getIntegerInstance(locale) }
+
+    return format.format(value.value)
+}
+
+/**
+ * A number with at most one decimal place for the language the UI speaks (the web's `Intl.NumberFormat(locale,
+ * {maximumFractionDigits: 1})`): "7.4" in English, "7,4" in German, "7" for 7.0. Grouped like [amount].
+ */
+@Composable
+fun oneDecimal(value: OneDecimal): String {
+    val locale = uiLocale()
+    val format = remember(locale) {
+        NumberFormat.getNumberInstance(locale).apply {
+            minimumFractionDigits = 0
+            maximumFractionDigits = 1
+        }
+    }
 
     return format.format(value.value)
 }
@@ -488,6 +507,186 @@ val StringKey.res: Int
         StringKey.LeaguesXp -> R.string.leagues_xp
         StringKey.LeaguesXpNote -> R.string.leagues_xpNote
         StringKey.LeaguesProblemPlanRequired -> R.string.leagues_problem_planRequired
+        // slice 4
+        StringKey.FeedTitle -> R.string.feed_title
+        StringKey.FeedList -> R.string.feed_list
+        StringKey.FeedEmpty -> R.string.feed_empty
+        StringKey.FeedLoadFailed -> R.string.feed_loadFailed
+        StringKey.FeedLevelUp -> R.string.feed_levelUp
+        StringKey.FeedLevelUpMine -> R.string.feed_levelUpMine
+        StringKey.FeedBadge -> R.string.feed_badge
+        StringKey.FeedBadgeMine -> R.string.feed_badgeMine
+        StringKey.FeedDuelWon -> R.string.feed_duelWon
+        StringKey.FeedDuelWonMine -> R.string.feed_duelWonMine
+        StringKey.FeedDuelWonAnonymous -> R.string.feed_duelWonAnonymous
+        StringKey.FeedDuelWonAnonymousMine -> R.string.feed_duelWonAnonymousMine
+        StringKey.FeedDuelDraw -> R.string.feed_duelDraw
+        StringKey.FeedDuelDrawMine -> R.string.feed_duelDrawMine
+        StringKey.FeedDuelDrawAnonymous -> R.string.feed_duelDrawAnonymous
+        StringKey.FeedDuelDrawAnonymousMine -> R.string.feed_duelDrawAnonymousMine
+        StringKey.FeedMilestone -> R.string.feed_milestone
+        StringKey.FeedMilestoneMine -> R.string.feed_milestoneMine
+        StringKey.FeedYourReaction -> R.string.feed_yourReaction
+        StringKey.FeedReactions -> R.string.feed_reactions
+        StringKey.FeedReactionCheer -> R.string.feed_reaction_cheer
+        StringKey.FeedReactionStrong -> R.string.feed_reaction_strong
+        StringKey.FeedReactionKeepGoing -> R.string.feed_reaction_keep_going
+        StringKey.FeedReactedCheer -> R.string.feed_reacted_cheer
+        StringKey.FeedReactedStrong -> R.string.feed_reacted_strong
+        StringKey.FeedReactedKeepGoing -> R.string.feed_reacted_keep_going
+        StringKey.FeedEarned -> R.string.feed_earned
+        StringKey.FeedProblemEntryGone -> R.string.feed_problem_entryGone
+        StringKey.FeedProblemOwnEntry -> R.string.feed_problem_ownEntry
+        StringKey.BadgeAboutFirstCheckIn -> R.string.badges_about_first_check_in
+        StringKey.BadgeAboutFirstSmokeFreeDay -> R.string.badges_about_first_smoke_free_day
+        StringKey.BadgeAboutCheckInStreak7 -> R.string.badges_about_check_in_streak_7
+        StringKey.BadgeAboutCheckInStreak30 -> R.string.badges_about_check_in_streak_30
+        StringKey.BadgeAboutCheckInStreak100 -> R.string.badges_about_check_in_streak_100
+        StringKey.BadgeAboutCheckInStreak365 -> R.string.badges_about_check_in_streak_365
+        StringKey.BadgeAboutUnderLimitStreak7 -> R.string.badges_about_under_limit_streak_7
+        StringKey.BadgeAboutUnderLimitStreak30 -> R.string.badges_about_under_limit_streak_30
+        StringKey.BadgeAboutLimitHalved -> R.string.badges_about_limit_halved
+        StringKey.BadgeAboutTargetReached -> R.string.badges_about_target_reached
+        StringKey.BadgeAboutFirstDuelWon -> R.string.badges_about_first_duel_won
+        StringKey.BadgeAboutFiveDuelsWon -> R.string.badges_about_five_duels_won
+        StringKey.BadgeAboutLeagueChampionWeek -> R.string.badges_about_league_champion_week
+        StringKey.BadgeAboutLeagueChampionMonth -> R.string.badges_about_league_champion_month
+        StringKey.BadgeAboutLeagueChampionQuarter -> R.string.badges_about_league_champion_quarter
+        StringKey.BadgeAboutLeagueChampionHalfYear -> R.string.badges_about_league_champion_half_year
+        StringKey.BadgeAboutCheerleader -> R.string.badges_about_cheerleader
+        StringKey.MilestoneNameHeartRate -> R.string.milestones_name_heart_rate
+        StringKey.MilestoneNameCarbonMonoxide -> R.string.milestones_name_carbon_monoxide
+        StringKey.MilestoneNameCirculation -> R.string.milestones_name_circulation
+        StringKey.MilestoneNameBreathing -> R.string.milestones_name_breathing
+        StringKey.MilestoneNameHeartDiseaseHalved -> R.string.milestones_name_heart_disease_halved
+        StringKey.MilestoneNameStroke -> R.string.milestones_name_stroke
+        StringKey.MilestoneNameLungCancerHalved -> R.string.milestones_name_lung_cancer_halved
+        StringKey.MilestoneNameHeartDiseaseGone -> R.string.milestones_name_heart_disease_gone
+        StringKey.MilestoneAfterHeartRate -> R.string.milestones_after_heart_rate
+        StringKey.MilestoneAfterCarbonMonoxide -> R.string.milestones_after_carbon_monoxide
+        StringKey.MilestoneAfterCirculation -> R.string.milestones_after_circulation
+        StringKey.MilestoneAfterBreathing -> R.string.milestones_after_breathing
+        StringKey.MilestoneAfterHeartDiseaseHalved -> R.string.milestones_after_heart_disease_halved
+        StringKey.MilestoneAfterStroke -> R.string.milestones_after_stroke
+        StringKey.MilestoneAfterLungCancerHalved -> R.string.milestones_after_lung_cancer_halved
+        StringKey.MilestoneAfterHeartDiseaseGone -> R.string.milestones_after_heart_disease_gone
+        StringKey.MilestoneSummaryHeartRate -> R.string.milestones_summary_heart_rate
+        StringKey.MilestoneSummaryCarbonMonoxide -> R.string.milestones_summary_carbon_monoxide
+        StringKey.MilestoneSummaryCirculation -> R.string.milestones_summary_circulation
+        StringKey.MilestoneSummaryBreathing -> R.string.milestones_summary_breathing
+        StringKey.MilestoneSummaryHeartDiseaseHalved -> R.string.milestones_summary_heart_disease_halved
+        StringKey.MilestoneSummaryStroke -> R.string.milestones_summary_stroke
+        StringKey.MilestoneSummaryLungCancerHalved -> R.string.milestones_summary_lung_cancer_halved
+        StringKey.MilestoneSummaryHeartDiseaseGone -> R.string.milestones_summary_heart_disease_gone
+        StringKey.ProgressScreenTitle -> R.string.progressScreen_title
+        StringKey.ProgressScreenBadges -> R.string.progressScreen_badges
+        StringKey.ProgressScreenBadgesFailed -> R.string.progressScreen_badgesFailed
+        StringKey.ProgressScreenWhenAwarded -> R.string.progressScreen_whenAwarded
+        StringKey.ProgressScreenEarnedCount -> R.string.progressScreen_earnedCount
+        StringKey.ProgressScreenEarnedOn -> R.string.progressScreen_earnedOn
+        StringKey.ProgressScreenNotYet -> R.string.progressScreen_notYet
+        StringKey.ProgressScreenNew -> R.string.progressScreen_new
+        StringKey.ProgressScreenNewBadgeLabel -> R.string.progressScreen_newBadgeLabel
+        StringKey.ProgressScreenNewBadge -> R.string.progressScreen_newBadge
+        StringKey.ProgressScreenHealth -> R.string.progressScreen_health
+        StringKey.ProgressScreenHealthFailed -> R.string.progressScreen_healthFailed
+        StringKey.ProgressScreenSince -> R.string.progressScreen_since
+        StringKey.ProgressScreenNothingYet -> R.string.progressScreen_nothingYet
+        StringKey.ProgressScreenLead -> R.string.progressScreen_lead
+        StringKey.ProgressScreenReached -> R.string.progressScreen_reached
+        StringKey.ProgressScreenDue -> R.string.progressScreen_due
+        StringKey.ProgressScreenVaping -> R.string.progressScreen_vaping
+        StringKey.ProgressScreenDisclaimer -> R.string.progressScreen_disclaimer
+        StringKey.ProgressScreenSources -> R.string.progressScreen_sources
+        StringKey.FieldTimeZoneInvalidValue -> R.string.field_timeZone_invalid_value
+        StringKey.FieldReminderTimeInvalidFormat -> R.string.field_reminderTime_invalid_format
+        StringKey.FieldQuietTimeInvalidFormat -> R.string.field_quietTime_invalid_format
+        StringKey.SettingsTitle -> R.string.settings_title
+        StringKey.SettingsFailed -> R.string.settings_failed
+        StringKey.SettingsNotSaved -> R.string.settings_notSaved
+        StringKey.SettingsSave -> R.string.settings_save
+        StringKey.SettingsProfileTitle -> R.string.settings_profile_title
+        StringKey.SettingsProfileDisplayName -> R.string.settings_profile_displayName
+        StringKey.SettingsProfileDisplayNameHint -> R.string.settings_profile_displayNameHint
+        StringKey.SettingsProfileNameRequired -> R.string.settings_profile_nameRequired
+        StringKey.SettingsProfileAvatar -> R.string.settings_profile_avatar
+        StringKey.SettingsProfileAvatarNumber -> R.string.settings_profile_avatarNumber
+        StringKey.SettingsProfileLanguage -> R.string.settings_profile_language
+        StringKey.SettingsProfileTimeZone -> R.string.settings_profile_timeZone
+        StringKey.SettingsProfileTimeZoneHint -> R.string.settings_profile_timeZoneHint
+        StringKey.SettingsProfileUseDeviceZone -> R.string.settings_profile_useDeviceZone
+        StringKey.SettingsProfileEmail -> R.string.settings_profile_email
+        StringKey.SettingsProfileEmailHint -> R.string.settings_profile_emailHint
+        StringKey.SettingsProfileSave -> R.string.settings_profile_save
+        StringKey.SettingsProfileSaved -> R.string.settings_profile_saved
+        StringKey.SettingsProfileUnchanged -> R.string.settings_profile_unchanged
+        StringKey.SettingsLanguageEn -> R.string.settings_language_en
+        StringKey.SettingsLanguageDe -> R.string.settings_language_de
+        StringKey.SettingsPrivacyTitle -> R.string.settings_privacy_title
+        StringKey.SettingsPrivacyMilestones -> R.string.settings_privacy_milestones
+        StringKey.SettingsPrivacyFromTwoWeeks -> R.string.settings_privacy_from_two_weeks
+        StringKey.SettingsPrivacyFromTwoWeeksHint -> R.string.settings_privacy_from_two_weeksHint
+        StringKey.SettingsPrivacyPrivate -> R.string.settings_privacy_private
+        StringKey.SettingsPrivacyPrivateHint -> R.string.settings_privacy_privateHint
+        StringKey.SettingsPrivacyAll -> R.string.settings_privacy_all
+        StringKey.SettingsPrivacyAllHint -> R.string.settings_privacy_allHint
+        StringKey.SettingsPrivacyUnknown -> R.string.settings_privacy_unknown
+        StringKey.SettingsPrivacyChoose -> R.string.settings_privacy_choose
+        StringKey.SettingsPrivacyFeed -> R.string.settings_privacy_feed
+        StringKey.SettingsPrivacyFeedHint -> R.string.settings_privacy_feedHint
+        StringKey.SettingsPrivacySaved -> R.string.settings_privacy_saved
+        StringKey.SettingsNotificationsTitle -> R.string.settings_notifications_title
+        StringKey.SettingsNotificationsCheckInReminder -> R.string.settings_notifications_checkInReminder
+        StringKey.SettingsNotificationsReminderTime -> R.string.settings_notifications_reminderTime
+        StringKey.SettingsNotificationsStreakAtRisk -> R.string.settings_notifications_streakAtRisk
+        StringKey.SettingsNotificationsDuels -> R.string.settings_notifications_duels
+        StringKey.SettingsNotificationsLeagues -> R.string.settings_notifications_leagues
+        StringKey.SettingsNotificationsReactions -> R.string.settings_notifications_reactions
+        StringKey.SettingsNotificationsNudges -> R.string.settings_notifications_nudges
+        StringKey.SettingsNotificationsBadges -> R.string.settings_notifications_badges
+        StringKey.SettingsNotificationsQuietHours -> R.string.settings_notifications_quietHours
+        StringKey.SettingsNotificationsQuietFrom -> R.string.settings_notifications_quietFrom
+        StringKey.SettingsNotificationsQuietUntil -> R.string.settings_notifications_quietUntil
+        StringKey.SettingsNotificationsQuietNote -> R.string.settings_notifications_quietNote
+        StringKey.SettingsNotificationsNoQuietHours -> R.string.settings_notifications_noQuietHours
+        StringKey.SettingsNotificationsSaved -> R.string.settings_notifications_saved
+        StringKey.SettingsPushAbout -> R.string.settings_push_about
+        StringKey.SettingsPushNotOn -> R.string.settings_push_notOn
+        StringKey.SettingsPushNotOff -> R.string.settings_push_notOff
+        StringKey.SettingsDataTitle -> R.string.settings_data_title
+        StringKey.SettingsDataAbout -> R.string.settings_data_about
+        StringKey.SettingsDataDownload -> R.string.settings_data_download
+        StringKey.SettingsDeleteTitle -> R.string.settings_delete_title
+        StringKey.SettingsDeleteAbout -> R.string.settings_delete_about
+        StringKey.SettingsDeleteKeep -> R.string.settings_delete_keep
+        StringKey.SettingsDeletePassword -> R.string.settings_delete_password
+        StringKey.SettingsDeletePasswordHint -> R.string.settings_delete_passwordHint
+        StringKey.SettingsDeletePasswordRequired -> R.string.settings_delete_passwordRequired
+        StringKey.SettingsDeleteConfirm -> R.string.settings_delete_confirm
+        StringKey.SettingsDeleteConfirmRequired -> R.string.settings_delete_confirmRequired
+        StringKey.SettingsDeleteSubmit -> R.string.settings_delete_submit
+        StringKey.SettingsDeleteWrongPassword -> R.string.settings_delete_wrongPassword
+        StringKey.SettingsDeleteTooManyLater -> R.string.settings_delete_tooManyLater
+        StringKey.SettingsDeleteServerFailed -> R.string.settings_delete_serverFailed
+        StringKey.SettingsDeleteDone -> R.string.settings_delete_done
+        StringKey.PushTitle -> R.string.push_title
+        StringKey.PushUnavailable -> R.string.push_unavailable
+        StringKey.PushDenied -> R.string.push_denied
+        StringKey.PushOff -> R.string.push_off
+        StringKey.PushOn -> R.string.push_on
+        StringKey.PushTurnOn -> R.string.push_turnOn
+        StringKey.PushTurnOff -> R.string.push_turnOff
+        StringKey.PushNotAnswered -> R.string.push_notAnswered
+        StringKey.PushNotRegistered -> R.string.push_notRegistered
+        StringKey.SettingsDataHandedOver -> R.string.settings_data_handedOver
+        StringKey.SettingsDeleteNoAnswer -> R.string.settings_delete_noAnswer
+        StringKey.SettingsPlanTitle -> R.string.settings_plan_title
+        StringKey.SettingsPlanBaseline -> R.string.settings_plan_baseline
+        StringKey.SettingsPlanLimit -> R.string.settings_plan_limit
+        StringKey.SettingsPlanPending -> R.string.settings_plan_pending
+        StringKey.SettingsPlanSave -> R.string.settings_plan_save
+        StringKey.SettingsPlanSaved -> R.string.settings_plan_saved
+        StringKey.SettingsPlanUnchanged -> R.string.settings_plan_unchanged
     }
 
 @get:PluralsRes
@@ -509,4 +708,7 @@ val PluralKey.res: Int
         PluralKey.FriendsCheckInStreak -> R.plurals.friends_checkInStreak
         PluralKey.FriendsUnderLimitStreak -> R.plurals.friends_underLimitStreak
         PluralKey.FriendsBadges -> R.plurals.friends_badges
+        // slice 4
+        PluralKey.SettingsDataLimit -> R.plurals.settings_data_limit
+        PluralKey.SettingsDeleteTooMany -> R.plurals.settings_delete_tooMany
     }
