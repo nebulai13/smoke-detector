@@ -31,7 +31,10 @@ public data class OfflineStartState(
     val status: Text? = null,
     val canUndo: Boolean = false,
     val message: Text? = null,
-)
+) {
+    /** Without the count of this visit (NFR-06). */
+    override fun toString(): String = "OfflineStartState(product=$product, status=$status, canUndo=$canUndo, message=$message)"
+}
 
 /**
  * Starting without a connection (FR-LOG-02, NFR-03; HLD §6.2, decided by the owner on 2026-12-08 in exactly this

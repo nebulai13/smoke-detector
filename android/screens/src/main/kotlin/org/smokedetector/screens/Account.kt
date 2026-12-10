@@ -40,7 +40,10 @@ public data class Me(
     val timeZone: String,
     val onboardingComplete: Boolean,
     val plan: CurrentPlan? = null,
-)
+) {
+    /** Without the address, the name and the plan's numbers (NFR-06): an account that is printed tells none of them. */
+    override fun toString(): String = "Me(locale=$locale, onboardingComplete=$onboardingComplete, plan=${plan != null})"
+}
 
 /** `CurrentPlan` of the contract. */
 @Serializable
