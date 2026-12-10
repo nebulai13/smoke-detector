@@ -3,7 +3,7 @@ import Foundation
 // What the screens work with (web: `web/src/app/services.ts`): one session, the API, the API of one account, and
 // the logbook of each user.
 //
-// Different from the web: the logbook's storage comes from `makeLogbookStore` (in the app: a SwiftData store per
+// Different from the web: the logbook's storage comes from `makeLogbookStore` (in the app: a file per
 // user; in the tests: `InMemoryLogbookStore`) instead of an IndexedDB database named after the user. Removing a
 // logbook (the web's `removeLogbook`) and the "account last signed in here" (`lastAccount.ts`) come with the
 // screens.

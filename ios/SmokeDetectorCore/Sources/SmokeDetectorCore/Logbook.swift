@@ -5,7 +5,7 @@ import Foundation
 // server stores items by their id, so an item sent twice (an answer lost on the way back) is stored once.
 //
 // Different from the web core:
-// - Storage is not IndexedDB but a `LogbookStore`. The app will keep it in SwiftData (a store per user); this
+// - Storage is not IndexedDB but a `LogbookStore`. The app keeps it in a file per user (`FileLogbookStore`); this
 //   package has `InMemoryLogbookStore` for the tests. What IndexedDB did in one transaction is one call of the
 //   store, so every implementation must make each call atomic.
 // - Ids are UUIDv7 made on the device (the web uses `crypto.randomUUID()`, a v4): lowercase, time-ordered.
@@ -121,7 +121,7 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
 
 /// The storage of one user's logbook: the outbox, the ids the server may know ("sent"), and the rejections. Every
 /// method is one atomic step (what was one IndexedDB transaction on the web). Survives a restart of the app in
-/// the app's implementation (SwiftData).
+/// the app's implementation (`FileLogbookStore`, a file per user).
 ///
 /// Sequence numbers: every entry gets a `seq` higher than every `seq` the store has given before, and `clear()` does
 /// not reset the counter (it keeps counting from where it was, or from a value above it). The logbook relies on it: a

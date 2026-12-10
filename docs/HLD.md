@@ -1888,7 +1888,7 @@ SoundManager / Haptics / Celebration overlay ← driven by server "events" in re
 | UI | React 18 + Vite + TS | SwiftUI, iOS 17+ | Jetpack Compose, minSdk 26 |
 | State | TanStack Query + small store | Observation (`@Observable`) | ViewModel + StateFlow |
 | API client | `openapi-typescript` + `openapi-fetch` | `swift-openapi-generator` | `openapi-generator` (kotlin + ktor/okhttp) |
-| Local store / outbox | IndexedDB (via `idb`) + Service Worker | SwiftData | Room |
+| Local store / outbox | IndexedDB (via `idb`) + Service Worker | a JSON file per user (§6.5; SwiftData was planned) | Room |
 | Background sync | on focus / online event | BGAppRefreshTask + foreground | WorkManager |
 | Token storage | access in memory, refresh in httpOnly cookie | Keychain | EncryptedSharedPreferences / DataStore+Tink |
 | Push | Web Push (VAPID) via Service Worker | APNs | FCM |
@@ -3038,58 +3038,108 @@ light and of dark mode, one per colour scheme.
   gets the new version at its next navigation or reload).
 - Artwork for the icons (see above), and an `apple-touch-icon`.
 
-### 6.5 iOS client: the core (first part of step 9)
+### 6.5 iOS client: the core and the first screens (step 9)
 
-**Built; checked on Linux only.** The core of the iOS app without screens is a Swift package,
+**The core: built; checked on Linux only.** The core of the iOS app without screens is a Swift package,
 `ios/SmokeDetectorCore`: Swift and Foundation only, no dependencies, iOS 17 and macOS 14, Swift 6 language mode
 with strict concurrency (no warnings). It has the same parts as the web core (§6.1): `Session`, `API` (bound to one
-account with `api(for:)`), `APIProblem` / `NetworkError`, `Logbook` and `AutoSync`. Its 100 tests (ported one by
-one from the web core's tests, plus tests for what is new on a device) pass, and were not changed to make them
-pass. `ios/README.md` has the commands, the table of ported tests and the concurrency decisions.
+account with `api(for:)`), `APIProblem` / `NetworkError`, `Logbook` and `AutoSync`. Its 150 tests (100 ported one by
+one from the web core's tests or new for a device, 50 written after two audits) pass, and were not changed to make
+them pass. `ios/README.md` has the commands, the table of ported tests and the concurrency decisions.
 
 How it differs from the web core:
 
 - **The refresh token is no cookie.** The app asks for `refreshIn: body` (contract), keeps the token behind a
   `TokenStore` protocol (the Keychain, in the app) and sends it in the body of refresh and logout. Every refresh
-  stores the new token in place of the old one. The token is removed on a delivered logout, on `end()` and when a
-  renewal is refused. A logout that could not be delivered keeps it until the next start delivers the logout; until
-  then nothing renews the session with it. The logout is noted as owed before it is sent (the web: after the
-  answer), so an app ended while it is in the air still delivers it. A token store that cannot be read is "cannot
-  tell", never "signed out". The access token stays in memory only. No token or password is ever printed.
-- **Storage and network are behind protocols:** `LogbookStore` (SwiftData in the app; an in-memory store for the
-  tests) and `HTTPTransport` (`URLSession` in the app; a fake server in the tests). The note "a logout is owed" is a
-  `DeviceFlags` flag (`UserDefaults`).
+  stores the new token in place of the old one. The access token stays in memory only.
+- **When the token leaves the store.** On a delivered logout (only a `204` counts as delivered; a logout the server
+  refused with its own problem document for 400 or 422 is given up, because it will never take it), on `end()`, and
+  when the server refuses a renewal as the contract says: `401 invalid_refresh_token`, or `422 validation_failed`,
+  each with the server's problem document. Any other answer to a refresh (5xx, a 400, `401 unauthorized`, the page of
+  a proxy) keeps the token and the session and is thrown as `APIProblem`. A logout that could not be delivered keeps
+  the token until the next start delivers the logout; until then nothing renews the session with it. The logout is
+  noted as owed before it is sent (the web: after the answer), so an app ended while it is in the air still delivers
+  it. An owed logout is read together with its token in one step, so it is delivered with the token it was owed for,
+  never with the token of a login that came in between, and it leaves such a login alone.
+- **A refresh whose connection failed is asked again.** When the transport threw (`NetworkError.kind ==
+  .connectionFailed`), the refresh is sent again at once with the same token, while less than 8 seconds have passed
+  since its first try (an injected clock), at most three tries, inside the one refresh that all callers share. The
+  server answers a repeated refresh of the token it has just replaced with the same new token (10 seconds of grace),
+  so an answer lost on the way does not cost the login. A try that ran out of its time limit (`.timedOut`) is not sent
+  again, because it may have reached the server, and any answer is final; a logout, `end()` or login in between ends
+  the tries. Each try keeps the normal time limit of 30 seconds. A first version gave each try a short time limit of
+  its own; that was wrong, because it abandons slow answers after the server has already rotated the token, which is
+  exactly how a login gets lost on a slow network, so it was removed.
+- **A Keychain that refuses or is slow.** A rotated token the store cannot write is kept in memory for this run: the
+  refresh succeeds, the next refresh writes it again before sending it, and a logout carries it. A store that cannot
+  be read is "cannot tell", never "signed out": `restore()` and `refresh()` throw its error and the status stays.
+  `logOut()` and `end()` never throw. Reading the session (`status`, `accessToken`, `userId`, `generation`) never waits
+  for the store: one lock guards the state in memory and is never held while the Keychain or `UserDefaults` is
+  called; a second lock orders the store's calls (a step checks `generation`, writes, commits, checks again).
+- **Late answers are dropped.** A login or verify-email answer that arrives after `logOut()`, `end()` or a login
+  started later throws `CancellationError`; it writes no token and clears no owed logout.
+- **The session answer is checked against the contract** (`tokenType` `Bearer`, `expiresIn` at least 1, both tokens
+  not empty); anything else is `unexpected_response` and stores nothing.
+- **Listeners hear changes in the order they happened**, also when two happen at once on two threads (a queue that
+  whoever finds idle delivers).
+- **Nothing prints a secret** (NFR-06): requests, responses, endpoints, the session, the session answer and the auth
+  bodies print no token and no password, the login request no e-mail address, also through `Mirror`, `dump` and the
+  debugger.
+- **https only** (NFR-05): a `Session` or an `API` made with a base URL that is not https (plain http only to
+  `localhost` and `127.0.0.1`) sends nothing, and every call that would send throws `InsecureBaseURL`.
+  `URLSessionTransport` follows no redirect (a delegate of the session refuses it): a 3xx is the answer, so a refresh
+  token is never sent on to another host.
+- **Storage and network are behind protocols:** `LogbookStore` (a JSON file per user in the app; an in-memory store
+  for the tests) and `HTTPTransport` (`URLSession` in the app; a fake server in the tests). The note "a logout is
+  owed" is a `DeviceFlags` flag (`UserDefaults`).
+- **The logbook:** a sync asked after `clear()` runs itself instead of joining the run from before it; an answer of a
+  newer server does not block the outbox (an item with an unknown `status` stays pending, a day with an unknown
+  `status` is left out). An `AutoSync` that is let go without `stop()` stops listening.
 - **No tabs:** nothing across tabs. One logbook per user per process, so the foreground and a background refresh
   (`BGAppRefreshTask`) take turns. Log ids are UUIDv7.
 - The calls are typed by hand (`Endpoint`) for now, not generated with `swift-openapi-generator` (§6): the core is
   meant to have no dependencies.
 - **Shared state behind locks, not actors**, because `Session.status`, `Session.end()` and
-  `Services.logbook(for:)` answer synchronously. The session's check "is this answer still for this session?"
-  (`generation`) and its write to the Keychain are one locked step. A request that hangs is given up after its time
-  limit without waiting for the transport (a task of its own, raced against a timer).
+  `Services.logbook(for:)` answer synchronously. A request that hangs is given up after its time limit without
+  waiting for the transport (a task of its own, raced against a timer).
 
-**What was checked where.** The package and its tests build and run on Linux (Docker image `swift:6.1-noble`):
-all 100 tests pass, five runs in a row and on a single CPU. Not checked yet, because it needs a Mac: that the
-package builds for iOS and macOS and its tests pass there (Apple's Foundation differs from the Linux one in
-details such as `URLSession` and JSON decoding), `URLSessionTransport` against a real server (no cookie sent or
-kept, cancellation, redirects), the app in `ios/App` (an XcodeGen `project.yml`, no committed `.xcodeproj`, and a
-placeholder screen), the Keychain `TokenStore`, the SwiftData `LogbookStore`, `DeviceFlags` on `UserDefaults`,
-the auto-sync events (`NWPathMonitor`, `scenePhase`) and the background refresh.
-
-**The screens (second part of step 9): declared and tested, not built yet.** Everything a screen does lives in the
+**The screens (second part of step 9), slice 1: the models are built.** Everything a screen does lives in the
 package, in a second library `SmokeDetectorScreens` (Swift, Foundation and `Observation`; builds and is tested on
 Linux): one `@MainActor @Observable` screen model per screen, with its state as plain values, its actions, the checks
 of its form, the mapping of errors to words (the rules of §6.2 "Rules for every screen"), and where the app goes next
-as a `Route` value (the web's addresses). `AppModel` is the shell and the account gate. The words are keys of one
-string catalog (`ios/App/Resources/Localizable.xcstrings`, English and German) with their arguments, never built
-sentences; the keys and words are the web's wherever the web has the same sentence, and a test compares them. The
-SwiftUI views are thin and come later. Slice 1 (the web's slices 1 and 2: start and account gate, login, registration,
-asking for a reset link, onboarding, offline start, logout) has its 87 tests, ported from the web's; they compile, and
-fail until the models are built. Where the app differs from the web screens: the mail links open the web page (the
-app handles no link in this step); outdated consent texts ask for an update of the app instead of a reload (LEG-03);
-the onboarding shows the health disclaimer of LEG-04, which the web's onboarding lacks; until the dashboard exists, the
-account gate sends the logs made without a connection. `ios/README.md` has the table of ported tests and the list of
-what only a Mac can check.
+as a `Route` value (the web's addresses). `AppModel` is the shell and the account gate: it restores the session,
+loads the account, chooses the route (loading, cannot start, offline start, login, registration, forgot password,
+onboarding, home), follows the session (a session that ends leads to the login and the device forgets the account
+last signed in), applies the guards, logs out (empties the account's logbook, forgets what the device keeps for it,
+ends the session) and sends the logs made without a connection when the home screen of their account opens. The
+other models: `LoginModel`, `RegisterModel`, `ForgotPasswordModel`, `OnboardingModel`, `OfflineStartModel`. The words
+are keys of one string catalog (`ios/App/Resources/Localizable.xcstrings`, English and German) with their arguments,
+never built sentences; the keys and words are the web's wherever the web has the same sentence, and a test compares
+them. Of the 87 tests of slice 1 (ported from the web's), 85 pass. Two do not and cannot as written: they answer a
+refresh with `401 unauthorized` and expect a sign-out, which the core's rule above (decided in the audit) does not
+do; they need the contract's `401 invalid_refresh_token` (`ios/README.md`, "Open"). Where the app differs from the web
+screens: the mail links open the web page (the app handles no link in this step); outdated consent texts ask for an
+update of the app instead of a reload (LEG-03); the onboarding shows the health disclaimer of LEG-04, which the web's
+onboarding lacks; until the dashboard exists, the account gate sends the logs made without a connection.
+
+**The app side: written, never compiled.** `ios/App/Sources` holds the SwiftUI views (thin: a root view that switches
+on `Route`, one view per screen model, the words of a `Phrase` looked up in the app's language), the Keychain
+`TokenStore` (after first unlock, this device only), the `UserDefaults` notes, the connection watch (`NWPathMonitor`
+→ the offline start tries again) and the logbook store. **The logbook is a JSON file per user, not SwiftData**
+(decided in this step): written whole and atomically by an actor after every change, so each call is one step, a
+failed write changes nothing, and `seq` is never given twice; the outbox of one user is small. On the first launch
+after an install (a marker in `UserDefaults` is missing) the app's Keychain item is removed before anything reads it,
+because the Keychain outlives a reinstall and `UserDefaults` (with the note "a logout is owed") does not; when it
+cannot be removed, the logout is noted as owed instead.
+
+**What was checked where.** The package and its 237 tests build and run on Linux (Docker image `swift:6.1-noble`),
+three full runs in a row with the same result (235 pass, the two tests above fail), no warnings. The file logbook and
+the `UserDefaults` notes were compiled and exercised on Linux in a throwaway package. Not checked yet, because it
+needs a Mac: that the package builds for iOS and macOS and its tests pass there (Apple's Foundation differs from the
+Linux one in details such as `URLSession` and JSON decoding), `URLSessionTransport` against the real server (no cookie
+sent or kept, cancellation), everything in `ios/App` (an XcodeGen `project.yml`, no committed `.xcodeproj`): the views,
+the Keychain, the string catalog and its plurals, the connection watch. `ios/README.md` ends with the checklist for
+the first build on a Mac. Not written yet: the scene-phase events, the background refresh and APNs.
 
 ---
 
