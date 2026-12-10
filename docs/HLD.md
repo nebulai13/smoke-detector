@@ -3076,6 +3076,21 @@ kept, cancellation, redirects), the app in `ios/App` (an XcodeGen `project.yml`,
 placeholder screen), the Keychain `TokenStore`, the SwiftData `LogbookStore`, `DeviceFlags` on `UserDefaults`,
 the auto-sync events (`NWPathMonitor`, `scenePhase`) and the background refresh.
 
+**The screens (second part of step 9): declared and tested, not built yet.** Everything a screen does lives in the
+package, in a second library `SmokeDetectorScreens` (Swift, Foundation and `Observation`; builds and is tested on
+Linux): one `@MainActor @Observable` screen model per screen, with its state as plain values, its actions, the checks
+of its form, the mapping of errors to words (the rules of §6.2 "Rules for every screen"), and where the app goes next
+as a `Route` value (the web's addresses). `AppModel` is the shell and the account gate. The words are keys of one
+string catalog (`ios/App/Resources/Localizable.xcstrings`, English and German) with their arguments, never built
+sentences; the keys and words are the web's wherever the web has the same sentence, and a test compares them. The
+SwiftUI views are thin and come later. Slice 1 (the web's slices 1 and 2: start and account gate, login, registration,
+asking for a reset link, onboarding, offline start, logout) has its 87 tests, ported from the web's; they compile, and
+fail until the models are built. Where the app differs from the web screens: the mail links open the web page (the
+app handles no link in this step); outdated consent texts ask for an update of the app instead of a reload (LEG-03);
+the onboarding shows the health disclaimer of LEG-04, which the web's onboarding lacks; until the dashboard exists, the
+account gate sends the logs made without a connection. `ios/README.md` has the table of ported tests and the list of
+what only a Mac can check.
+
 ---
 
 ## 7. Cross-cutting concerns
