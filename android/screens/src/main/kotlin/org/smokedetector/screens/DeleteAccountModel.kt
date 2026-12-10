@@ -92,7 +92,10 @@ public class DeleteAccountModel internal constructor(
     // answer is dealt with also when the screen went meanwhile, and the cleaning after a 204 cannot be cancelled
     // halfway. The session, the stores and the app are called outside [lock] only.
     private val lock = Any()
-    private val own = CoroutineScope(appScope.coroutineContext + CoroutineExceptionHandler { _, _ -> change { it.copy(password = "", working = false, message = words(StringKey.ProblemUnexpected)) } })
+    private val own = CoroutineScope(appScope.coroutineContext + CoroutineExceptionHandler { _, error ->
+        ScreensLog.caught("DeleteAccountModel", error)
+        change { it.copy(password = "", working = false, message = words(StringKey.ProblemUnexpected)) }
+    })
     private val _state = MutableStateFlow(DeleteState())
 
     public val state: StateFlow<DeleteState> = _state.asStateFlow()

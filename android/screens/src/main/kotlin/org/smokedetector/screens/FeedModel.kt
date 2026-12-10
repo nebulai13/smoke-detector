@@ -129,7 +129,10 @@ public class FeedModel internal constructor(
     // caller's scope that [close] cancels. Nothing but the state is changed under the lock: no request, no other model.
     private val lock = Any()
     private val job = SupervisorJob(scope.coroutineContext[Job])
-    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, _ -> failedUnexpectedly() })
+    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, error ->
+        ScreensLog.caught("FeedModel", error)
+        failedUnexpectedly()
+    })
     private val api = services.apiFor(me.id)
 
     // Guarded by `lock`.

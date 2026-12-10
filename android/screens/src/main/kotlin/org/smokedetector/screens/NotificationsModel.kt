@@ -139,7 +139,7 @@ public class PushDevice(
     // - [PushMemory], [PushTokens], [PushPermission] and the server are called outside [lock] only.
     private val lock = Any()
     private val registering = Mutex()
-    private val own = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]) + CoroutineExceptionHandler { _, _ -> })
+    private val own = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]) + CoroutineExceptionHandler { _, error -> ScreensLog.caught("PushDevice", error) })
 
     // Guarded by `lock`.
     private var epoch = 0L
@@ -438,7 +438,10 @@ public class NotificationsModel internal constructor(
     // finishes it whatever happens to this region.
     private val lock = Any()
     private val job = SupervisorJob(scope.coroutineContext[Job])
-    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, _ -> unexpected() })
+    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, error ->
+        ScreensLog.caught("NotificationsModel", error)
+        unexpected()
+    })
     private var alive = true
 
     private val _state = MutableStateFlow(NotificationsState())
