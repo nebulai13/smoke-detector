@@ -6,6 +6,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import org.smokedetector.app.ui.SmokeDetectorUi
 
 /**
@@ -23,6 +24,17 @@ import org.smokedetector.app.ui.SmokeDetectorUi
  * but Android verifies it only against `/.well-known/assetlinks.json` on that host, with the app's signing certificate.
  * That file is a deployment item (a hot zone, for the owner to decide); until it exists, only the custom scheme is
  * declared, and no host is named here.
+ *
+ * **A tapped notification** (FR-NOTIF-02) opens this activity with the push's `type` in the extra [PUSH_TYPE] (FCM puts
+ * the data of a notification message into the extras of the launcher intent); the type alone goes to
+ * [org.smokedetector.screens.AppModel.openFromPush], once per intent as for the invite link, and no other extra of the
+ * push is read. Nothing sends notifications yet (no Firebase project). The activity is exported (it is the launcher), so
+ * any app could start it with that extra: the worst it can do is open one of the app's own screens, with the app
+ * model's guards.
+ *
+ * **The notification permission** (Android 13 and later): the activity registers the launcher of the system's question
+ * and hands it to the process's [org.smokedetector.app.push.AndroidPushPermission], which uses it when the settings'
+ * button asks; a rotation registers it again and the answer still arrives.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,8 +44,15 @@ class MainActivity : ComponentActivity() {
         // blank picture in the list of recent apps.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         val app = application as SmokeDetectorApp
+        val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            app.pushPermission.answered(granted)
+        }
+        app.pushPermission.attach(this, permission)
         val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        if (savedInstanceState == null && !fromRecents) handOverInvite(intent)
+        if (savedInstanceState == null && !fromRecents) {
+            handOverInvite(intent)
+            handOverPush(intent)
+        }
         setContent { SmokeDetectorUi(app, leave = ::finish) }
     }
 
@@ -41,6 +60,20 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handOverInvite(intent)
+        handOverPush(intent)
+    }
+
+    override fun onDestroy() {
+        (application as SmokeDetectorApp).pushPermission.detach(this)
+        super.onDestroy()
+    }
+
+    /** The type of a tapped notification not handed over yet goes to the app model, and the intent is marked as taken. */
+    private fun handOverPush(intent: Intent?) {
+        if (intent == null || !intent.hasExtra(PUSH_TYPE) || intent.getBooleanExtra(PUSH_TAKEN, false)) return
+        val type = intent.getStringExtra(PUSH_TYPE)
+        intent.putExtra(PUSH_TAKEN, true)
+        (application as SmokeDetectorApp).appModel.openFromPush(type)
     }
 
     /** An invite link not handed over yet goes to the app model, and the intent is marked as taken. */
@@ -52,11 +85,15 @@ class MainActivity : ComponentActivity() {
         (application as SmokeDetectorApp).appModel.inviteLinkOpened(link.toString())
     }
 
-    private companion object {
-        const val INVITE_SCHEME = "smokedetector"
-        const val INVITE_HOST = "invite"
+    companion object {
+        /** The extra of a tapped notification that names its type (`duel_result`, `reaction`, …). */
+        const val PUSH_TYPE = "type"
+
+        private const val PUSH_TAKEN = "org.smokedetector.app.PUSH_TAKEN"
+        private const val INVITE_SCHEME = "smokedetector"
+        private const val INVITE_HOST = "invite"
 
         /** Marks an intent whose invite link was handed over (in memory; never written anywhere). */
-        const val TAKEN = "org.smokedetector.app.INVITE_TAKEN"
+        private const val TAKEN = "org.smokedetector.app.INVITE_TAKEN"
     }
 }

@@ -16,6 +16,9 @@ room = "2.8.5"
 ksp = "2.3.15"
 # ViewModels in Compose, collecting flows with the lifecycle, and "the app came to the front" (ProcessLifecycleOwner).
 lifecycle = "2.10.0"
+# The background sync (CoroutineWorker): the newest stable; its AAR asks for compileSdk 35 and AGP 8.6 at least, and
+# its own Room dependency (2.7.0) resolves to the app's Room.
+work = "2.12.0"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -36,6 +39,7 @@ androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref =
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "lifecycle" }
+androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -1,6 +1,6 @@
 // :app — the Android application (HLD §6.4): the Compose UI over the screen models of :screens, and the device
-// storage behind the interfaces of :core and :screens (Keystore, SharedPreferences, Room). FCM and WorkManager come in
-// a later part of step 10.
+// storage behind the interfaces of :core and :screens (Keystore, SharedPreferences, Room), and the background sync
+// (WorkManager). FCM needs a Firebase project, which does not exist yet: no Firebase dependency or plugin here.
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -94,6 +94,7 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
+    implementation(libs.androidx.work.runtime.ktx)
 }
 
 // A release build without a server to talk to is refused when it is put together, not when it first runs.
