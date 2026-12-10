@@ -1,5 +1,5 @@
 import type { components } from '@/api/schema';
-import { ApiProblem, DEFAULT_TIMEOUT_MS, problemFromResponse, send } from '@/core/api/errors';
+import { ApiProblem, DEFAULT_TIMEOUT_MS, NetworkError, problemFromResponse, send } from '@/core/api/errors';
 
 export type SessionStatus = 'unknown' | 'signedIn' | 'signedOut';
 
@@ -77,7 +77,16 @@ export interface SessionOptions {
   fetch?: typeof fetch;
   /** How long a request may wait for its answer; then it fails as NetworkError. Default 30 s. */
   timeoutMs?: number;
+  /**
+   * How long one try of a refresh may wait for its answer (never longer than `timeoutMs`). Default 2.5 s, so that
+   * the tries of one refresh end before the ten seconds of a replaced refresh token do (HLD §6.1 "The session").
+   */
+  refreshTimeoutMs?: number;
 }
+
+/** The tries of one refresh that gets no answer, in all (HLD §6.1 "The session"). */
+export const REFRESH_TRIES = 3;
+export const DEFAULT_REFRESH_TIMEOUT_MS = 2_500;
 
 type SessionBody = components['schemas']['Session'];
 type LoginBody = components['schemas']['LoginRequest'];
@@ -142,6 +151,7 @@ export function createSession(options: SessionOptions = {}): Session {
   const baseUrl = (options.baseUrl ?? defaultBaseUrl()).replace(/\/+$/, '');
   const fetchFn: typeof fetch = (input, init) => (options.fetch ?? globalThis.fetch)(input, init);
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const refreshTimeoutMs = Math.min(timeoutMs, options.refreshTimeoutMs ?? DEFAULT_REFRESH_TIMEOUT_MS);
 
   let status: SessionStatus = 'unknown';
   let token: string | null = null;
@@ -190,14 +200,14 @@ export function createSession(options: SessionOptions = {}): Session {
     });
   }
 
-  async function post(path: string, body?: LoginBody | VerifyEmailBody): Promise<Response> {
+  async function post(path: string, body?: LoginBody | VerifyEmailBody, limitMs = timeoutMs): Promise<Response> {
     const init: RequestInit = { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json, application/problem+json' } };
     if (body !== undefined) {
       init.headers = { ...init.headers, 'Content-Type': 'application/json' };
       init.body = JSON.stringify(body);
     }
 
-    return send(fetchFn, new Request(`${baseUrl}${path}`, init), timeoutMs);
+    return send(fetchFn, new Request(`${baseUrl}${path}`, init), limitMs);
   }
 
   async function readSession(response: Response): Promise<SessionBody> {
@@ -209,10 +219,28 @@ export function createSession(options: SessionOptions = {}): Session {
     return body;
   }
 
-  /** Throws NetworkError, and ApiProblem for an answer that is neither a session nor a refusal. */
+  /**
+   * Throws NetworkError, and ApiProblem for an answer that is neither a session nor a refusal.
+   *
+   * A try without an answer (no connection, or none within `refreshTimeoutMs`) is asked again at once, `REFRESH_TRIES`
+   * in all: the server may have replaced the refresh token and lost its answer on the way, and only within ten seconds
+   * does it give the same new token for the old one again; later, the old one ends the whole login (contract
+   * `/auth/refresh`). An answer of any kind is not asked again. A log in, log out or `end()` between the tries ends
+   * them: nothing is adopted.
+   */
   async function requestRefresh(): Promise<boolean> {
     const started = generation;
-    const response = await post('/auth/refresh');
+    let response: Response | null = null;
+    for (let tried = 1; response === null; tried += 1) {
+      try {
+        response = await post('/auth/refresh', undefined, refreshTimeoutMs);
+      } catch (error) {
+        // Another tab's logout that is owed also ends them: a refresh would undo it.
+        if (!(error instanceof NetworkError) || tried >= REFRESH_TRIES || started !== generation || logoutOwed()) {
+          throw error;
+        }
+      }
+    }
     if (response.ok) {
       const body = await readSession(response);
       if (started === generation) {
