@@ -467,6 +467,19 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
   default initializer; its own database holds no user data and is kept out of backups. The worker shows and logs
   nothing; its class keeps its name in the release build through WorkManager's own R8 rules. No periodic work: a
   one-time request with retries covers "logs left waiting" without a job every 15 minutes for ever.
+- **Intents from outside (third audit):** the activity is exported, so the invite link and the push `type` extra are read
+  inside a try; an extra that cannot be unparcelled (`BadParcelableException` or another `RuntimeException`) counts as
+  "no link" or "no type". Each is handed to the app model at most once per intent, and an intent launched from the
+  recents screen (`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`) hands over nothing, in `onCreate` and in `onNewIntent`.
+  Nothing of an intent is logged.
+- **Invite privacy:** the copied invite link is marked sensitive (`EXTRA_IS_SENSITIVE`: Android 13 and later hide it in
+  the clipboard preview). The field for a friend's code uses the password keyboard with the code visible, so keyboards
+  show no suggestions and learn nothing (Compose 1.11 offers no `IME_FLAG_NO_PERSONALIZED_LEARNING`; a password manager
+  may offer itself there: to check on a device).
+- **Erasing a logbook** (a deleted account): the database is closed first and dropped from the cache only when the close
+  succeeded; a close that fails leaves the entry and the files, and the failure goes up (the account deletion goes on).
+- **The screen models' logs:** `ScreensLog.logger` is set once at the start to the core's logger (Logcat in a debug
+  build, nothing in release); the models report only the class name of what they caught.
 - **Icon:** a placeholder adaptive icon (`mipmap-anydpi-v26`: a white detector on the brand's air green `#12A07C`, also
   the monochrome layer) until the artwork exists.
 - **Not yet:** FCM, sounds and animations, focus handling, a show/hide toggle for passwords, a spoken label for the "+1"
@@ -489,11 +502,16 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
 - **The refresh token file:** a token that can never be read again (the file cut short, a tag that does not match, the
   key gone or permanently invalidated) counts as no token: the file is removed and the app starts signed out, so it
   cannot be stuck on "cannot start". A failure that may pass (the Keystore not answering) stays "cannot tell". The file
-  is read through `AtomicFile`, so its backup file is honoured. A key that is unusable for good
-  (`UnrecoverableKeyException`, `InvalidKeyException` and with it `KeyPermanentlyInvalidatedException`) also counts as
-  never readable; writing with such a key deletes it and makes a new one, so a login can keep its token. The risk:
-  `InvalidKeyException` is taken as permanent, so a Keystore that throws it only now and then loses the token (the user
-  logs in again).
+  is read through `AtomicFile`, so its backup file is honoured. What a person sees (rule of the third audit):
+  **signed out, asked to log in again** (the file is removed) only when the key is gone (Keystore reset, phone restored
+  from an image), cannot be recovered (`UnrecoverableKeyException`) or was permanently invalidated
+  (`KeyPermanentlyInvalidatedException`), when the tag does not match (`AEADBadTagException`: damaged, or sealed under
+  another key), or when the file is cut short; at that login an unusable key is replaced silently. **"Cannot start" with
+  "Try again"** (the token is kept and works again once the Keystore answers) for everything else: a plain
+  `InvalidKeyException`, another security exception, a locked or busy Keystore, a file that cannot be read now. The
+  risk: a vendor that reports an invalidated key as a plain `InvalidKeyException` leaves its users on "cannot start"
+  until they clear the app's data; one that throws `UnrecoverableKeyException` for a passing problem early after a boot
+  signs a person out who did not need to be.
 - **A logout whose token cannot be removed** stays noted as owed: the next start delivers it again (the server answers
   204 for a token it no longer knows) and tries to remove the token once more.
 - **`okhttp3.internal` imports pin OkHttp:** `SendOnce` (in `:core`) uses `ConnectionShutdownException`,
@@ -613,6 +631,13 @@ What is built, and the decisions the tests do not pin down:
 - **The auto sync tests** were rewritten by their author (they run what is due after each trigger) and pass.
 
 ## State of the screens
+
+- **Third audit (built):** closing the dashboard (a switch of tab) is no logout: a +1 or a product write still running
+  is finished and kept (the work starts even when the model is closed first, its writes run `NonCancellable`), and only
+  a real logout undoes a late write. An answer dropped as older does not count as loaded. The day a sync's answer brings
+  for today is shown also when a later batch found no connection. Invite links, leagues, duels' day tables and printed
+  views as in slice 3 ("After the third audit"). Every model's `CoroutineExceptionHandler` reports to `ScreensLog`
+  (the app sets its `CoreLogger`) by class name only.
 
 - **One `Problems.kt`** ports the web's `problems.ts`: the words for a failure by status, type and field code, never the
   server's text. Anything that is not a failure of a request (the device storage) is "something unexpected".
@@ -850,8 +875,21 @@ construction no id goes into a URL: every id travels in the body. How slice 3 is
   duels with a status this version does not know are left out, an unknown outcome is a draw (as on the web), an unknown
   day level is "still open"; "The one before" and "The current one" are offered only with an answer; the period before
   is worked out from `startsOn` alone (the ISO week with its ISO year, month, quarter, half-year).
-- **Risks left:** a link that arrives while the friends screen is shown is asked about a moment later (the model
-  collects `heldInvite` in its own scope, not synchronously); an invite taken just as the screen closes is lost.
+- **After the third audit:** while an invite question is open, any further link (the same one, or another code from
+  another app) is taken and dropped: the question and the code sent on "yes" stay the first ones. Signed out, a link
+  leaves the screen shown (login, registration, "forgot password") alone; the invite is held and the login says why once
+  it is shown. `heldInvite` and `loginNote` are never published under the app's lock: they are decided under it and
+  published after it, one publisher at a time and always the newest decision, never waiting (a draining publisher on an
+  `AtomicInteger`); changes made in the session's listeners are published through the app's scope. A league load that
+  ends with neither an answer nor an error shows "something unexpected" with "Try again". After the duels load again,
+  an open days table is loaded anew (closed if that fails) and the table of a duel that is gone is dropped. The views
+  print no code, link, id or name.
+- **Risks left:** when the friends screen's scope is `Dispatchers.Main.immediate` (a `viewModelScope`) and the link
+  arrives on the main thread, the invite question is asked inline (the collector runs right where `heldInvite` is
+  published); on any other dispatcher a moment later. An invite taken just as the screen closes is lost. While another
+  thread is publishing, a caller of `inviteLinkOpened` may return a moment before its value shows in `heldInvite`. The
+  friends and duels screens' first load whose answer the core drops (neither an answer nor an error) still stays
+  "Loading" (the leagues' fix of the audit was not carried over to them in this round).
 
 New in `:screens` for slice 3: `SocialContract.kt` (the
 contract shapes of `/me/invite`, `/friends…`, `/friends/nudge`, `/friends/block`, `/friends/unblock`,
