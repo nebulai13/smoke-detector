@@ -1,13 +1,22 @@
 # Handoff
 
-Written on 1 December 2026 and brought up to date on 9 December 2026 (early morning, Vienna time), on `main`.
+Written on 1 December 2026 and brought up to date on 10 December 2026 (evening, UTC), on `main`.
 It describes the state of the work so that somebody else (or a later session) can continue. `docs/SRS.md` says
 what the app must do, `docs/HLD.md` how it is built; the build plan is HLD §10.
 
 ## Status
 
-- **Everything built so far is merged into `main`** (pull requests up to #48). No pull request is open and no
-  branch holds unfinished code.
+- **`main` holds everything up to pull request #49** (backend, web client). **Four draft pull requests are
+  open and wait for the owner's review; none may be merged without the owner's word:**
+  - #57 `dev/legal-drafts`: drafts of the privacy policy, the Impressum and the store listings (German and
+    English), with a list of open points for a lawyer and the owner.
+  - #58 `dev/ios`: the iOS client.
+  - #59 `dev/web-leftovers`: changing the plan in the settings, the health disclaimer in the onboarding, a
+    session renewal that is tried again when the connection failed, and which day counts as "today".
+  - #60 `dev/android`: the Android client.
+  They were built on 9 and 10 December under the owner's rule "build first, ask later" for dev branches. Every
+  decision made without the owner is listed in issue #50; everything the owner must review or do is in the
+  issues #40 and #50 to #56 and #61.
 - **Backend, build steps 1 to 7: done.**
   - Step 3: accounts, consent, e-mail confirmation, data export, account deletion.
   - Step 4: log sync, check-in, the cron job that makes days final after 48 hours.
@@ -45,7 +54,19 @@ what the app must do, `docs/HLD.md` how it is built; the build plan is HLD §10.
   Firefox, a screen reader, the install as an app, Web Push and the offline start need a try by hand.
 - **No real delivery of mail or push was ever tried:** that needs the credentials and the server of the first
   deployment.
-- **iOS and Android clients:** not started.
+- **iOS client (#58, not merged): every screen the web client has.** A Swift package holds the logic and the
+  screen models (705 tests, run on Linux in a container); the SwiftUI app around it (`ios/App`) **was never
+  compiled or run**, because that needs a Mac. `ios/README.md` on the branch has the ordered checklist for the
+  first build, with the compiler complaints to expect. HLD §6.5 on the branch describes the design and the
+  known limits.
+- **Android client (#60, not merged): every screen the web client has**, sync while the app is closed
+  (WorkManager), notifications prepared without Firebase (the app says the phone cannot get them yet). Plain
+  Kotlin modules hold the logic and the screen models (about 160 and 620 test runs); the debug app builds and
+  lint has no errors; **nothing ran on a phone or an emulator, and the app module has no tests of its own.**
+  `android/README.md` on the branch has the checklist "First run on a real phone". HLD §6.4 on the branch.
+- **Both phone clients were built test-first from the web client's tests** (a test author ported them and
+  wrote no product code, another agent wrote the code and no tests) and audited slice by slice; the findings
+  and what was done are in the pull requests' comments.
 - **Nothing is deployed.** Every migration has run on local and CI databases only.
 
 ## Open tasks
@@ -63,8 +84,16 @@ Waiting for the owner, not for code:
   for long (HLD §6.3).
 - **A request to GitHub Support** to purge the old pull-request refs (see "Things to watch").
 - **Taking a reaction back** is not possible: the API has no call for it. The owner put it off.
-- **Step 11 of the build plan** (privacy policy, Impressum, the pilot) is untouched; the privacy policy is
-  also part of issue #40.
+- **Step 11 of the build plan** (privacy policy, Impressum, the pilot): drafts exist in #57 and need a lawyer
+  and the owner (issue #56); the pilot has not happened.
+- **The four draft pull requests** (see "Status"): review, then merge in this order: #59 (web), #57 (texts),
+  then #58 and #60. The phone branches carry the plan settings' words as their own until #59 is merged; after
+  that their text generators must take them from the web's words (each README says how), or a test fails.
+- **The first build of the iOS app on a Mac** (issue #53) and **the first run of the Android app on a phone**
+  (issue #54). Expect a round of compiler and device fixes for each.
+- **Two questions about rules** (issue #50): whether a friend's counted days, smoke-free days and check-ins
+  may be shown while a duel or a league runs (the server and all three clients do; FR-COMP-08 as written
+  does not allow it), and the server's ten-second rule for a replaced refresh token (issue #61).
 
 Not built in the web client, each named in HLD §6 under "Not built yet":
 
@@ -97,8 +126,12 @@ For whoever continues:
 
 1. Read `docs/HLD.md` §6 (the web client). The owner's decisions of 8 and 9 December are written where they
    apply, each with its date: SRS FR-COMP-08, FR-COMP-09 and FR-GAME-06, HLD §4.9, §6.2 and §6.3.
-2. Build step 9 of HLD §10 (the iOS client) or step 10 (Android), whichever the owner names; the contract is
-   `api/openapi.yaml`, and the web client shows every flow.
+2. The phases left until the project is finished, in order: (a) the owner's review of #57 to #60 and the
+   merges; (b) the first deployment of the backend and the web client (issue #52), with real mail and Web
+   Push; (c) the iOS app compiled and tried on a Mac, the Android app tried on a phone, each with a fix round;
+   (d) push credentials (an APNs key, a Firebase project) and real notifications on both phones; (e) the
+   texts reviewed (#40, #56) and the pilot of step 11; (f) the stores. Only (a) and the fix rounds of (c) are
+   work for an agent; the rest needs the owner's accounts, devices or decisions.
 3. Work contract-first and test-first as every earlier slice did (the roles are in
    `instructions/meta.instructions`): tests by the main model, code by a subagent that may not touch tests, one
    read-only audit per pull request, every finding judged.
