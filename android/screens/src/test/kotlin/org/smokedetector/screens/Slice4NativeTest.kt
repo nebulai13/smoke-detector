@@ -43,7 +43,7 @@ import org.smokedetector.screens.testing.whereHeld
 
 // Slice 4: tests only the app has (no web test is their source).
 //
-// Privacy (HLD §4.10 to §4.13, NFR-03, NFR-06): a model does not even HOLD what may not be shown. Each state is walked
+// Privacy (HLD §4.10 to §4.13, FR-FRND-03, FR-ACC-07, FR-ACC-08): a model does not even HOLD what may not be shown. Each state is walked
 // by reflection (`whereHeld`, over `leavesOf`) and its `toString()` is searched for sentinels: values that occur nowhere
 // else in the test (a time in 2031, a user id, a member a later server might add, the bytes of the export, a password).
 //
@@ -99,7 +99,7 @@ class Slice4NativeTest {
     }
 
     @Test
-    fun `NFR-03 an export the screen did not hand over is dropped when the screen goes, and is never printed`() = screensTest {
+    fun `FR-ACC-07 an export the screen did not hand over is dropped when the screen goes, and is never printed`() = screensTest {
         val secret = "the-logs-of-the-export"
         val app = signedIn()
         server.givenSettings()
@@ -116,7 +116,7 @@ class Slice4NativeTest {
     }
 
     @Test
-    fun `NFR-06 the password of a deletion is never printed, and is gone from the state after the answer`() = screensTest {
+    fun `FR-ACC-08 the password of a deletion is never printed, and is gone from the state after the answer`() = screensTest {
         val password = "a-password-nobody-should-find"
         val app = signedIn()
         server.givenSettings()
