@@ -151,7 +151,7 @@ public protocol LogbookStore: Sendable {
     /// Empties the outbox, the known ids and the rejections.
     func clear() async throws
 
-    // MARK: slice 4: what the audit of the dashboard round found (A4, A5, A6; NOT BUILT YET in the stores)
+    // MARK: slice 4: what the audit of the dashboard round found (A4, A5, A6)
     //
     // A6, `known` does not grow without bound: `settle` also forgets the id of every settled entry that has no other
     // entry pending (an entry of the id with another `seq`, a correction made while its batch was on its way, keeps it
@@ -222,7 +222,10 @@ public actor InMemoryLogbookStore: LogbookStore {
 
     public func settle(removing seqs: [Int64], rejections: [Rejected]) async throws {
         let removing = Set(seqs)
+        let settledIds = Set(outbox.filter { removing.contains($0.seq) }.map(\.item.id))
         outbox.removeAll { removing.contains($0.seq) }
+        // A6: a settled id with nothing else pending is not kept as known.
+        known.subtract(settledIds.subtracting(outbox.map(\.item.id)))
         for rejection in rejections {
             kept.removeAll { $0.id == rejection.id }
             kept.append(rejection)
@@ -248,11 +251,11 @@ public actor InMemoryLogbookStore: LogbookStore {
         outbox.append(OutboxEntry(seq: lastGivenSeq, item: item))
     }
 
-    // MARK: slice 4 (NOT BUILT YET)
+    // MARK: slice 4
 
     /// What `clear()` does (nothing of it is on a disk).
     public func erase() async throws {
-        // NOT BUILT YET
+        try await clear()
     }
 
     /// Always `false`: nothing in memory is ever unreadable.
@@ -385,18 +388,19 @@ public final class Logbook: Sendable {
         try await turns.take { try await self.store.clear() }
     }
 
-    // MARK: slice 4: the audit of the dashboard round (NOT BUILT YET)
+    // MARK: slice 4: the audit of the dashboard round
 
     /// What `clear()` does, and then the store deletes everything it keeps on the device (`LogbookStore.erase()`, A4):
     /// at logout and account deletion, so that nothing of the account's logs stays on the device. The answer of a
     /// request sent before brings nothing back. Throws what the store throws.
     public func erase() async throws {
-        // NOT BUILT YET
+        state.withLock { $0.generation += 1 }
+        try await turns.take { try await self.store.erase() }
     }
 
     /// The store's `takeLossNotice()` (A5): `true` once when logs that waited on the device were lost.
     public func takeLossNotice() async -> Bool {
-        false // NOT BUILT YET
+        await store.takeLossNotice()
     }
 
     // MARK: - Inside
