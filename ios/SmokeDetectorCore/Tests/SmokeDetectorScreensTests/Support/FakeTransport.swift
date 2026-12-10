@@ -8,7 +8,7 @@ import XCTest
 // The fake server of the tests (the web tests use MSW). Answers only what a test told it to answer, in the shapes of
 // `api/openapi.yaml`. A request that no test expects fails the test.
 
-let baseURLString = "http://api.test/api/v1"
+let baseURLString = "https://api.test/api/v1"
 let baseURL = URL(string: baseURLString)!
 
 /// What a transport throws when there is no answer at all (the web tests: `HttpResponse.error()`).
