@@ -67,6 +67,7 @@ public class AppModel(
     private var stack: List<Route> = listOf(Route.Loading)
     private var offlineFor: String? = null
     private var started = false
+    private var loggingOut: Job? = null
 
     private val _route = MutableStateFlow<Route>(Route.Loading)
     private val _account = MutableStateFlow<Me?>(null)
@@ -132,11 +133,21 @@ public class AppModel(
     }
 
     override fun planSaved(me: Me): Unit = synchronized(lock) {
+        // An answer that arrives after the session ended or became another account's is dropped: it must neither open
+        // an account screen nor replace the account that is loaded now.
+        val session = services.session
+        val owner = session.userId()
+        if (_account.value?.id != me.id || session.status() != SessionStatus.SignedIn || (owner != null && owner != me.id)) return
         setAccount(me)
         show(listOf(if (me.onboardingComplete) Route.Home else Route.Onboarding))
     }
 
-    override fun logOut(): Job = scope.launch {
+    override fun logOut(): Job = synchronized(lock) {
+        // A second tap while the logout runs joins it: nothing is sent twice.
+        loggingOut?.takeIf { it.isActive } ?: scope.launch { logOutNow() }.also { loggingOut = it }
+    }
+
+    private suspend fun logOutNow() {
         val userId = _account.value?.id ?: services.session.userId()
         if (userId != null) {
             // A logbook that cannot be emptied does not stop the logout.
@@ -204,19 +215,16 @@ public class AppModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // A failure after the session ended (a logout, a refused renewal) or changed leaves what that change showed.
+            if (!stillThe(generation)) return
             if (e is IllegalArgumentException) cannotGoOn(unexpectedAnswer(), fromOffline) else cannotGoOn(e, fromOffline)
             return
         }
         // A logout or another login came in between: that one decides.
-        if (services.session.generation() != generation || services.session.status() != SessionStatus.SignedIn) return
-        try {
-            device.lastAccount.write(me.id)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // The offline start of a later visit is lost then; the app works all the same.
-        }
+        if (!stillThe(generation)) return
+        if (!remember(me.id, generation)) return
         synchronized(lock) {
+            if (!stillThe(generation)) return
             _offlineStart.value = null
             offlineFor = null
             setAccount(me)
@@ -224,12 +232,43 @@ public class AppModel(
         }
     }
 
+    /** The session is still the one of [generation], and signed in. */
+    private fun stillThe(generation: Long): Boolean =
+        services.session.generation() == generation && services.session.status() == SessionStatus.SignedIn
+
+    /**
+     * Remembers [userId] as the account last signed in here, and makes sure a sign-out that came while it was being
+     * written does not leave it behind: after the write the session is looked at again, and the id is removed when the
+     * session is no longer the one of [generation]. `false` then.
+     */
+    private suspend fun remember(userId: String, generation: Long): Boolean {
+        try {
+            device.lastAccount.write(userId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The offline start of a later visit is lost then; the app works all the same.
+        }
+        if (stillThe(generation)) return true
+        forgetLastAccount()
+        return false
+    }
+
     /**
      * The start cannot go on. Without a connection and with a remembered account: the offline start for it (the same
      * model across the retries of this visit). Otherwise: "cannot start" with the words of the problem.
      */
     private suspend fun cannotGoOn(error: Throwable, fromOffline: Boolean) {
-        val remembered = if (error is NetworkError) readLastAccount() else null
+        val generation = services.session.generation()
+        val owner = services.session.userId()
+        // Only for the account the session is known to be: after a cold start without a connection there is no access
+        // token and the remembered account is trusted; a token that names somebody else (forgetting the account before
+        // failed) offers nothing.
+        val remembered = (if (error is NetworkError) readLastAccount() else null)?.takeIf { owner == null || owner == it }
+        // The session is known to be another account's than the one remembered: it is remembered from now on, so that
+        // a forgetting that failed leaves no gap for a later start (decided after the offer above, which it must not
+        // change).
+        if (owner != null && remembered == null && services.session.status() == SessionStatus.SignedIn) remember(owner, generation)
         synchronized(lock) {
             if (remembered == null) {
                 _offlineStart.value = null
