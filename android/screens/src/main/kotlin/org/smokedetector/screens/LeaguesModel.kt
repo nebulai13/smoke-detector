@@ -1,13 +1,20 @@
 package org.smokedetector.screens
 
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.smokedetector.core.Services
+import org.smokedetector.core.api.ApiProblem
+import java.time.temporal.IsoFields
+import java.util.Locale
 
 // Slice 3: the leagues screen (SRS FR-COMP-06 to FR-COMP-08; HLD §4.9, §6.2 "The leagues screen"; the web's
-// `app/useLeague.ts`, `app/periods.ts`, `screens/LeaguesScreen.tsx` and `screens/leagues/*`). Declarations only: not
-// built yet.
+// `app/useLeague.ts`, `app/periods.ts`, `screens/LeaguesScreen.tsx` and `screens/leagues/*`).
 
 /**
  * The toggles of the leagues screen, in their order ([StringKey.LeaguesWeek], …, [StringKey.LeaguesXpOfWeek]). [type] is
@@ -83,7 +90,12 @@ public data class LeaguesState(
     val alone: Boolean = false,
     val canGoBefore: Boolean = false,
     val canGoCurrent: Boolean = false,
-)
+) {
+    /** Keys, numbers of rows and flags only (NFR-06): no name and no figure of anybody. */
+    override fun toString(): String =
+        "LeaguesState(kind=$kind, period=$period, loading=$loading, loadError=$loadError, announcement=$announcement, " +
+            "note=$note, award=$award, rows=${rows.size}, alone=$alone, canGoBefore=$canGoBefore, canGoCurrent=$canGoCurrent)"
+}
 
 /**
  * The leagues screen of one account: [Route.Leagues]. Made by [AppModel.leagues], owned by the UI while it shows it.
@@ -100,26 +112,215 @@ public data class LeaguesState(
 public class LeaguesModel internal constructor(
     private val services: Services,
     private val me: Me,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
 ) {
-    public val state: StateFlow<LeaguesState>
-        get() = TODO("not built yet")
+    // How it keeps its state: one question at a time, the newest ([newest], raised under [lock] by every question);
+    // an answer or a failure is shown only when its question is still the newest. The state is built from the answer at
+    // once: of a running league no rank and no percentage of a friend are kept, even when the server sent them. The work
+    // runs in [own], a child job of the caller's scope that [close] cancels.
+    private val lock = Any()
+    private val job = SupervisorJob(scope.coroutineContext[Job])
+    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, _ -> })
+    private val api = services.apiFor(me.id)
+
+    // Guarded by `lock`.
+    private var alive = true
+    private var started = false
+    private var newest = 0L
+    // The start of the league shown, for "The one before"; `null` when no league of a period type is shown.
+    private var shownStartsOn: String? = null
+
+    private val _state = MutableStateFlow(LeaguesState())
+
+    public val state: StateFlow<LeaguesState> = _state.asStateFlow()
 
     /** Asks for the week's league. Called once, when the screen is shown. */
-    public fun start(): Job = TODO("not built yet")
+    public fun start(): Job {
+        if (synchronized(lock) { started.also { started = true } }) return doneJob()
+
+        return ask(LeagueKind.Week, "current")
+    }
 
     /** The screen is gone: nothing more is asked, no answer changes the state. */
-    public fun close(): Unit = TODO("not built yet")
+    public fun close() {
+        synchronized(lock) { alive = false }
+        job.cancel()
+    }
 
     /** A toggle: the current period of [kind]. */
-    public fun show(kind: LeagueKind): Job = TODO("not built yet")
+    public fun show(kind: LeagueKind): Job = ask(kind, if (kind.type == null) null else "current")
 
     /** "The one before". */
-    public fun before(): Job = TODO("not built yet")
+    public fun before(): Job {
+        val (kind, period) = synchronized(lock) {
+            val now = _state.value
+            val type = now.kind.type ?: return doneJob()
+            val startsOn = shownStartsOn?.takeIf { now.canGoBefore } ?: return doneJob()
+            now.kind to (periodBefore(type, startsOn) ?: return doneJob())
+        }
+
+        return ask(kind, period)
+    }
 
     /** "The current one". */
-    public fun current(): Job = TODO("not built yet")
+    public fun current(): Job {
+        val kind = synchronized(lock) { _state.value.kind }
+
+        return ask(kind, if (kind.type == null) null else "current")
+    }
 
     /** "Try again": the same question again. */
-    public fun retry(): Job = TODO("not built yet")
+    public fun retry(): Job {
+        val (kind, period) = synchronized(lock) { _state.value.kind to _state.value.period }
+
+        return ask(kind, period)
+    }
+
+    /** Asks for [period] of [kind] (`null`: the XP of the week); the toggle and "Loading" follow at once. */
+    private fun ask(kind: LeagueKind, period: String?): Job {
+        val number = synchronized(lock) {
+            if (!alive) return doneJob()
+            shownStartsOn = null
+            _state.value = LeaguesState(kind = kind, period = period, loading = true)
+            ++newest
+        }
+
+        return own.launch {
+            val type = kind.type
+            val answer = attempt {
+                if (type == null) {
+                    xpState(api.get("/leagues/xp").decodeAs(XpLeague.serializer()))
+                } else {
+                    try {
+                        leagueState(kind, period ?: "current", api.get("/leagues", query = mapOf("type" to type, "period" to (period ?: "current"))).decodeAs(League.serializer()))
+                    } catch (e: ApiProblem) {
+                        // A period that has not begun for the user: an answer, not a failure.
+                        if (e.type != "league_not_found") throw e
+                        Shown(LeaguesState(kind = kind, period = period, loading = false, announcement = words(StringKey.LeaguesNotFound), canGoCurrent = period != "current"), null)
+                    }
+                }
+            } ?: return@launch
+            synchronized(lock) {
+                // An older question's answer, or failure, that arrives late is thrown away.
+                if (!alive || number != newest) return@launch
+                answer.fold(
+                    onSuccess = { shown ->
+                        shownStartsOn = shown.startsOn
+                        _state.value = shown.state
+                    },
+                    onFailure = { _state.value = LeaguesState(kind = kind, period = period, loading = false, loadError = explainLeagues(it)) },
+                )
+            }
+        }
+    }
+
+    /** What the screen shows of an answer, and the start of a league of a period type (for "The one before"). */
+    private class Shown(val state: LeaguesState, val startsOn: String?)
+
+    private companion object {
+        fun announcementOf(startsOn: String, endsOn: String): Text? =
+            periodEnds(startsOn, endsOn)?.let { (from, to) -> words(StringKey.LeaguesDates, from, to) }
+
+        fun leagueState(kind: LeagueKind, period: String, league: League): Shown {
+            val rows = league.entries.map { entry -> rowOf(league.final, entry) }
+            val award = league.award?.takeIf { league.final }?.let { award ->
+                if (award.xp > 0) {
+                    words(StringKey.LeaguesAward, Ordinal(award.rank), award.participants, Amount(award.xp))
+                } else {
+                    words(StringKey.LeaguesAwardNoXp, Ordinal(award.rank), award.participants)
+                }
+            }
+            val state = LeaguesState(
+                kind = kind,
+                period = period,
+                loading = false,
+                announcement = announcementOf(league.startsOn, league.endsOn),
+                // "Still running" only of the period asked for as `current`: what was asked, not the device's clock.
+                note = when {
+                    league.final -> null
+                    period == "current" -> words(StringKey.LeaguesRunning)
+                    else -> words(StringKey.LeaguesOverNotFinal)
+                },
+                award = award,
+                rows = rows,
+                alone = league.entries.all { it.you },
+                canGoBefore = localDate(league.startsOn) != null,
+                canGoCurrent = period != "current",
+            )
+
+            return Shown(state, league.startsOn)
+        }
+
+        /** One row: while the league runs, of a friend only ahead, level or behind (never a rank or a percentage). */
+        fun rowOf(final: Boolean, entry: LeagueEntry): StandingRow {
+            val counted = entry.countedDays
+            val facts = if (counted == null) {
+                emptyList()
+            } else {
+                listOfNotNull(
+                    entry.smokeFreeDays?.let { Text.Plural(PluralKey.LeaguesSmokeFree, it) },
+                    entry.checkIns?.let { Text.Plural(PluralKey.LeaguesCheckIns, it) },
+                    Text.Plural(PluralKey.LeaguesCounted, counted),
+                )
+            }
+            val showsFigures = final || entry.you
+            val percent = entry.reductionPercent?.takeIf { showsFigures }?.let(::reduction)
+            val result = when {
+                // A final league is made of stored results: without one there is no rank; a rank without a percentage is
+                // a result over fewer days than a percentage needs.
+                final -> if (entry.rank == null) words(StringKey.LeaguesNoDayCounted) else percent ?: words(StringKey.LeaguesTooFewDays)
+                entry.you -> percent ?: words(StringKey.LeaguesNoDayYet)
+                else -> when (entry.standing) {
+                    "ahead" -> words(StringKey.LeaguesAhead)
+                    "level" -> words(StringKey.LeaguesLevel)
+                    "behind" -> words(StringKey.LeaguesBehind)
+                    else -> if (counted == null) words(StringKey.LeaguesNoDayYet) else words(StringKey.LeaguesNotCompared)
+                }
+            }
+
+            return StandingRow(
+                you = entry.you,
+                name = if (entry.you) null else entry.user.displayName,
+                rank = entry.rank?.takeIf { showsFigures }?.let { words(StringKey.LeaguesRank, it) },
+                facts = facts,
+                result = result,
+            )
+        }
+
+        fun xpState(xp: XpLeague): Shown = Shown(
+            LeaguesState(
+                kind = LeagueKind.Xp,
+                period = null,
+                loading = false,
+                announcement = announcementOf(xp.startsOn, xp.endsOn),
+                note = words(StringKey.LeaguesXpNote),
+                rows = xp.entries.map { entry ->
+                    StandingRow(entry.you, if (entry.you) null else entry.user.displayName, words(StringKey.LeaguesRank, entry.rank), emptyList(), words(StringKey.LeaguesXp, Amount(entry.xp)))
+                },
+                alone = xp.entries.all { it.you },
+            ),
+            null,
+        )
+
+        /** "50 % less", "8 % more": never a minus sign. */
+        fun reduction(percent: Int): Text =
+            if (percent < 0) words(StringKey.LeaguesMore, -percent) else words(StringKey.LeaguesLess, percent)
+
+        /**
+         * The key of the period before the one that starts on [startsOn]: the period of the day before it (the ISO week
+         * with its ISO year, `YYYY-MM`, `YYYY-Qn`, `YYYY-Hn`), from the date alone. `null` for a type or a date this
+         * version cannot read.
+         */
+        fun periodBefore(type: String, startsOn: String): String? {
+            val day = localDate(startsOn)?.minusDays(1) ?: return null
+
+            return when (type) {
+                "week" -> "%04d-W%02d".format(Locale.ROOT, day.get(IsoFields.WEEK_BASED_YEAR), day.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR))
+                "month" -> "%04d-%02d".format(Locale.ROOT, day.year, day.monthValue)
+                "quarter" -> "%04d-Q%d".format(Locale.ROOT, day.year, (day.monthValue - 1) / 3 + 1)
+                "half_year" -> "%04d-H%d".format(Locale.ROOT, day.year, if (day.monthValue <= 6) 1 else 2)
+                else -> null
+            }
+        }
+    }
 }
