@@ -3226,8 +3226,11 @@ the health milestones only as the server says them), `SettingsModel` with seven 
 button only; the owner of a registration (an account id in `UserDefaults`) is remembered right before
 `POST /devices {deviceId, platform: "ios", token}`; nobody inherits a registration (another account's or nobody's is
 ended at the start and in the settings without a request); the start renews the own registration in the background
-once, and a logout removes the device first (`POST /devices/remove`), ends the registration and overtakes a renewal
-still on its way; a tapped notification leads by its `type` alone (`PushTarget`). The export is kept in memory and
+once, and a logout removes the device first (`POST /devices/remove`) and ends the registration. A renewal or a "turn
+on" still on its way when a logout, a deletion or the end of the session comes sends nothing and writes no owner after
+it (the push epoch is checked after every wait); a `POST /devices` already sent cannot be called back and may reach
+the server after the logout's remove (see "Known limits"). A tapped notification leads by its `type` alone
+(`PushTarget`). The export is kept in memory and
 handed to the share sheet, never written to a file. Deleting the account: on 204 the device erases the logbook,
 forgets what it keeps for the account and its push registration (no request: the server deleted the devices), and,
 while the session is still the account's, the login gets its word in the account's language and the session ends with
@@ -3236,7 +3239,37 @@ and an app delegate, the `UserDefaults` stores) is written and never compiled; p
 entitlement, which only the paid Apple Developer Program can sign (noted in `project.yml`). No server is named in the
 code: the API root comes from the build setting `SMOKE_DETECTOR_API_BASE_URL` (`ios/README.md`).
 
-**What was checked where.** The package and its 683 tests build and run on Linux (Docker image `swift:6.1-noble`):
+**The final audit (slice 4): fixed.** A logbook that cannot be opened is deleted all the same at a logout and after a
+deletion, by its files (`AppModel.eraseLogbookFiles`; `.eraseFailed` only when they stay). A session that ends by itself
+ends the device's push registration and forgets the owner, and keeps the logbook. A "turn on" never outlives a logout
+and never ends a later account's registration; it gives up after `PushSetup.timeLimit` (30 seconds), and the settings
+page waits no longer. At the start a registration of another account or of nobody is ended also for an account
+without a plan; the own one whose permission was taken back is ended and the device removed. The settings say "on"
+only when this run's registration succeeded, otherwise "off" with `settings.device.notRegistered`: unlike the web
+(§6.2, which keeps "on" and says so), because the app cannot show a registration it does not have. A tap on a
+notification before the account is known is opened once it is loaded (nothing at the offline start). After a sync
+that did not end cleanly the dashboard takes the count from the next dashboard answer and only the changes still in
+the outbox on top (`LogbookStore.pendingIds()`), independent of the outbox's order. A held invite is asked as soon as
+an open question or an action ends; the alert's own sequence (its binding clears the question, the link comes again,
+the button confirms) is one request: the same link asks nothing again until the friends screen is opened again.
+
+**Known limits (iOS), accepted for the pilot:**
+- After a session that ends by itself, the account's logbook and its per-account keys (the product logged last, the
+  badges shown) stay on the device until the next logout there: what waits must go out at the next sign-in, and
+  nobody can be asked without a token. The push registration is ended at once.
+- A deletion whose answer was lost (the server deleted the account, the app saw no 204) leaves the device's data of it
+  (logbook, keys) until the next logout on that device. Its system registration stays until another account starts on
+  the device (it is then somebody else's and ended, LEG-03); no push reaches it, because the server deleted the
+  account's devices.
+- A `POST /devices/remove` that fails at a logout is not repeated: the registration is ended on the device all the
+  same, and the server moves the row at the next registration of that device (by its `deviceId`). Likewise a
+  `POST /devices` already on its way when the logout comes may arrive after the remove; pushes to that token then fail
+  at APNs and the server drops it.
+- A log written in the instant between the logbook's erasure and the end of the session (a tap during the logout) can
+  be written into a fresh logbook of the account that is leaving; it is erased at the next logout there.
+- A link kept unanswered ("Do not send") asks nothing again until the friends screen is opened again.
+
+**What was checked where.** The package and its 705 tests build and run on Linux (Docker image `swift:6.1-noble`):
 three full runs in a row, all pass, no warnings. Not checked yet, because it needs a Mac: that the package builds for
 iOS and macOS and its tests pass there, `URLSessionTransport` against the real server, and everything in `ios/App`:
 the views and all their accessibility code (written, never run), the Keychain, the install marker before the first

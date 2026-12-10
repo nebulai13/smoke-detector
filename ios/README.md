@@ -1,6 +1,6 @@
 # iOS client
 
-Step 9 of the build plan. **Everything in the package is built, and all 683 of its tests pass on Linux** (Docker,
+Step 9 of the build plan. **Everything in the package is built, and all 705 of its tests pass on Linux** (Docker,
 `swift:6.1-noble`, three full runs in a row with the same result, no warnings). The tests were not changed to get
 there.
 
@@ -9,7 +9,7 @@ there.
 - **The screens**: slice 1 (start and account gate, login, registration, asking for a password reset, onboarding,
   offline start, logout), slice 2 (the dashboard), slice 3 (friends, duels, leagues, the main menu, the invite link)
   and slice 4 (the feed, the progress, the settings with push on the device, the data export and deleting the account,
-  "More"): the screen models, with what the audits found.
+  "More"): the screen models, with what the audits found, the final one included (G1 to G9, "The final audit" below).
 - **The SwiftUI side** (`App/Sources`) is written and **has never been compiled** (no Xcode on Linux).
 
 **What was never run** (it cannot be on Linux): every line under `ios/App` (the views, the tab bar, the Keychain, the
@@ -619,7 +619,7 @@ helpers `openFriends`, `openDuels`, `openLeagues` stop a test whose screen shows
 
 ## Slice 4: the feed, the progress, the settings, "More", notifications; and the audits
 
-Built: all 683 tests pass (when the tests were merged, 366 passed and 317 failed; the merged state did not compile
+Built, and its tests pass (when they were merged, 366 passed and 317 failed; the merged state did not compile
 until `FriendsModel` knew the new question `.sendInvite`). The views of slice 4 (`FeedView`, `ProgressScreenView`,
 `SettingsView`, `MainTabs` with "More" and its pages) and push (`Push/SystemPush.swift`) are written and never compiled.
 `common.done` is in the catalog now ("Done"/"Fertig"), and `NumberPadDone` uses it.
@@ -644,7 +644,8 @@ How the app side meets what the audits left to it (no tests can see it):
   issue): it is noted, commented out, in `project.yml`. Without it the app runs, and the settings say that this device
   could not get notifications.
 - **The export** goes to the share sheet from memory (`ShareLink` with a `Transferable` of the data). `ShareLink` says
-  nothing when the sheet closes, so the document is dropped when the settings page goes away.
+  nothing when the sheet closes, so the document stays in memory until the settings page goes away (`onDisappear`
+  calls `handedOver()`), not only until the sheet closes.
 
 ### What is declared, and where
 
@@ -742,16 +743,22 @@ The 141 Swift tests of the ports and 5 new fail until built, but these guards: `
 - **"More" and its pages** are routes; their back button leads to `.more` (`Route.parent`), the tab bar marks "More".
 - **The export** is handed to the share sheet from memory (`ShareLink` with a `Transferable` of the data and the name
   `smoke-detector-data.json`), never written to Documents, Caches or tmp where a backup or another app could read it;
-  `handedOver()` drops it when the sheet closes. Where it goes is the user's choice.
+  `handedOver()` drops it when the settings page goes away (the share sheet does not say when it closes). Where it
+  goes is the user's choice.
 - **Deleting the account**: as on the web (`Session.end()` only while the session is still this account's, no logout
   sent, none owed), and the device ERASES the account's logbook (A4), forgets its keys and its push registration; the
   word for the login is `AppModel.loginWord` in the account's language, taken once. Without an answer:
   `settings.delete.noAnswerApp`.
 - **Push**: the system's permission is asked on the button only; the APNs token is registered with
   `POST /devices {deviceId, platform: "ios", token}`; the owner is remembered right before; nobody inherits a
-  registration (another account's or nobody's is ended at the start and at the settings without a request); a logout
-  removes the device first and unregisters; the start's registration runs in the background and a logout overtakes it.
-  A tapped notification leads by its type alone (`PushTarget`): the function never sees an id.
+  registration (another account's or nobody's is ended at the start, also for an account without a plan, and at the
+  settings, without a request); a logout removes the device first and unregisters; a registration or a "Turn on" still
+  on its way sends nothing and writes no owner after a logout, a deletion or a session that ended (the push epoch),
+  but a `POST /devices` already sent cannot be called back (HLD §6.5 "Known limits"). A session that ends by itself
+  ends the registration and keeps the logbook. The settings say "on" only when this run's registration succeeded;
+  otherwise "off" with `settings.device.notRegistered` (the web keeps "on" there and says so: the app does not claim
+  what it cannot show). A tapped notification leads by its type alone (`PushTarget`): the function never sees an id;
+  one tapped while the account is not known yet is opened once it is.
 - **A friend request from a link is asked first** (I3; decided for the native apps: any app or page can open the
   app's link). A typed code is not.
 - **Settings across a language change**: the view keeps the `SettingsModel` when `app.language` changes (a choice not
@@ -765,7 +772,8 @@ The 141 Swift tests of the ports and 5 new fail until built, but these guards: `
   it, the selected state, `earned` announced, the focus back on the tapped button after a reaction.
 - The progress: the celebration announced ("New badge", no sound), the disclaimer and the lead BEFORE the milestones,
   the sources at the end, "Try again" keeping the focus.
-- The settings: the secure password field with the content type `.password` and no AutoFill offer of a new one, the
+- The settings: the deletion's secure password field with NO content type (it confirms a password, so the system must
+  not offer to save one: `.password` beside the account's e-mail could make iOS ask "Save password?"), the
   toggle's hint read with it, the focus on a refused field, the 96 times in a picker, `useDeviceZone` with the device's
   `TimeZone.current`, the language switching the app at once without losing an unsaved choice of another part.
 - The share sheet with the export from memory (no file left in the app's container afterwards: check with Xcode's
@@ -778,13 +786,30 @@ The 141 Swift tests of the ports and 5 new fail until built, but these guards: `
 - `NumberPadDone` showing "Done"/"Fertig" from the catalog (`common.done`).
 - `LogbookFiles` logging `StorageReport.logLine` and the dashboard's `dashboard.logsLost` after a corrupt file.
 
+## The final audit (fixed)
+
+The tests are in `FinalAuditTests.swift`; two older tests were changed with it (`LogoutErasureTests`, G1; the first-sync
+test of `DashboardThirdAuditTests`, G7c). When they were merged 18 failed; now all pass.
+
+| Finding | What the app does now |
+| --- | --- |
+| G1 | A logbook that cannot be opened (a file that cannot be read) is deleted all the same at a logout and after a deletion, without opening it (`AppModel.eraseLogbookFiles`, in the app `LogbookFiles.erase`); `.eraseFailed` is reported only when the files really stay. |
+| G2 | A session that ends by itself (a refused renewal) ends the device's registration and forgets the owner, without a request (the token is gone); the logbook is kept for the next sign-in. |
+| G3 | A "Turn on" on its way checks the push epoch after every wait: after a logout it sends nothing, writes no owner, and does not end the next account's registration. Turning on gives up after `PushSetup.timeLimit` (30 s) with `settings.push.notOn`; the settings page waits no longer for a registration either. |
+| G4 | At the start a registration of another account or of nobody is ended also for an account without a plan; the account's own one whose permission was taken back is ended and the device removed (`POST /devices/remove`). |
+| G5 | The settings say "on" only when this run's registration (the start's, shared, or one made by the page) succeeded; otherwise "off" with `settings.device.notRegistered`. |
+| G6 | A tap while the account is not known yet is held and opened once it is loaded; dropped when the start leads to the login; nothing at the offline start. |
+| G7 | After a sync that did not end cleanly, the next dashboard answer gives the count and only what is still in the outbox is counted on top (`LogbookStore.pendingIds()`): it does not depend on the order of the outbox. |
+| G8 | A held invite is asked as soon as an open question is answered or an action ends. `keep()` no longer frees the link: until the friends screen is opened again the same link asks nothing, so the alert's sequence (the binding clears, the link comes again, the button confirms) is one question and one request. |
+| G9 | After a deletion the password field is empty and the registration ended without a request (already so; now tested). |
+
 ## A Mac's first build: the checklist
 
 For the owner, in this order. Nothing under `ios/App` was ever compiled or run; expect a handful of compile errors in
 the views, none in the package. The accessibility code is written but was never run: check it with VoiceOver, not by
 reading it.
 
-**1. The package on a Mac.** `cd ios/SmokeDetectorCore && swift test`: expect all 683 to pass. Then open `Package.swift`
+**1. The package on a Mac.** `cd ios/SmokeDetectorCore && swift test`: expect all of them to pass. Then open `Package.swift`
 in Xcode, pick an iOS simulator, ⌘U (the file store's permission tests may be skipped there).
 
 **2. Generate the project.** `brew install xcodegen && cd ios/App && xcodegen generate && open SmokeDetector.xcodeproj`.
@@ -800,8 +825,15 @@ that `PrivacyInfo.xcprivacy` is in Copy Bundle Resources; that the generated `In
 - `.alert(_:isPresented:presenting:actions:message:)` (`FriendsView`), `ToolbarContent` of `NumberPadDone` with an
   `@Environment` inside, `ToolbarItem(placement: .topBarLeading)` in `MainTabs`.
 - `ShareLink(item:preview:)` with the `Transferable` `ExportItem` and `.suggestedFileName`.
-- `Push/SystemPush.swift`: `@UIApplicationDelegateAdaptor`, the async `UNUserNotificationCenterDelegate` methods under
-  Swift 6, `PushTokenBroker`'s continuations, `@MainActor` properties of `AppDelegate`.
+- `Push/SystemPush.swift`: `@UIApplicationDelegateAdaptor`; the `nonisolated` async `UNUserNotificationCenterDelegate`
+  methods of a main-actor `AppDelegate` under Swift 6 (`@preconcurrency import UserNotifications`; `MainActor.run`
+  capturing `self`); `PushTokenBroker`'s continuation stored inside `NSLock.withLock`, the `Task { @MainActor in }`
+  and the `Task.sleep(for:)` of the time limit; `SystemPushRegistration.timeLimit`.
+- `SettingsView`: the `FocusState<Bool>.Binding` handed to `PlanSection` (`.focused(targetFocused)`), the `.toolbar` on
+  the `Form`; `AsyncButton`'s `Button(role:action:label:)`.
+- `SmokeDetectorApp`: `.task { @MainActor in … }`; `model.eraseLogbookFiles` (a `@Sendable` throwing closure).
+- `FeedView`: `.onChange(of:)` of an optional `Phrase` and of `[Phrase]` (both `Equatable`).
+- The logout alerts of `MainTabs` (More) and `DashboardView`: the `guard` in the destructive button's action.
 - `ConnectionWatch` (`NWPathMonitor`, `OSAllocatedUnfairLock`), `.onReceive` of `NotificationCenter` publishers,
   `UIApplication.significantTimeChangeNotification`.
 - `InstallMarker` (`UIApplication.shared.isProtectedDataAvailable` on the main actor), `KeychainTokenStore`
@@ -836,10 +868,27 @@ of slices 1 to 4 above):
   the share sheet (afterwards no file of it in the app's container: Xcode's container download); deleting the account.
 - **Push** (needs the paid program's entitlement and a device): nothing asked when the settings open; "Turn on" asks
   the system once; a push from the server opens the screen of its type (signed out: the login); a logout ends the
-  registration; a second account on the same phone gets nothing of the first.
+  registration; a second account on the same phone gets nothing of the first. **"Turn on", then log out while the
+  system's question is still up**: answer "Allow" afterwards; no `POST /devices` in the server's log, nobody shown as
+  the owner, and a second account that signs in and turns on keeps its registration. In flight mode "Turn on" gives up
+  after 30 seconds with "Notifications could not be turned on" and the settings page opens without waiting.
+- **A tap on a notification in each state**: with the app killed (a cold start, signed in: the screen of its type
+  once the account is loaded; signed out: the login and nothing else), in the background, in front, at the offline
+  start (nothing changes), and on the login.
+- **The two logout questions** (More and the dashboard, with a log waiting in flight mode): "Log out anyway" logs out
+  once, also after a fast double tap; "Stay logged in" and dismissing keep everything.
+- **The container after an account deletion and after a logout**: Xcode's container download: no
+  `Application Support/Logbooks/logbook-<id>.json*` of the account, also when that file was made unreadable
+  (`chmod 000`) before; no `UserDefaults` key of the account.
+- **The share sheet and the tmp directory**: export, share to Files and cancel once each; afterwards nothing of the
+  export in `tmp/`, `Caches/` or `Documents/` of the container.
 - **A corrupt logbook**: with the app stopped, write garbage into `Application Support/Logbooks/logbook-<id>.json`;
   start: the dashboard says once that logs were lost, the file is kept as `….json.corrupt`, the console shows one fixed
   line without a name. **An unreadable one** (`chmod 000` on the simulator's file): the app keeps the file and does not
   start the logbook empty.
-- **The privacy manifest**: Product > Archive, the Organizer's privacy report: no tracking, the four data types,
-  `UserDefaults` (CA92.1) only.
+- **The privacy manifest**: Product > Archive, the Organizer's privacy report against `PrivacyInfo.xcprivacy`: no
+  tracking, the five data types (e-mail, name, user id, health, device id), `UserDefaults` (CA92.1). **Whether the
+  report lists a required-reason API the manifest does not declare**: the session reads `ContinuousClock.now` (the
+  refresh timing) and `Task.sleep(for:)` waits on it; if the report flags system boot time
+  (`NSPrivacyAccessedAPICategorySystemBootTime`), declare it with the reason that fits (35F9.1: time between events
+  in the app) and note it here.
