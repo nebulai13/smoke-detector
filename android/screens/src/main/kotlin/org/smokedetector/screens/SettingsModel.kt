@@ -2,13 +2,16 @@ package org.smokedetector.screens
 
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -59,7 +62,8 @@ public class SettingsModel internal constructor(
 ) {
     // Each region keeps its own state under its own monitor and runs its work in a child job of [scope]. A saved profile
     // or plan goes to the app first ([AppModel.accountSaved], outside every region's lock), and then to the other region
-    // that shows the account ([ProfileModel.follow], [PlanSettingsModel.follow]). The deletion runs in the app's scope
+    // that shows the account ([ProfileModel.follow], [PlanSettingsModel.follow]). A save that was sent is not cut by
+    // [close]: its answer still reaches the app (the closed region shows nothing of it). The deletion runs in the app's scope
     // ([appScope]): an answer that arrives after the screen went still cleans the device and ends the session.
     public val profile: ProfileModel = ProfileModel(services, me, deviceZone, scope) { saved -> if (app.accountSaved(saved)) plan.follow(saved) }
     public val plan: PlanSettingsModel = PlanSettingsModel(services, me, scope) { saved -> if (app.accountSaved(saved)) profile.follow(saved) }
@@ -244,42 +248,58 @@ public class ProfileModel internal constructor(
             now.copy(working = true, status = null, message = null) to body
         } ?: return doneJob()
 
-        return region.own.launch {
-            val answer = attempt { services.apiFor(userId).patch("/me", request).decodeAs(Me.serializer()) }
-            if (answer == null) {
-                change { it.copy(working = false) }
-                return@launch
-            }
-            answer.fold(
-                onSuccess = { me ->
-                    val device = deviceZone.id()
-                    val shown = change {
-                        held = me
-                        formOf(me, device).copy(status = words(StringKey.SettingsProfileSaved))
-                    }
-                    // The app takes the account (outside the region's lock), and the plan follows it.
-                    if (shown) saved(me)
-                },
+        // A save is the user's: closing the screen (back before the answer) must not lose it. The work starts even when the
+        // region is closed before it is dispatched (ATOMIC), and the request and the handing over to the app run where a
+        // close cannot cut them (NonCancellable); the closed region shows nothing of it.
+        return region.own.launch(start = CoroutineStart.ATOMIC) {
+            withContext(NonCancellable) {
+                val answer = attempt { services.apiFor(userId).patch("/me", request).decodeAs(Me.serializer()) }
+                if (answer == null) {
+                    change { it.copy(working = false) }
+                    return@withContext
+                }
+                answer.fold(
+                    onSuccess = { me ->
+                        val device = deviceZone.id()
+                        change {
+                            held = me
+                            formOf(me, device).copy(status = words(StringKey.SettingsProfileSaved))
+                        }
+                        // The app takes the account (outside the region's lock), also when the screen is gone; the plan
+                        // follows it.
+                        saved(me)
+                    },
                 onFailure = { error ->
                     val explained = explain(error, setOf("displayName", "timeZone"))
-                    change {
-                        it.copy(
-                            working = false,
-                            nameError = fieldOf(error, "displayName") ?: it.nameError,
-                            zoneError = fieldOf(error, "timeZone") ?: it.zoneError,
-                            message = explained.message,
-                        )
-                    }
-                },
-            )
+                        change {
+                            it.copy(
+                                working = false,
+                                nameError = fieldOf(error, "displayName") ?: it.nameError,
+                                zoneError = fieldOf(error, "timeZone") ?: it.zoneError,
+                                message = explained.message,
+                            )
+                        }
+                    },
+                )
+            }
         }
     }
 
-    /** The account the app holds changed elsewhere in the screen (a saved plan): what the form compares with. */
+    /**
+     * The account the app holds changed elsewhere in the screen (a saved plan): what the form compares with, and every
+     * field the form has not edited follows it (a later save does not send an old name back). An edited field stays.
+     */
     internal fun follow(me: Me) {
-        change {
+        val device = deviceZone.id()
+        change { now ->
+            val before = held
             held = me
-            it
+            var next = now
+            if (now.displayName == before.displayName) next = next.copy(displayName = me.displayName)
+            if (now.avatar == before.avatar) next = next.copy(avatar = me.avatar)
+            if (now.language == before.locale) next = next.copy(language = me.locale)
+            if (now.timeZone == before.timeZone && me.timeZone != now.timeZone) next = withZone(next, me.timeZone, device)
+            next.copy(email = me.email)
         }
     }
 
@@ -427,37 +447,50 @@ public class PlanSettingsModel internal constructor(
             }
         } ?: return doneJob()
 
-        return region.own.launch {
-            val answer = attempt { services.apiFor(userId).put("/me/plan", request).decodeAs(Me.serializer()) }
-            if (answer == null) {
-                change { it.copy(working = false) }
-                return@launch
+        // As the profile's: a close does not cut a save that was sent, and its answer still reaches the app.
+        return region.own.launch(start = CoroutineStart.ATOMIC) {
+            withContext(NonCancellable) {
+                val answer = attempt { services.apiFor(userId).put("/me/plan", request).decodeAs(Me.serializer()) }
+                if (answer == null) {
+                    change { it.copy(working = false) }
+                    return@withContext
+                }
+                answer.fold(
+                    onSuccess = { me ->
+                        change {
+                            held = me
+                            formOf(me.plan).copy(status = words(StringKey.SettingsPlanSaved))
+                        }
+                        saved(me)
+                    },
+                    onFailure = { error ->
+                        val explained = explain(error, setOf("target"))
+                        change { it.copy(working = false, targetError = explained.fields["target"] ?: it.targetError, message = explained.message) }
+                    },
+                )
             }
-            answer.fold(
-                onSuccess = { me ->
-                    val shown = change {
-                        held = me
-                        formOf(me.plan).copy(status = words(StringKey.SettingsPlanSaved))
-                    }
-                    if (shown) saved(me)
-                },
-                onFailure = { error ->
-                    val explained = explain(error, setOf("target"))
-                    change { it.copy(working = false, targetError = explained.fields["target"] ?: it.targetError, message = explained.message) }
-                },
-            )
         }
     }
 
     /**
      * The account the app holds changed elsewhere in the screen (a saved profile whose answer carries the plan): a plan
-     * that is not the one the form was made from replaces the form's choice, so that saving cannot undo it.
+     * whose choice (goal, target, pace or product) is not the one the form was made from replaces the form's choice, so
+     * that saving cannot undo it. A plan whose derived numbers only moved (the baseline, the limit, the day a change
+     * counts from) keeps the form's unsaved edits; the numbers shown follow it.
      */
     internal fun follow(me: Me) {
         change { now ->
             val before = held.plan
             held = me
-            if (me.plan == before) now else formOf(me.plan).copy(status = now.status, message = now.message, working = now.working)
+            val after = me.plan
+            when {
+                after == before -> now
+                after != null && before != null && sameChoice(after, before) -> {
+                    val fresh = formOf(after)
+                    now.copy(baseline = fresh.baseline, limit = fresh.limit, pending = fresh.pending)
+                }
+                else -> formOf(after).copy(status = now.status, message = now.message, working = now.working)
+            }
         }
     }
 
@@ -476,6 +509,10 @@ public class PlanSettingsModel internal constructor(
     }
 
     private companion object {
+        /** The same choice of the user's: goal, target, pace and product. */
+        fun sameChoice(a: CurrentPlan, b: CurrentPlan): Boolean =
+            a.goalMode == b.goalMode && a.target == b.target && a.taperSpeed == b.taperSpeed && a.defaultProduct == b.defaultProduct
+
         fun formOf(plan: CurrentPlan?): PlanSettingsState {
             if (plan == null) return PlanSettingsState()
 
@@ -879,12 +916,12 @@ private class QuietHours(val from: String, val until: String)
  * [fileName] `smoke-detector-data.json`, [mimeType] `application/json`. Not a data class: printed, it tells the size
  * only, never a byte of the data.
  *
- * **What the UI must do with it** (NFR-03: the export is never kept on the device): write [bytes] to a file in a
- * folder of `cacheDir` that a `FileProvider` serves, hand its `content://` URI to the share sheet (`ACTION_SEND` with
- * `FLAG_GRANT_READ_URI_PERMISSION`, `EXTRA_STREAM`, type [mimeType]), call [DataExportModel.handedOver], and delete the
- * file when the share sheet comes back (and, in case the app died meanwhile, every file of that folder at the next
- * start). Or, without any file of the app's own: `ACTION_CREATE_DOCUMENT` and [bytes] written to the URI the user chose.
- * Nothing of it is logged, put in a notification, or kept in a `SavedStateHandle`.
+ * **What the UI must do with it** (NFR-03: the app keeps no copy of the export): it is SAVED where the user picks, through
+ * the system's "save as" picker (`ACTION_CREATE_DOCUMENT`, type [mimeType], the name [fileName] suggested). [bytes] are
+ * written to the URI the user chose, all of them, and only then [DataExportModel.handedOver] is called. A picker that
+ * was cancelled, or a write that failed, is [DataExportModel.handOverFailed]: the export stays ready to be saved again.
+ * There is no share sheet and no file of the app's own (no cache file). Nothing of it is logged, put in a notification,
+ * or kept in a `SavedStateHandle`.
  */
 public class ExportFile(
     public val bytes: ByteArray,
@@ -898,10 +935,10 @@ public class ExportFile(
  * The region "Your data" ([StringKey.SettingsDataTitle]; FR-ACC-07), with [StringKey.SettingsDataAbout] and the button
  * [StringKey.SettingsDataDownload] (the UI's).
  *
- * @property export the export to hand over, once: set when the server's answer arrived, gone after
- *   [DataExportModel.handedOver], [DataExportModel.handOverFailed] or [DataExportModel.close]. The model keeps no other
- *   copy.
- * @property status [StringKey.SettingsDataHandedOver] after it was handed over.
+ * @property export the export to save: set when the server's answer arrived, gone after [DataExportModel.handedOver] or
+ *   [DataExportModel.close]; it stays after [DataExportModel.handOverFailed] (a cancelled picker), to be saved again
+ *   without a second download. The model keeps no other copy.
+ * @property status [StringKey.SettingsDataHandedOver] after it was saved.
  * @property message an alert: [PluralKey.SettingsDataLimit] with the minutes the server asks to wait (`Retry-After`,
  *   rounded up; the limit is 5 exports an hour), or the words of the problem.
  * @property working the export is on its way (the button disabled; a second tap asks for nothing).
@@ -952,14 +989,17 @@ public class DataExportModel internal constructor(
         }
     }
 
-    /** The UI handed [DataState.export] to the share sheet (or wrote it where the user chose): it is dropped here. */
+    /** The UI wrote [DataState.export] to the file the user picked, all of it: it is dropped here, and the status says so. */
     public fun handedOver() {
         change { if (it.export == null) it else DataState(status = words(StringKey.SettingsDataHandedOver)) }
     }
 
-    /** The UI could not hand it over (the cache is full): it is dropped, and the alert says something unexpected. */
+    /**
+     * The picker was cancelled, or the file could not be written: nothing was saved. The export stays ready to be saved
+     * again (no second download), and nothing claims it was saved.
+     */
     public fun handOverFailed() {
-        change { if (it.export == null) it else DataState(message = words(StringKey.ProblemUnexpected)) }
+        change { if (it.export == null) it else it.copy(status = null, working = false) }
     }
 
     /** The region is gone: an export not handed over yet is dropped, an answer still on its way is thrown away. */
