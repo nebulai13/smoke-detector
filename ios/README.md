@@ -499,3 +499,112 @@ compile errors in the views, none in the package.
    - `URLSessionTransport` against the real server: no cookie sent or kept; a redirect is not followed (the loopback
      test covers it on both platforms).
 5. The hand checks of "What only a person with a Mac can check for these screens" above.
+
+## Slice 3: friends, duels, leagues (tests and declarations; not built)
+
+`FriendsModel`, `DuelsModel` and `LeaguesModel` and what they need are declared with placeholder bodies (`NOT BUILT
+YET`); their 132 tests (125 ported or adapted from the web's 127, 7 new) compile, and all but one fail until they are
+built. The one that passes is a catalog test (the percent sign, below). The 214 new words are in the catalog, whose
+tests pass. The 248 tests that passed before still pass.
+
+### What is declared, and where
+
+- New files in `Sources/SmokeDetectorScreens/`: `SocialContract.swift` (the shapes of the contract: `Friend`,
+  `FriendOverview`, `Invite`, `Duel`, `DuelDetail`, `League`, `XpLeague`, the request bodies, `BadgeKey`,
+  `HealthMilestoneKey`, `DuelPeriod`, `Standing`, `DuelDayLevel`, `LeagueType`), `FriendsModel.swift` (with `FriendCard`,
+  `PersonRow`, `FriendsQuestion`, `QuestionWords`, `HeldInvite`, `InviteCode`), `DuelsModel.swift` (with `DuelRow`,
+  `DuelDaysTable`), `LeaguesModel.swift` (with `LeagueKind`, `StandingRow`, `LeaguePeriod`, `OrdinalWords`),
+  `PeriodDates.swift` (`LocalDate.dayMonthAndYear`, `periodEnds`, `dayAndMonth(at:timeZone:language:)`). What each must
+  do is written in the doc comment of its model.
+- In existing files, each in one block marked "slice 3" at the end of the type: `Route` (the cases `.friends`, `.duels`,
+  `.leagues`, `.more`, `Route.mainMenu`, `menuEntry`, `menuLabel`), `AppModel` (the invite link: `heldInvite`,
+  `openLink(_:)`, `takeInvite()`, `loginNotice`), `TextKey` (the new keys, `slice3ArgumentKinds`, `slice3Plurals`,
+  `slice3AppOnly`, `percentKeysOfTheWeb`). Outside the blocks, three lines of `TextKey` read them: `argumentKinds`
+  (`default:`), `isPlural`, `appOnly`.
+- For the code agent: `AppModel.show(_:)` must open the four new routes for somebody with a plan (today they lead to
+  `.home`), and the app's `RootView` switches on `Route`: it needs the four new cases (it is not compiled on Linux).
+- The fixtures are in `Tests/SmokeDetectorScreensTests/Support/Social.swift` (the web's `friend()`, `duel()`,
+  `running()`, `entry()`, `RUNNING`, `FINAL`, `givenFriends()`, `givenDuels()`, `givenLeagues()`, and `held(by:)`).
+
+### The catalog
+
+`make_catalog.py` writes 214 new keys (376 in all; the 162 of slices 1 and 2 came out unchanged): `friends.*`,
+`duels.*`, `leagues.*`, `nav.today`/`friends`/`duels`/`leagues`/`more`, `social.limit`, `login.invite`,
+`badges.name.*`, `milestones.time.*`. Left out on purpose: `friends.copy`, `friends.copied`, `friends.inviteLink`,
+`friends.inviteLinkHint` (the browser's clipboard), `nav.label` (a tab bar has no name), `leagues.ordinal*` (see
+`OrdinalWords`). The app's own keys:
+
+- `friends.share` ("Share the link" / "Link teilen"): the button of the share sheet, in place of "Copy the link".
+- **The six sentences with a percentage** (`duels.youLess`, `youMore`, `theyLess`, `theyMore`, `leagues.less`,
+  `leagues.more` on the web) are `duels.percentYouLess`, … , `leagues.percentLess`, `leagues.percentMore`: the web's
+  words with the percent sign escaped (`40 %% less`). A catalog entry is a format string, in which a bare `%` starts a
+  placeholder (`% l` would be read as one, and `String(format:)` would garble the sentence); the existing catalog test
+  compares the words with the web's unescaped, so these needed keys of their own. The generator derives them from the
+  web's words (`percent_keys`), and `SocialWordsTests` checks that they are exactly the web's with `%%`, and that no
+  other word of the catalog has a bare `%`.
+- A rank of an award ("2nd", "2.") is text from `OrdinalWords` (like `NumberWords`), because a `Phrase` cannot hold a
+  phrase as an argument; the web's `leagues.ordinal*` keys are not in the catalog.
+
+### Where these screens of the app differ from the web
+
+- **The main menu** is a tab bar of `Route.mainMenu` (Today = `.home`, Friends, Duels, Leagues, More); the selected tab
+  is `route.menuEntry`. "More" leads to the feed, the progress and the settings, which come with later slices.
+- **The invite link** (`https://<app>/invite#<code>`) opens the app; the app target hands it to
+  `AppModel.openLink(_:)` (`onOpenURL`, the `NSUserActivity` of a universal link): that part is the app's and a hand
+  check. From there as on the web: the code is held in memory, never stored; signed in, the app goes to `.friends` and
+  the friends screen sends it once (`takeInvite()`); signed out, the login says why (`loginNotice`) and after the login
+  the app goes to `.friends`; a code that could not be sent is put into the field. A code can also be typed or pasted
+  (`FriendsModel.code`). The web replaces the address so that a reload or the back button sends nothing again; in the
+  app the invite is taken once and another visit of the screen sends nothing.
+- **Sharing the own code**: the model gives `invite.url` (the link the server built); the share sheet is the view's.
+  There is no "copy by hand" (a browser that refuses the clipboard).
+- **Questions** (remove, block, a new code) are `question`/`questionWords` (the view: an alert whose cancel button is
+  the safe answer, `keep()`; dismissing it is the same). One action at a time for the whole screen is `isBusy`: while
+  one is on its way every other action does nothing.
+- **What a model holds**: a value the screen must not show is not kept at all, so no view can show it by mistake. The
+  tests look at everything a model holds by reflection (`held(by:)`): of a friend no time of anything, not the longest
+  streaks, not when the friendship began (`FriendsSeenTests`); of a friend in a running duel no percentage, no
+  smoke-free days, no check-ins (`DuelsTests`); of a friend in a running league no rank and no percentage, even when
+  the server sent them (`LeaguesAuditTests`).
+- **Dates**: a duel's "answer until" is the day of `expiresAt` in the account's time zone (`Me.timeZone`), not the
+  device's; the dates of a period are plain dates, never through the device's clock or zone.
+
+### The tests
+
+| Web test file | Swift test file | Web tests | Ported (same meaning) | Adapted (other means) | Dropped, and why | New |
+|---|---|---|---|---|---|---|
+| `web/src/app/friends.test.tsx` | `FriendsTests.swift` | 34 (two `it.each`, 5 and 4 cases) | 27 | 6: the main menu → `Route.mainMenu`, `menuEntry`, `show(_:)` (the document's title → the catalog); "copies the link" → `invite.url` for the share sheet; the three tests of the invite link → `AppModel.openLink(_:)`; "the address no longer holds the code, the back button asks nobody again" → the invite is taken once, another visit sends nothing | 1: "a browser that does not let the app copy shows the link to copy by hand" (no clipboard that refuses: the share sheet) | – |
+| `web/src/app/friends.audit.test.tsx` | `FriendsAuditTests.swift` | 6 | 3 | 2: the code of an invite link that was not sent → `openLink`; "after a new code the focus is on its button" → nothing is busy any more (the focus: hand check) | 1: "a question holds the keyboard … the page behind cannot be used" (`inert`, Tab, Escape: on iOS the question is a system alert, modal by itself; dismissing it is `keep()`) | – |
+| `web/src/app/friends.seen.test.tsx` | `FriendsSeenTests.swift` | 12 | 11 | 1: "never when a badge was earned" (no `<time>`) → the model holds no time of anything | – | 1: the model holds nothing of a friend the card does not show (longest streaks, start of the friendship); every badge and milestone has its words |
+| `web/src/app/nudges.test.tsx`, "nudging a friend" | `FriendsNudgeTests.swift` | 7 | 7 | – | – | – |
+| `web/src/app/duels.test.tsx` | `DuelsTests.swift` | 31 (four `it.each`: 3, 2, 3, 6 cases) | 27 | 4: the main menu → `Route`; "the way to the friends" → `app.show(.friends)`; the table of the days → `days[duelId]` (headers, `aria-expanded`, the focus: hand checks); German "what is written on a button is part of its name" → the catalog's words of the button and its name | – | 1: the model holds no percentage, smoke-free days or check-ins of the friend in a running duel |
+| `web/src/app/leagues.test.tsx` | `LeaguesTests.swift` | 24 (three `it.each`: 6, 3, 4 cases) | 23 | 1: the main menu and `aria-pressed` → `Route`, `kinds`, `kind` | – | – |
+| `web/src/app/leagues.audit.test.tsx` | `LeaguesAuditTests.swift` | 13 (an `it.each` of 2) | 10 | 3: the two tests of the live region → one property `announcement` (nothing while on its way, then the dates or "no league"); "Add friends" → `app.show(.friends)` | – | 1: the model holds no rank or percentage of a friend in a running league |
+| – | `SocialWordsTests.swift` | – | – | – | – | 4: the percent sentences are the web's words with `%%` (passes: it checks the catalog); ordinals; the dates of a period and of a moment; the key of the period before |
+| **Total** | | **127** | **108** | **17** | **2** | **7** |
+
+132 tests. The web tests' "button is enabled/disabled" is `isBusy` and the card's `nudgeNote`; an alert is `message`,
+a status is `status`; each test that checks that something is absent first checks that the screen is shown (the
+helpers `openFriends`, `openDuels`, `openLeagues` stop a test whose screen shows nothing).
+
+### What only a person with a Mac can check for these screens
+
+- The tab bar of `Route.mainMenu` with its words (`nav.*`), the selected tab (`menuEntry`), and that a tab keeps its
+  screen's model while it is shown (a new model per visit, as on the web).
+- The invite link: an associated domain and the `apple-app-site-association` file of the server for `/invite`, a
+  universal link opened from Messages or Mail (signed in, signed out, without a plan), and `onOpenURL` /
+  `NSUserActivity.webpageURL` handed to `AppModel.openLink(_:)` with its fragment. A link opened while the app runs.
+- The share sheet with `invite.url` ("Share the link"), and that the code is selectable.
+- The field "Invite code of a friend": no autocorrection, capitals (`.textInputAutocapitalization(.characters)`), no
+  AutoFill; after a refused code the focus on the field.
+- The questions as alerts whose cancel button is the safe answer; the focus back on the button that asked.
+- VoiceOver (NFR-09): the buttons named with the person ("Accept Carol", "Nudge Bob", "Accept the duel with Bob"), the
+  verb alone on the button; after a change whose button is gone the focus on the heading ("Your friends", "New duel");
+  after a nudge on its sentence; `status` announced; the leagues' `announcement` read out when it changes; the own row
+  marked; the toggles with their selected state; the table of a duel's days with its headers.
+- `%lld` grouped in the language (`1,250 XP`, `1.250 XP`); the percent sentences shown with one `%` ("40 % less", the
+  `%%` of the catalog through `String(format:)`) and a no-break space before it; the plurals whose number is not the
+  first argument (`duels.counted`: "Bob: 1 day counted", "Bob: 3 days counted"): if Xcode does not choose the form by
+  the `%lld`, the entry needs a substitution.
+- Dynamic Type at the largest sizes (the cards, the chips of badges and milestones, the standings), the colours of
+  BRAND.md in light and dark mode.
