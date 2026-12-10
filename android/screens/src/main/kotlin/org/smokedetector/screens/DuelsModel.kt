@@ -41,7 +41,10 @@ public data class ChallengeView(
     val period: Text,
     val answerUntil: Text?,
     val actions: List<Text>,
-)
+) {
+    /** Keys and numbers of entries only (NFR-06): no id and no name. */
+    override fun toString(): String = "ChallengeView(line=$line, period=$period, answerUntil=$answerUntil, actions=${actions.size})"
+}
 
 /**
  * A running duel (`active`). Of the friend only who is ahead and how many of the friend's days are final: never a
@@ -66,7 +69,11 @@ public data class RunningDuelView(
     val own: Text?,
     val theirCounted: Text?,
     val showDays: Text?,
-)
+) {
+    /** Keys only (NFR-06): no id and no name. */
+    override fun toString(): String =
+        "RunningDuelView(against=$against, dates=$dates, standing=$standing, own=$own, theirCounted=$theirCounted, showDays=$showDays)"
+}
 
 /**
  * A duel that is over (every status but `proposed` and `active`, except a challenge the user declined themself).
@@ -90,7 +97,11 @@ public data class FinishedDuelView(
     val theirs: Text?,
     val xp: Text?,
     val showDays: Text?,
-)
+) {
+    /** Keys only (NFR-06): no id and no name. */
+    override fun toString(): String =
+        "FinishedDuelView(ending=$ending, dates=$dates, own=$own, theirs=$theirs, xp=$xp, showDays=$showDays)"
+}
 
 /** One day of a duel as levels, never a number. */
 public data class DuelDayRow(val day: Int, val mine: Text, val theirs: Text)
@@ -103,10 +114,16 @@ public data class DuelDayRow(val day: Int, val mine: Text, val theirs: Text)
  *   [StringKey.DuelsDayLevelUnder], [StringKey.DuelsDayLevelNotUnder]; an own day that does not count yet
  *   [StringKey.DuelsStillOpen], a day of the friend that is not final [StringKey.DuelsNotFinal].
  */
-public data class DuelDaysView(val caption: Text, val opponent: String, val rows: List<DuelDayRow>)
+public data class DuelDaysView(val caption: Text, val opponent: String, val rows: List<DuelDayRow>) {
+    /** The caption's key and the number of days only (NFR-06): no name. */
+    override fun toString(): String = "DuelDaysView(caption=$caption, rows=${rows.size})"
+}
 
 /** A friend the user can challenge. */
-public data class Challengeable(val userId: String, val name: String)
+public data class Challengeable(val userId: String, val name: String) {
+    /** Neither the id nor the name (NFR-06). */
+    override fun toString(): String = "Challengeable"
+}
 
 /**
  * "New duel": whom ([friends] by name, [opponentId] the one chosen: the first one, also when the one chosen is not a
@@ -118,7 +135,11 @@ public data class NewDuelView(
     val opponentId: String?,
     val period: DuelPeriod,
     val noFriends: Text?,
-)
+) {
+    /** Numbers of entries, keys and flags only (NFR-06): no id and no name. */
+    override fun toString(): String =
+        "NewDuelView(friends=${friends.size}, opponentId=${opponentId != null}, period=$period, noFriends=$noFriends)"
+}
 
 /** The change on its way: one at a time for the whole screen. Showing the days is a read and not one of them. */
 public sealed interface DuelsAction {
@@ -126,11 +147,19 @@ public sealed interface DuelsAction {
 
     public data object Challenge : DuelsAction
 
-    public data class Accept(val duelId: String) : DuelsAction
+    // Each prints its type name only, never the id (NFR-06).
 
-    public data class Decline(val duelId: String) : DuelsAction
+    public data class Accept(val duelId: String) : DuelsAction {
+        override fun toString(): String = "Accept"
+    }
 
-    public data class Withdraw(val duelId: String) : DuelsAction
+    public data class Decline(val duelId: String) : DuelsAction {
+        override fun toString(): String = "Decline"
+    }
+
+    public data class Withdraw(val duelId: String) : DuelsAction {
+        override fun toString(): String = "Withdraw"
+    }
 }
 
 /**
@@ -186,7 +215,9 @@ public data class DuelsState(
  *
  * [toggleDays] loads `POST /duels/show` and opens the table of that duel, or closes it when it is open (the next one
  * loads again). It is a read, outside the lane of changes; when it fails the words go to [DuelsState.message] (and a
- * stale list is loaded again, in the lane).
+ * stale list is loaded again, in the lane). Whenever the rows are loaded again, each table still open is loaded anew (the
+ * one shown stays meanwhile; one that cannot be loaded closes), and the table of a duel that is gone (or whose days cannot
+ * be shown any more) closes with the new rows.
  *
  * Every action returns the job that does it. [start] ends when the lists are loaded (or failed); a change when its
  * answer and the load it asks for are done; [toggleDays] when the table is open, closed or its failure said.
@@ -203,7 +234,10 @@ public class DuelsModel internal constructor(
     // can be answered.
     private val lock = Any()
     private val job = SupervisorJob(scope.coroutineContext[Job])
-    private val nothingEscapes = CoroutineExceptionHandler { _, _ -> change { message = words(StringKey.ProblemUnexpected) } }
+    private val nothingEscapes = CoroutineExceptionHandler { _, error ->
+        ScreensLog.caught("DuelsModel", error)
+        change { message = words(StringKey.ProblemUnexpected) }
+    }
     private val own = CoroutineScope(scope.coroutineContext + job + nothingEscapes)
     private val api = services.apiFor(me.id)
 
@@ -218,6 +252,9 @@ public class DuelsModel internal constructor(
     private var period = DuelPeriod.OneWeek
     private var days: Map<String, DuelDaysView> = emptyMap()
     private var loadingDays: Set<String> = emptySet()
+    // The number of the newest request of the days of each duel: an older answer that arrives late is thrown away.
+    private var daysAsked: Map<String, Long> = emptyMap()
+    private var daysCount = 0L
     private var message: Text? = null
     private var status: Text? = null
     private var working: DuelsAction? = null
@@ -319,7 +356,7 @@ public class DuelsModel internal constructor(
 
     /** "Show the days": opens the table of the duel, or closes it. */
     public fun toggleDays(duelId: String): Job {
-        val opponent = synchronized(lock) {
+        val (opponent, asked) = synchronized(lock) {
             if (!alive || duelId in loadingDays) return doneJob()
             if (duelId in days) {
                 days = days - duelId
@@ -330,27 +367,21 @@ public class DuelsModel internal constructor(
             loadingDays = loadingDays + duelId
             message = null
             publish()
-            opponent
+            opponent to askDays(duelId)
         }
 
         // A read, outside the lane of changes.
         return own.launch {
             try {
-                val answer = attempt { api.post("/duels/show", duelBody(duelId)).decodeAs(DuelDetail.serializer()) }
+                val answer = attempt { daysOf(duelId, opponent) }
                 val error = answer?.exceptionOrNull()
-                val table = answer?.getOrNull()?.let { detail ->
-                    // The days as levels, never a number; nothing else of the answer is kept.
-                    DuelDaysView(
-                        caption = words(StringKey.DuelsDaysTable, opponent),
-                        opponent = opponent,
-                        rows = detail.days.map { day ->
-                            DuelDayRow(day.day, levelOf(day.mine) ?: words(StringKey.DuelsStillOpen), levelOf(day.theirs) ?: words(StringKey.DuelsNotFinal))
-                        },
-                    )
-                }
+                val table = answer?.getOrNull()
                 change {
-                    if (table != null) days = days + (duelId to table)
-                    if (error != null) message = explainDuels(error)
+                    // Thrown away when the duel went with a new load of the rows meanwhile.
+                    if (daysAsked[duelId] == asked) {
+                        if (table != null) days = days + (duelId to table)
+                        if (error != null) message = explainDuels(error)
+                    }
                 }
                 // Lists that were out of date are loaded again, in the lane (not while a change is on its way).
                 if (error != null && isStaleDuels(error)) act(DuelsAction.Load, quiet = true) { load() }
@@ -365,6 +396,37 @@ public class DuelsModel internal constructor(
 
     // --- the work ---
 
+    /** `POST /duels/show`: the days as levels, never a number; nothing else of the answer is kept. */
+    private suspend fun daysOf(duelId: String, opponent: String): DuelDaysView {
+        val detail = api.post("/duels/show", duelBody(duelId)).decodeAs(DuelDetail.serializer())
+
+        return DuelDaysView(
+            caption = words(StringKey.DuelsDaysTable, opponent),
+            opponent = opponent,
+            rows = detail.days.map { day ->
+                DuelDayRow(day.day, levelOf(day.mine) ?: words(StringKey.DuelsStillOpen), levelOf(day.theirs) ?: words(StringKey.DuelsNotFinal))
+            },
+        )
+    }
+
+    /**
+     * After the rows were loaded again: each open table of days is loaded anew (it stays as it is meanwhile, and a table
+     * that cannot be loaded is closed: never the old one for good). The tables of duels that are gone, or whose days
+     * cannot be shown any more, were closed with the new rows already.
+     */
+    private fun reloadDays(open: Map<String, Pair<String, Long>>) {
+        for ((duelId, asked) in open) {
+            own.launch {
+                val table = attempt { daysOf(duelId, asked.first) }?.getOrNull()
+                change {
+                    // The table was closed, or asked again, meanwhile: that decides.
+                    if (daysAsked[duelId] != asked.second || duelId !in days) return@change
+                    days = if (table != null) days + (duelId to table) else days - duelId
+                }
+            }
+        }
+    }
+
     /** `GET /duels` and `GET /friends` together; only the newest answer is shown. */
     private suspend fun load() {
         val (number, changesBefore) = synchronized(lock) { ++newest to changes }
@@ -378,6 +440,7 @@ public class DuelsModel internal constructor(
                 rows to friends
             }
         } ?: return
+        var reload: Map<String, Pair<String, Long>> = emptyMap()
         change {
             if (number != newest) return
             answer.fold(
@@ -386,12 +449,14 @@ public class DuelsModel internal constructor(
                         rows = newRows
                         friends = newFriends
                         loaded = true
+                        reload = freshDays()
                     }
                     loadError = null
                 },
                 onFailure = { loadError = explain(it).message ?: words(StringKey.ProblemUnexpected) },
             )
         }
+        reloadDays(reload)
     }
 
     /** Declining and taking back answer 204: the duel goes from the lists, and the status says what happened. */
@@ -526,6 +591,26 @@ public class DuelsModel internal constructor(
     }
 
     // --- the state; every function below is called holding [lock] ---
+
+    /** A new request of the days of [duelId]: its number. */
+    private fun askDays(duelId: String): Long {
+        val number = ++daysCount
+        daysAsked = daysAsked + (duelId to number)
+
+        return number
+    }
+
+    /**
+     * The rows were just replaced: the tables of duels that are gone (or whose days cannot be shown any more) close, and
+     * each table still open is asked anew (by opponent's name and number, for [reloadDays]).
+     */
+    private fun freshDays(): Map<String, Pair<String, Long>> {
+        val opponents = rows.mapNotNull { row -> row.opponent?.let { row.duelId to it } }.toMap()
+        days = days.filterKeys { it in opponents }
+        daysAsked = daysAsked.filterKeys { it in opponents }
+
+        return days.keys.associateWith { (opponents.getValue(it) to askDays(it)) }
+    }
 
     /** The friend chosen, or the first one (also when the one chosen is not a friend any more). */
     private fun opponent(): Challengeable? = friends.firstOrNull { it.userId == chosen } ?: friends.firstOrNull()
