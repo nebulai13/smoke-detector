@@ -2,9 +2,10 @@
 
 Step 10 of the build plan (`docs/HLD.md` §10), first part: the core without screens (`docs/HLD.md` §6.4). **Built:**
 `:core` is implemented, with the rules of the second audit: all 158 of its test runs pass. **Built:** the screens of
-slice 1 (the start and the account screens) in `:screens`: all 90 of its test runs pass. **Built, untested:** the
-Android app in `:app` (Compose UI, Keystore token store, Room logbook; see "The app" below), which compiles and passes
-Lint; no test of the Android classes is written yet, and nothing has run on a device. No FCM and no WorkManager yet.
+slice 1 (the start and the account screens, with the rules of their audit) and of slice 2 (the dashboard) in
+`:screens`: all 197 of its test runs pass. **Built, untested:** the Android app in `:app` (Compose UI with the
+dashboard, Keystore token store, Room logbook; see "The app" below), which compiles, passes Lint and shrinks with R8 for
+release; no test of the Android classes is written yet, and nothing has run on a device. No FCM and no WorkManager yet.
 
 ## Modules
 
@@ -347,29 +348,74 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
     of the file is an `IOException` without the device's message, so the core says "cannot tell". A token whose key is
     gone (Keystore reset, phone restored from an image) can never be read again: the file is removed and the app starts
     signed out.
-  - The note of an owed logout, the account last signed in and the per-account data: SharedPreferences on
+  - The note of an owed logout, the account last signed in, the product each account logged last
+    (`LastProductStore`) and the per-account data: SharedPreferences on
     `Dispatchers.IO`, with `commit()` so that a failed write is an error (Lint's `UseKtx` warning is left for that
     reason).
   - The logbook: Room, one database per account (`logbookStoreName(userId)`; the id is checked to look like an id before
     it names a file). A transaction is all or nothing (`withTransaction`) and one at a time per store (a `Mutex`, so the
     reads are in it too); the last seq and the epoch are in a table of their own that `clear` never empties, and `clear`
     raises the epoch in the same transaction; one store and one sync lock per account and process (`RoomLogbooks`).
-    Schema version 1, no migrations yet.
+    Schema version 1, exported to `app/schemas` (committed) so that a later version can be migrated and the migration
+    tested; no destructive fallback (a version without its migration fails to open instead of losing logs).
   - No backup and no device transfer of any of it: `allowBackup="false"`, `fullBackupContent="false"`, and data
     extraction rules that exclude everything. A new phone means logging in again; logs not sent yet stay on the old one.
 - **Network:** https only, `usesCleartextTraffic` off. A debug build may talk plain http to 10.0.2.2, localhost and
   127.0.0.1 (a debug-only network security config; `-Psmokedetector.apiBaseUrl=http://10.0.2.2:8080/api/v1`). "The
   connection is back" is the default network becoming validated after it was not (a captive portal does not count).
-- **Sync:** `startAutoSync` runs while the home screen is shown with a loaded account: at once, when the connection is
-  back and when the app comes to the front (`ProcessLifecycleOwner`); it stops on every change of route or account.
+- **The dashboard** (`ui/Dashboard.kt`) is the home screen: the count (one live region), the big "+1" with "Something
+  else", "Undo", what waits (a polite live region), the refused logs with "OK", "Done for today" and the celebration
+  (a status), the earlier open days, the nudges, the progress (numbers formatted for the language, the XP bar), the load
+  error with "Try again", and "Log out anyway?" as a dialog (dismissed and the back button: "Stay logged in"). The back
+  button closes the product list first. The day is `DayAndMonth` written in UTC ("30 November" / "30. November").
+  Sound, haptics and the celebration's animation are marked `TODO(sound)` / `TODO(animation)` hooks: there are no
+  licensed assets yet (OQ-1). `dayMayHaveChanged()` is called on `ACTION_DATE_CHANGED`, `ACTION_TIME_CHANGED` and
+  `ACTION_TIMEZONE_CHANGED` (a receiver registered while the dashboard is shown) and on every resume after the first.
+- **Sync:** the dashboard starts the core's `startAutoSync` itself (on `SyncTriggers`: the default network becoming
+  validated, and the app coming to the front through `ProcessLifecycleOwner`); the app's own wiring of the last round is
+  gone, so there is one auto sync.
+- **Forms:** the last field of each form sends it from the keyboard (`ImeAction.Done`): the login's password, the
+  registration's password, the e-mail address of "forgot password", the onboarding's last number.
+- **No screenshots:** `FLAG_SECURE` on the activity: no picture in the recents screen, no screenshot, no screen capture
+  (the app shows health data).
+- **Release:** R8 shrinks, optimises and obfuscates (`isMinifyEnabled`, resource shrinking), with the keep rules in
+  `app/proguard-rules.pro` (kotlinx.serialization's generated serializers and companions of `:core` and `:screens`,
+  Room's generated `_Impl`, OkHttp's optional platform classes). Proved by
+  `./gradlew :app:minifyReleaseWithR8 --rerun -Psmokedetector.releaseApiBaseUrl=https://api.example.org/api/v1`
+  (a dummy address: no real host is named in the build). Nothing ran the shrunk app.
 - **Libraries added** (versions in `gradle/libs.versions.toml`): Room 2.8.5 with KSP 2.3.15 (the logbook), lifecycle
   2.10.0 (`viewmodel-compose`, `runtime-compose`, `process`). No DataStore, no appcompat, no security-crypto.
-- **Lint warnings left (5):** `UseKtx` (see above), `MissingApplicationIcon` (no icon yet), `OldTargetApi` and
+- **Lint warnings left (9):** `UseKtx` twice (see above), `MissingApplicationIcon` (no icon yet), `OldTargetApi` and
   `GradleDependency` (compileSdk 37 is not installed here), `PluralsCandidate` on the generated
-  `login_lockedForEverybody` (making it a plural needs `Text.kt` and `gen_strings.py`).
-- **Not yet:** WorkManager (nothing is sent while the app is closed), FCM, the dashboard (the home screen is a
-  placeholder with "Log out"), an app icon, a show/hide toggle for passwords and a spoken label for the "+1" button (no
-  string keys for them yet).
+  `login_lockedForEverybody` (making it a plural needs `Text.kt` and `gen_strings.py`), `Typos` twice on the generated
+  German "in Folge" (the web's words, correct German), `UnusedResources` on the generated `placeholder` (no longer used
+  since the dashboard replaced the placeholder; removing it is a change of `tools/native-strings.json`).
+- **Not yet:** WorkManager (nothing is sent while the app is closed), FCM, an app icon, sounds and animations, a
+  show/hide toggle for passwords and a spoken label for the "+1" button (no string keys for them yet).
+
+### What is not protected, and what pins what
+
+- **Not encrypted at rest:** the Room logbook (the logs: health data) is protected by the app's sandbox only (and kept
+  out of backups and transfers). At a logout, after the logbook is cleared, the database is compacted (`VACUUM`, then a
+  WAL checkpoint `TRUNCATE`) so that the deleted rows do not linger in free pages. Why not delete the file instead: the
+  store stays cached for the process (one store and one sync lock per account), and a sync of that logbook may still be
+  finishing; deleting the database under it would break that sync, while `VACUUM` between two transactions is safe. A
+  connection that is reading at that moment makes SQLite answer "busy": then the compaction fails (logged by class
+  name) and the rows stay in free pages until SQLite reuses them. The token store is encrypted; the SharedPreferences
+  (owed-logout note, the account id last signed in, the last product per account) are not.
+- **The refresh token file:** a token that can never be read again (the file cut short, a tag that does not match, the
+  key gone or permanently invalidated) counts as no token: the file is removed and the app starts signed out, so it
+  cannot be stuck on "cannot start". A failure that may pass (the Keystore not answering) stays "cannot tell". The file
+  is read through `AtomicFile`, so its backup file is honoured. Not handled: a key that is permanently invalidated would
+  also make *writing* fail (the login could not store its token); the key requires no user authentication, so Android
+  has no reason to invalidate it.
+- **A logout whose token cannot be removed** stays noted as owed: the next start delivers it again (the server answers
+  204 for a token it no longer knows) and tries to remove the token once more.
+- **`okhttp3.internal` imports pin OkHttp:** `SendOnce` (in `:core`) uses `ConnectionShutdownException`,
+  `StreamResetException` and `ErrorCode` from `okhttp3.internal.http2`, which are not public API. Moving to another
+  OkHttp version (5.x in particular) means checking them again.
+- **IPv6 loopback is not accepted** as a development address: `http://[::1]` is refused; only `localhost`,
+  `127.0.0.1` and `10.0.2.2` take plain http.
 
 ### What I expect to misbehave on a device (unverified)
 
@@ -382,6 +428,13 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
 - The first start: "came to the front" fires too, so one extra sync.
 - Dates and numbers formatted outside Compose stay in the phone's language; edge-to-edge and the keyboard padding on
   Android 15 and later; a rotation while a request is busy.
+- From the audit: process death with typed input (the ViewModels do not survive it, so what was typed is lost: a
+  `SavedStateHandle` was not added, on purpose for the password); the stale-connection probe of `SendOnce` on a real TLS
+  socket (the tests use plain HTTP; a read with a limit of 1 ms on an `SSLSocket` is expected to behave the same, and
+  is unverified); TalkBack's voice with the per-account language (the composition's locale changes the words, maybe not
+  the voice); the recents screen with `FLAG_SECURE` (expected blank).
+- The dashboard: the date receivers on a real day change and a change of zone; R8's shrunk release app as a whole (only
+  the R8 step ran here); the `VACUUM` at logout on a large logbook (it holds the store's lock while it runs).
 
 ## State of the core
 
@@ -448,6 +501,17 @@ What is built, and the decisions the tests do not pin down:
 - **Actions:** each model sets a flag before it launches the work, so a second tap while the answer is on its way sends
   nothing. A login whose answer is dropped (the core's `CancellationException`) is taken as "nothing happened" unless the
   screen's scope itself was cancelled.
+- **The audit of slice 1** (`AccountAuditTest`, built): a saved plan or an account answer that arrives after the
+  session ended or changed owner is dropped; the account id is written, then the session is looked at again and the id
+  removed when it is no longer the same session (a logout while it was being written); a failing `GET /me` after a
+  sign-out changes nothing; the offline start only when the session's `userId()` is unknown or the remembered one.
+  The remembered id is overwritten with the session's account after a failed load whose account is known (decided
+  *after* the offer, so this visit offers nothing for it; it closes the gap a failed forget leaves for a later start),
+  and after every successful load; the coordinator asked for "as soon as a login is known", which would have offered
+  the offline start to that account in the same visit, against the test. The registration sends nothing without the
+  texts in force; the states print no password, address or name; the password is emptied after a login, after a
+  refusal and after the server refused the password field, and kept when the request can simply be sent again; an
+  absurdly large target is "below the baseline"; a second "Log out" joins the first.
 - **Unsure, decided here:** addresses and display names are sent trimmed, passwords as typed; a consent version the
   server does not name at all counts as "outdated"; "offer the confirmation link" stays on for the rest of the visit
   once a login was refused; after the registration's 202 the address shown is the trimmed one.
@@ -498,17 +562,19 @@ now meets them (see "State of the core" for how). In short:
   tests in `SessionNativeTest.kt` about late and concurrent logins now expect it.
 
 
-## The screens, slice 2: the dashboard (tests written, model not built yet)
+## The screens, slice 2: the dashboard (built)
 
-**State:** declarations and tests written, the dashboard model is not built yet. New in `:screens`:
+**State:** built: all of its tests pass (with the audit of slice 1, `:screens:test` runs 197 tests). How the model
+keeps its state: `DashboardModel.kt` (its fields under one monitor, the whole state built from them in one step, its
+work in a child job of the caller's scope that `close()` cancels, the syncs of the dashboard one at a time, and the
+core's `startAutoSync` whose first run is part of `start()`). New in `:screens`:
 `DashboardContract.kt` (the contract shapes of `GET /me/dashboard`, `GET /days`, `POST /days/{date}/check-in`,
 `GET /nudges`; `Day` is the core's), `DashboardModel.kt` (`DashboardModel`, its `DashboardState`, `Celebration`,
 `OpenDay`, `RejectionNote`, `ProgressView`, `DayEventType`, `DayAndMonth`, `LastProductStore`), and at the end of
 existing files, each in one block marked "slice 2": the keys in `Text.kt` (`StringKey`, `PluralKey`),
 `AppModel.dashboard(scope, triggers, lastProduct)`, a note in `Route.kt`, the app-only word in
 `tools/native-strings.json`. Tests in `screens/src/test/.../Dashboard*Test.kt`, `StreakHintTest.kt` and
-`testing/Dashboard.kt`. All of them fail with `NotImplementedError` ("not built yet") except `DashboardStringsTest`;
-whoever builds the model makes them pass without changing them.
+`testing/Dashboard.kt`.
 
 ### Design
 
