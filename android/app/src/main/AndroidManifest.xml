@@ -2,15 +2,29 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The connectivity watch: "the connection is back" for the offline start and the auto sync. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!--
+        allowBackup="false": the refresh token (noBackupFilesDir, under a Keystore key that a backup could not carry
+        anyway), the logbook (Room) and the notes of the device must never leave the phone in a backup or a device
+        transfer (NFR-06). The account lives on the server; a new phone means logging in again.
+        usesCleartextTraffic="false": https only (NFR-05); a debug build allows plain http to the development server
+        through its own network security config (src/debug).
+    -->
     <application
+        android:name=".SmokeDetectorApp"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
