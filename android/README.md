@@ -393,11 +393,40 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
   (a dummy address: no real host is named in the build). Nothing ran the shrunk app.
 - **Libraries added** (versions in `gradle/libs.versions.toml`): Room 2.8.5 with KSP 2.3.15 (the logbook), lifecycle
   2.10.0 (`viewmodel-compose`, `runtime-compose`, `process`). No DataStore, no appcompat, no security-crypto.
-- **Lint warnings left (9):** `UseKtx` twice (see above), `MissingApplicationIcon` (no icon yet), `OldTargetApi` and
-  `GradleDependency` (compileSdk 37 is not installed here), `PluralsCandidate` on the generated
-  `login_lockedForEverybody` (making it a plural needs `Text.kt` and `gen_strings.py`), `Typos` twice on the generated
-  German "in Folge" (the web's words, correct German), `UnusedResources` on the generated `placeholder` (no longer used
-  since the dashboard replaced the placeholder; removing it is a change of `tools/native-strings.json`).
+- **The main menu (slice 3):** the signed-in screens (`Route.Home`, `Friends`, `Duels`, `Leagues`, `More`) stand above
+  a bottom bar of the five entries of `MainTab`: a bar of its own (no icons yet), five tabs of one group named "Main",
+  at least 56 dp high, their words cut with "…" when they do not fit; the current one is marked by more than colour
+  (bold, a bar under it) and read as selected. An entry calls `AppModel.openMain`; the back button stays the app
+  model's. Each screen's view model is keyed by the account's id; without an account with a plan in that instant (a
+  logout racing the screen) no factory throws: the screen says "Loading…" and the change of route takes over.
+- **Friends:** the friends' cards (level, XP, streaks, the badges and milestones as two named lists, "Nudge", "Remove",
+  "Block" read with the name), the requests, the own invite (the code selectable, "Copy the link" to the clipboard,
+  "Copied." only before Android 13, "Share the link" through the share sheet `ACTION_SEND` text/plain, "Get a new
+  code"), the field for a friend's code (Done sends it), and the blocks. Every question of a model is an
+  `AlertDialog` whose safe answer is the dismissal (also the back button). Avatars are not drawn (no artwork yet).
+- **Duels:** the challenges, the running and finished duels, "Show the days" with the days as a table of levels, and
+  "New duel" (radio groups for whom and how long); without friends, "To your friends".
+- **Leagues:** the five toggles, one polite live region with the dates, the note, the award, the standings (the own
+  row marked), "Nobody to compare with yet" with "Add friends", "The one before" and "The current one".
+- **More:** the feed, the progress and the settings as text only (those screens are not built), and "Log out", which
+  like the dashboard's first tries to send what waits and asks "Log out anyway?" when logs still wait (a small
+  `MoreViewModel` in `:app` until `:screens` has a model for this page; it is app-side logic without a test).
+- **Words of slice 3:** an `Amount` is grouped for the language ("1,250" / "1.250"); a `DayMonthAndYear` is
+  "22 November 2026" / "22. November 2026" in UTC; an `Ordinal` picks `leagues_ordinalOne/Two/Few/Other` by
+  `android.icu.text.PluralRules` of type ORDINAL ("2nd" / "2.").
+- **The invite link:** `smokedetector://invite#<code>` (an intent filter for `ACTION_VIEW`, `BROWSABLE`), handed whole to
+  `AppModel.inviteLinkOpened`, once per intent: at a cold start only for a new activity not opened from the recents
+  screen, and in `onNewIntent`; the intent is then marked as taken. The activity is `singleTask`, so a link tapped in
+  another app reaches the running app instead of a second copy. An https App Link needs `/.well-known/assetlinks.json`
+  on the web host with the app's signing certificate: a deployment item for the owner; until then only the custom scheme
+  is declared, and no host is named. The link is never logged.
+- **The dashboard's day receiver** is registered while the dashboard is in front only (`ON_RESUME` to `ON_PAUSE`,
+  `LifecycleResumeEffect`); a day change in the background is caught by the call on resume.
+- **Lint warnings left (20):** `UseKtx` twice (see above), `MissingApplicationIcon` (no icon yet), `OldTargetApi` and
+  `GradleDependency` (compileSdk 37 is not installed here), `UnusedResources` on the generated `placeholder` (no longer
+  used; removing it is a change of `tools/native-strings.json`), and on generated words that may not be changed here:
+  `Typos` ten times on the German "in Folge" (correct German), `PluralsCandidate` on `login_lockedForEverybody`, on
+  `duels_counted_one` / `duels_counted_other` (two strings by design, see `Text.kt`) and on `leagues_award`.
 - **Not yet:** WorkManager (nothing is sent while the app is closed), FCM, an app icon, sounds and animations, a
   show/hide toggle for passwords and a spoken label for the "+1" button (no string keys for them yet).
 
@@ -407,16 +436,22 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
   out of backups and transfers). At a logout, after the logbook is cleared, the database is compacted (`VACUUM`, then a
   WAL checkpoint `TRUNCATE`) so that the deleted rows do not linger in free pages. Why not delete the file instead: the
   store stays cached for the process (one store and one sync lock per account), and a sync of that logbook may still be
-  finishing; deleting the database under it would break that sync, while `VACUUM` between two transactions is safe. A
-  connection that is reading at that moment makes SQLite answer "busy": then the compaction fails (logged by class
-  name) and the rows stay in free pages until SQLite reuses them. The token store is encrypted; the SharedPreferences
-  (owed-logout note, the account id last signed in, the last product per account) are not.
+  finishing; deleting the database under it would break that sync, while `VACUUM` between two transactions is safe. The
+  checkpoint's answer is read: while it says "busy" it is tried again, five times with short pauses; if it stays busy the
+  numbers are logged (never data) and the rows stay in the log until the next checkpoint. `PRAGMA secure_delete = ON` is
+  set when Room opens the database (a callback, inside a transaction so on the writing connection; the value read back
+  is checked, unverified on a device), so deleted rows are overwritten. `RoomLogbooks.deleteForGood(userId)` closes the
+  database under the lock, drops it from the cache and deletes its files: for an account erased for good; Android has
+  no account deletion yet, so nothing calls it. The token store is encrypted; the SharedPreferences (owed-logout note,
+  the account id last signed in, the last product per account) are not.
 - **The refresh token file:** a token that can never be read again (the file cut short, a tag that does not match, the
   key gone or permanently invalidated) counts as no token: the file is removed and the app starts signed out, so it
   cannot be stuck on "cannot start". A failure that may pass (the Keystore not answering) stays "cannot tell". The file
-  is read through `AtomicFile`, so its backup file is honoured. Not handled: a key that is permanently invalidated would
-  also make *writing* fail (the login could not store its token); the key requires no user authentication, so Android
-  has no reason to invalidate it.
+  is read through `AtomicFile`, so its backup file is honoured. A key that is unusable for good
+  (`UnrecoverableKeyException`, `InvalidKeyException` and with it `KeyPermanentlyInvalidatedException`) also counts as
+  never readable; writing with such a key deletes it and makes a new one, so a login can keep its token. The risk:
+  `InvalidKeyException` is taken as permanent, so a Keystore that throws it only now and then loses the token (the user
+  logs in again).
 - **A logout whose token cannot be removed** stays noted as owed: the next start delivers it again (the server answers
   204 for a token it no longer knows) and tries to remove the token once more.
 - **`okhttp3.internal` imports pin OkHttp:** `SendOnce` (in `:core`) uses `ConnectionShutdownException`,
