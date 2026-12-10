@@ -4,10 +4,12 @@ import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.smokedetector.core.logging.ProductType
 import org.smokedetector.core.session.CoreLogger
 import org.smokedetector.core.session.DeviceFlags
 import org.smokedetector.screens.AccountDeviceData
 import org.smokedetector.screens.LastAccountStore
+import org.smokedetector.screens.LastProductStore
 import java.io.IOException
 
 // The small notes of the device in SharedPreferences: they hold no token and nothing personal but an account id.
@@ -58,6 +60,24 @@ class PrefsAccountDeviceData(context: Context, private val logger: CoreLogger) :
     }
 }
 
+/**
+ * The product each account logged last on this device ([LastProductStore]), in the per-account file under
+ * `<userId>.last-product`, so that [PrefsAccountDeviceData.forget] forgets it with the rest at a logout. A store that
+ * cannot be read or written loses the choice (never throws): the plan's product is the big button again.
+ */
+class PrefsLastProductStore(context: Context) : LastProductStore {
+    private val prefs = context.getSharedPreferences(ACCOUNT_FILE, Context.MODE_PRIVATE)
+
+    override suspend fun read(userId: String): ProductType? = withContext(Dispatchers.IO) {
+        val stored = runCatching { prefs.getString("$userId$LAST_PRODUCT", null) }.getOrNull()
+        ProductType.entries.firstOrNull { it.name == stored }
+    }
+
+    override suspend fun write(userId: String, product: ProductType) {
+        withContext(Dispatchers.IO) { runCatching { prefs.edit().putString("$userId$LAST_PRODUCT", product.name).commit() } }
+    }
+}
+
 private fun SharedPreferences.commitOrThrow(change: SharedPreferences.Editor.() -> Unit) {
     if (!edit().apply(change).commit()) throw IOException("A note of the device could not be written.")
 }
@@ -66,3 +86,4 @@ private const val DEVICE_FILE = "smoke-detector-device"
 private const val ACCOUNT_FILE = "smoke-detector-account-data"
 private const val LOGOUT_OWED = "logout-owed"
 private const val LAST_ACCOUNT = "last-account"
+private const val LAST_PRODUCT = ".last-product"

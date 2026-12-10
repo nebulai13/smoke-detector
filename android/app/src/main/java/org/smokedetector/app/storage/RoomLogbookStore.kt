@@ -13,6 +13,9 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
 import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -30,6 +33,7 @@ import org.smokedetector.core.logging.RejectedDeletion
 import org.smokedetector.core.logging.RejectedLog
 import org.smokedetector.core.logging.createLogbook
 import org.smokedetector.core.logging.logbookStoreName
+import org.smokedetector.core.session.CoreLogger
 import org.smokedetector.screens.Logbooks
 import java.time.Instant
 
@@ -41,7 +45,9 @@ import java.time.Instant
 //   not empty);
 // - the epoch is raised by `clear` in the same transaction and never reset (also in `meta`);
 // - one `syncLock` per store object, and one store object per account and process (RoomLogbooks keeps them).
-// The database lives in the app's `databases/` directory: never in a backup (`allowBackup="false"`).
+// The database lives in the app's `databases/` directory: never in a backup (`allowBackup="false"`). It is NOT encrypted:
+// the logs (health data) are protected by the app's sandbox only. At a logout it is compacted (`VACUUM`), so that the
+// deleted rows do not linger in free pages.
 
 @Entity(tableName = "outbox", indices = [Index(value = ["id"], unique = true)])
 internal data class OutboxRow(@PrimaryKey val seq: Long, val id: String, val item: String)
@@ -124,7 +130,9 @@ internal interface LogbookDao {
     suspend fun clearRejections()
 }
 
-@Database(entities = [OutboxRow::class, SentRow::class, RejectionRow::class, MetaRow::class], version = 1, exportSchema = false)
+// The schema is exported to app/schemas (committed), so that a later version can be migrated and the migration tested.
+// There is no destructive fallback: a version without its migration fails to open instead of losing logs.
+@Database(entities = [OutboxRow::class, SentRow::class, RejectionRow::class, MetaRow::class], version = 1, exportSchema = true)
 internal abstract class LogbookDatabase : RoomDatabase() {
     abstract fun dao(): LogbookDao
 }
@@ -136,6 +144,21 @@ internal class RoomLogbookStore(private val database: LogbookDatabase) : Logbook
 
     override suspend fun <T> transaction(block: suspend LogbookTransaction.() -> T): T = oneAtATime.withLock {
         database.withTransaction { RoomTransaction(database.dao()).block() }
+    }
+
+    /**
+     * Rewrites the database file without its free pages (`VACUUM`), then empties the write-ahead log into it: rows
+     * deleted by a `clear` (the logs of a user who logged out: health data) do not linger in free pages or in the log
+     * until SQLite happens to reuse them. Between two transactions of this store (it holds their lock), never inside one
+     * (SQLite refuses `VACUUM` there). A connection of Room that is reading at that moment makes SQLite answer "busy":
+     * then it fails, and the data is left as `clear` left it.
+     */
+    suspend fun compact() = oneAtATime.withLock {
+        withContext(Dispatchers.IO) {
+            val db = database.openHelper.writableDatabase
+            db.execSQL("VACUUM")
+            db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+        }
     }
 }
 
@@ -214,16 +237,35 @@ private class RoomTransaction(private val dao: LogbookDao) : LogbookTransaction 
  * The logbook of each account, one per account and process (so that the logbooks of one account share one store and
  * its `syncLock`), opened when it is first asked for and kept open while the process lives.
  */
-class RoomLogbooks(private val context: Context, private val apiFor: (String) -> Api) : Logbooks {
+class RoomLogbooks(private val context: Context, private val apiFor: (String) -> Api, private val logger: CoreLogger) : Logbooks {
     private val mutex = Mutex()
-    private val open = HashMap<String, Logbook>()
+    private val open = HashMap<String, Pair<Logbook, RoomLogbookStore>>()
 
     override suspend fun logbookFor(userId: String): Logbook = mutex.withLock {
         // The id names a file: only what an id of the server can be (a UUID).
         require(ACCOUNT_ID.matches(userId)) { "Not an account id." }
         open.getOrPut(userId) {
             val database = Room.databaseBuilder(context.applicationContext, LogbookDatabase::class.java, logbookStoreName(userId)).build()
-            createLogbook(apiFor(userId), RoomLogbookStore(database))
+            val store = RoomLogbookStore(database)
+            createLogbook(apiFor(userId), store) to store
+        }.first
+    }
+
+    /**
+     * After the account's logbook was cleared at a logout: [RoomLogbookStore.compact] on its database, if this process
+     * has it open (the logout clears it through [logbookFor], so it is). Never throws. Why not delete the file instead:
+     * the store object stays cached for the process (one store and one sync lock per account), and a sync of that
+     * logbook may still be finishing; closing and deleting the database under it would break that sync, while `VACUUM`
+     * between two transactions is safe.
+     */
+    suspend fun compact(userId: String) {
+        val store = mutex.withLock { open[userId]?.second } ?: return
+        try {
+            store.compact()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.log("The logbook could not be compacted after the logout (${e.javaClass.simpleName}).")
         }
     }
 
