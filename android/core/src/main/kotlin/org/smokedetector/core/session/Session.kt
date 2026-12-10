@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
 import org.smokedetector.core.api.DEFAULT_TIMEOUT_MS
+import org.smokedetector.core.api.checkedBaseUrl
 import org.smokedetector.core.api.coreHttpClient
 import java.util.Base64
 
@@ -216,7 +217,7 @@ public fun createSession(
     logger: CoreLogger = CoreLogger.NONE,
     clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ): Session = HttpSession(
-    baseUrl = baseUrl.trimEnd('/'),
+    baseUrl = checkedBaseUrl(baseUrl),
     tokenStore = tokenStore,
     deviceFlags = deviceFlags,
     timeoutMs = timeoutMs,
