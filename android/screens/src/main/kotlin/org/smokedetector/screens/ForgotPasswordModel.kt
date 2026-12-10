@@ -31,7 +31,12 @@ public data class ForgotPasswordState(
     val resent: Boolean = false,
     val resendMessage: Text? = null,
     val resending: Boolean = false,
-)
+) {
+    /** Without the address (NFR-06). */
+    override fun toString(): String =
+        "ForgotPasswordState(emailError=$emailError, message=$message, busy=$busy, sent=$sent, " +
+            "nothingArrivedOpen=$nothingArrivedOpen, resent=$resent, resendMessage=$resendMessage, resending=$resending)"
+}
 
 /**
  * Asking for a password reset link (FR-ACC-05; HLD §6.2; the web's `ForgotPasswordScreen.tsx`). Only the request:

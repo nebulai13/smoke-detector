@@ -119,5 +119,11 @@ internal suspend inline fun <T> request(onFailure: (Throwable) -> Unit, block: (
 /** Reads answers of the contract; members a later version of the server adds are ignored. */
 internal val contractJson: Json = Json { ignoreUnknownKeys = true }
 
-/** Whether a text is a whole number written with digits only (no sign, no point, no spaces inside). */
-internal fun wholeNumber(text: String): Int? = text.trim().takeIf { it.isNotEmpty() && it.all { char -> char in '0'..'9' } }?.toIntOrNull()
+/**
+ * A text that is a whole number written with digits only (no sign, no point, no spaces inside), `null` otherwise. One too
+ * large for a [Long] is [Long.MAX_VALUE]: it is a whole number all the same, just an absurd one (the web says "more than
+ * you smoke now" for such a target, not "not a whole number").
+ */
+internal fun wholeNumber(text: String): Long? = text.trim()
+    .takeIf { it.isNotEmpty() && it.all { char -> char in '0'..'9' } }
+    ?.let { it.toLongOrNull() ?: Long.MAX_VALUE }

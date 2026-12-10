@@ -120,7 +120,7 @@ public class OnboardingModel(
             baseline == null || baseline !in BASELINES -> words(StringKey.FieldStartingBaselineOutOfRange)
             else -> null
         }
-        val target = if (typed.goal == GoalMode.Quit) 0 else wholeNumber(typed.target)
+        val target = if (typed.goal == GoalMode.Quit) 0L else wholeNumber(typed.target)
         val targetError = when {
             typed.goal == GoalMode.Quit -> null
             typed.target.isBlank() -> words(StringKey.FieldTargetRequired)
@@ -132,7 +132,8 @@ public class OnboardingModel(
         _state.update { it.copy(baselineError = baselineError, targetError = targetError, message = null) }
         if (baselineError != null || targetError != null || baseline == null || target == null) return null
 
-        return PlanRequest(baseline, typed.goal, target, typed.pace, typed.product)
+        // Both are in range here (the baseline at most 80, the target below it), so they fit an Int.
+        return PlanRequest(baseline.toInt(), typed.goal, target.toInt(), typed.pace, typed.product)
     }
 
     private fun failed(error: Throwable) {
@@ -147,6 +148,6 @@ public class OnboardingModel(
     }
 
     private companion object {
-        val BASELINES = 1..80
+        val BASELINES = 1L..80L
     }
 }
