@@ -51,8 +51,7 @@ public sealed interface Route {
 
     /**
      * "More": links to the feed, the progress and the settings, each with a line on what is there ([StringKey.MoreTitle],
-     * [StringKey.NavFeed] with [StringKey.MoreFeed], …). Those three screens are not in this slice: the page shows its
-     * links and they open nothing yet.
+     * [StringKey.NavFeed] with [StringKey.MoreFeed], …), made by [AppModel.more] ([MoreModel]).
      */
     public data object More : Route
 
@@ -99,7 +98,8 @@ public interface SignedInArea {
      * for it ([AccountDeviceData]) and the remembered account, then `Session.logOut`. A logbook that cannot be emptied
      * does not stop the logout. The route becomes [Route.Login]. The job ends when all of it is done.
      *
-     * Not yet: removing the device's push registration first (FCM comes with a later part of step 10).
+     * Before all of it, while the token is still good: this device's push registration is removed when this account
+     * turned notifications on ([PushDevice]); a failure there never stops the logout.
      */
     public fun logOut(): Job
 }
@@ -118,6 +118,6 @@ public interface SignedInArea {
 
 // slice 4: "More" leads to [Route.Feed], [Route.Progress] and [Route.Settings] ([MoreModel.open]); [Navigator.open] of
 // any of the three puts it right above "More" (`[Home, More, it]`), and [AppModel.mainTab] is [MainTab.More] there.
-// [Route.More]'s note above ("they open nothing yet") is out of date from this slice on. A tapped notification goes to
+// A tapped notification goes to
 // [AppModel.openFromPush] with its type alone ([routeOfPush]). [SignedInArea.logOut] removes this device's push
 // registration first when this account turned notifications on ([PushDevice]).

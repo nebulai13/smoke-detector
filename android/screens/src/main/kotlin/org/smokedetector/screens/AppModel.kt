@@ -114,11 +114,17 @@ public class AppModel(
             }
         }
 
-        return scope.launch { settle() }
+        return scope.launch {
+            settle()
+            pushForAccount()
+        }
     }
 
     /** "Try again" of [Route.CannotStart] and of [Route.OfflineStart]. */
-    public fun tryAgain(): Job = scope.launch { settle() }
+    public fun tryAgain(): Job = scope.launch {
+        settle()
+        pushForAccount()
+    }
 
     /**
      * The account turned out to have no plan (a `409 plan_required` of the dashboard, which a later slice reports here):
@@ -140,6 +146,8 @@ public class AppModel(
             !me.onboardingComplete -> show(listOf(Route.Onboarding))
             // Signed in with a plan: neither the onboarding nor the screens for guests.
             guest || route == Route.Onboarding || route == Route.Home -> show(listOf(Route.Home))
+            // slice 4: the screens behind "More" stand right above it, wherever they are opened from.
+            route in behindMore -> show(listOf(Route.Home, Route.More, route))
             else -> push(route)
         }
     }
@@ -176,6 +184,9 @@ public class AppModel(
 
     private suspend fun logOutNow() {
         val userId = _account.value?.id ?: services.session.userId()
+        // slice 4: this device's push registration goes first, while the token is still good (never under the lock).
+        val pushDevice = synchronized(lock) { push }
+        if (userId != null && pushDevice != null) pushDevice.loggingOut(userId)
         if (userId != null) {
             // A logbook that cannot be emptied does not stop the logout.
             try {
@@ -332,7 +343,11 @@ public class AppModel(
                 if (wasSignedIn) scope.launch { forgetLastAccount() }
             }
             SessionStatus.SignedIn -> {
-                synchronized(lock) { sessionEvents += 1 }
+                synchronized(lock) {
+                    sessionEvents += 1
+                    // slice 4: the word about a deleted account is gone as soon as somebody signs in.
+                    _deletedNote.value = null
+                }
                 signedIn()
             }
             SessionStatus.Unknown -> Unit
@@ -342,13 +357,16 @@ public class AppModel(
     /** What a sign-in starts: the account is loaded (not under any lock: this runs on its own). */
     private fun signedIn() {
         scope.launch {
-            settling.withLock {
+            val loaded = settling.withLock {
                 // Already dealt with (the start's own restore, or a renewal of the same session).
-                if (services.session.generation() == handledGeneration) return@withLock
-                if (services.session.status() != SessionStatus.SignedIn) return@withLock
+                if (services.session.generation() == handledGeneration) return@withLock false
+                if (services.session.status() != SessionStatus.SignedIn) return@withLock false
                 synchronized(lock) { showOnly(Route.Loading) }
                 loadAccount(fromOffline = false)
+                true
             }
+            // slice 4: only after a load of its own (the start's restore registers in the start's job).
+            if (loaded) pushForAccount()
         }
     }
 
@@ -384,6 +402,8 @@ public class AppModel(
     private fun setAccount(me: Me?) {
         _account.value = me
         _language.value = me?.locale
+        // slice 4: the word about a deleted account is gone once somebody signs in.
+        if (me != null) _deletedNote.value = null
         // slice 3: an invite opened signed out belongs to the account that signs in; one of another account, or of an
         // account that is gone, is dropped.
         when {
@@ -411,7 +431,8 @@ public class AppModel(
     private fun show(newStack: List<Route>) {
         stack = newStack
         _route.value = newStack.last()
-        _mainTab.value = MainTab.entries.firstOrNull { it.route == newStack.last() }
+        // slice 4: the screens behind "More" mark "More".
+        _mainTab.value = if (newStack.last() in behindMore) MainTab.More else MainTab.entries.firstOrNull { it.route == newStack.last() }
     }
 
     /** A screen that has no screen before it (loading, cannot start, the offline start). */
@@ -566,20 +587,30 @@ public class AppModel(
         _loginNote.value = if (invite != null && _account.value == null) words(StringKey.LoginInvite) else null
     }
 
-    // --- slice 4: "More", the feed, the progress, the settings, notifications (not built yet) ---
+    // --- slice 4: "More", the feed, the progress, the settings, notifications on this device, the deleted account ---
+    //
+    // [push] and [_deletedNote] change under [lock], like the route. The push device and the session are called only
+    // outside it (read first, then the lock for the change), as everywhere in this model.
+
+    private var push: PushDevice? = null
+    private val _deletedNote = MutableStateFlow<TextIn?>(null)
 
     /**
      * "More" of the account loaded, for [Route.More]: its links and where they lead ([MoreModel.open]).
      * @throws IllegalStateException when no account with a plan is loaded.
      */
-    public fun more(): MoreModel = TODO("not built yet")
+    public fun more(): MoreModel {
+        accountWithPlan()
+
+        return MoreModel(this)
+    }
 
     /**
      * The feed of the account loaded, for [Route.Feed] (made by the UI when it shows the screen, [scope] its
      * `viewModelScope`).
      * @throws IllegalStateException when no account with a plan is loaded.
      */
-    public fun feed(scope: CoroutineScope): FeedModel = TODO("not built yet")
+    public fun feed(scope: CoroutineScope): FeedModel = FeedModel(services, accountWithPlan(), scope)
 
     /**
      * The progress screen of the account loaded, for [Route.Progress].
@@ -592,17 +623,24 @@ public class AppModel(
         scope: CoroutineScope,
         shownBadges: ShownBadgesStore,
         clock: () -> java.time.Instant = java.time.Instant::now,
-    ): ProgressModel = TODO("not built yet")
+    ): ProgressModel = ProgressModel(services, accountWithPlan(), shownBadges, clock, scope)
 
     /**
      * The settings of the account loaded, for [Route.Settings]. A saved profile or plan is the account the app holds from
      * then on ([account], [language]: a changed language applies to the whole app once the server took it). Deleting
      * the account leads to [Route.Login] with [deletedNote] (when the session was still that account's). Notifications
      * on this device are the region [SettingsModel.push], over the [PushDevice] of [usePush] (without one: unavailable).
+     * The deletion itself runs in this app's scope, not in [scope]: an answer that arrives after the screen went is
+     * still dealt with (the device is cleaned and the session ended).
      * @param deviceZone the device's time zone, offered when it differs from the account's.
      * @throws IllegalStateException when no account with a plan is loaded.
      */
-    public fun settings(scope: CoroutineScope, deviceZone: DeviceZone): SettingsModel = TODO("not built yet")
+    public fun settings(scope: CoroutineScope, deviceZone: DeviceZone): SettingsModel {
+        val me = accountWithPlan()
+        val pushDevice = synchronized(lock) { push }
+
+        return SettingsModel(services, me, this, device, pushDevice, deviceZone, scope, this.scope)
+    }
 
     /**
      * Notifications on this device for this process (:app makes the one [PushDevice] and gives it here before [start]).
@@ -612,7 +650,7 @@ public class AppModel(
      * registration again once an account is loaded is part of the job of the [start] or [tryAgain] that loaded it (the
      * route is settled before: the UI does not wait for it), so that a test can tell when it is over.
      */
-    public fun usePush(push: PushDevice): Unit = TODO("not built yet")
+    public fun usePush(push: PushDevice): Unit = synchronized(lock) { this.push = push }
 
     /**
      * A notification was tapped (:app, from the intent of the notification): opens the screen of [type]
@@ -620,7 +658,11 @@ public class AppModel(
      * stands alone; [Route.Duels] and [Route.Leagues] right above "Today"; [Route.Feed] and [Route.Progress] above
      * "More". Nothing else of the push is taken: no id is shown or kept.
      */
-    public fun openFromPush(type: String?): Unit = TODO("not built yet")
+    public fun openFromPush(type: String?) {
+        val route = routeOfPush(type)
+        val tab = MainTab.entries.firstOrNull { it.route == route }
+        if (tab != null) openMain(tab) else open(route)
+    }
 
     /**
      * The word for the login screen after this account was deleted here ([StringKey.SettingsDeleteDone], in the deleted
@@ -629,6 +671,58 @@ public class AppModel(
      * live region that is on the login screen already, a moment after the screen appeared (a region that arrives filled
      * is passed over by TalkBack).
      */
-    public val deletedNote: StateFlow<TextIn?>
-        get() = TODO("not built yet")
+    public val deletedNote: StateFlow<TextIn?> = _deletedNote.asStateFlow()
+
+    /**
+     * A profile or a plan the server took ([me], its answer): the account the app holds from then on, without moving
+     * anywhere (unlike [planSaved]). Dropped, `false`, when the session ended or became somebody else's, or another
+     * account is loaded now. The session is read before the lock is taken.
+     */
+    internal fun accountSaved(me: Me): Boolean {
+        val seen = events()
+        val session = services.session
+        val status = session.status()
+        val owner = session.userId()
+        synchronized(lock) {
+            if (sessionEvents != seen) return false
+            if (_account.value?.id != me.id || status != SessionStatus.SignedIn || (owner != null && owner != me.id)) return false
+            setAccount(me)
+
+            return true
+        }
+    }
+
+    /**
+     * The server deleted [me] (a 204 of `DELETE /me`), and the device has forgotten what it kept for it. Only when the
+     * session is still that account's (its `userId()` is [me]'s, or cannot be told): `Session.end()` (no logout is sent
+     * or owed), which leads to the login through the listener, and the word about it in the account's language. When the
+     * session became somebody else's meanwhile, nothing of theirs is touched and no word is left for them.
+     */
+    internal suspend fun accountDeleted(me: Me) {
+        val session = services.session
+        val owner = session.userId()
+        if (owner != null && owner != me.id) return
+        session.end()
+        synchronized(lock) {
+            // Somebody signed in in the meantime: the word is not theirs.
+            if (_account.value == null) _deletedNote.value = TextIn(words(StringKey.SettingsDeleteDone), me.locale)
+        }
+    }
+
+    /**
+     * Once an account is loaded: its own registration registered again, one of another account ended ([PushDevice]).
+     * Only while that account is still the session's; never under the lock.
+     */
+    private suspend fun pushForAccount() {
+        val (pushDevice, me) = synchronized(lock) { push to _account.value }
+        if (pushDevice == null || me == null) return
+        val session = services.session
+        if (session.status() != SessionStatus.SignedIn || session.userId() != me.id) return
+        pushDevice.accountLoaded(me.id)
+    }
+
+    private companion object {
+        /** The screens behind "More" (slice 4): each stands right above it, and the menu marks "More" on them. */
+        val behindMore: Set<Route> = setOf(Route.Feed, Route.Progress, Route.Settings)
+    }
 }

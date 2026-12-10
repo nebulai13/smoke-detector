@@ -1,7 +1,6 @@
 package org.smokedetector.screens
 
-// Slice 4: the page "More" (HLD §6.2 "The main menu"; the web's `screens/MoreScreen.tsx`). Declarations only: not built
-// yet.
+// Slice 4: the page "More" (HLD §6.2 "The main menu"; the web's `screens/MoreScreen.tsx`).
 
 /** A link of "More": the screen it opens, its name ([title]) and the line on what is there ([line]). */
 public data class MoreLink(val route: Route, val title: StringKey, val line: StringKey)
@@ -15,8 +14,12 @@ public data class MoreLink(val route: Route, val title: StringKey, val line: Str
  * leads to "More", then to "Today", then out of the app; [AppModel.mainTab] is [MainTab.More] on all three.
  */
 public class MoreModel internal constructor(private val navigator: Navigator) {
-    public val links: List<MoreLink>
-        get() = TODO("not built yet")
+    public val links: List<MoreLink> = listOf(
+        MoreLink(Route.Feed, StringKey.NavFeed, StringKey.MoreFeed),
+        MoreLink(Route.Progress, StringKey.NavProgress, StringKey.MoreProgress),
+        MoreLink(Route.Settings, StringKey.NavSettings, StringKey.MoreSettings),
+    )
 
-    public fun open(route: Route): Unit = TODO("not built yet")
+    /** Opens [route] with the rules of [Navigator.open]: the three screens of [links] stand right above "More". */
+    public fun open(route: Route): Unit = navigator.open(route)
 }
