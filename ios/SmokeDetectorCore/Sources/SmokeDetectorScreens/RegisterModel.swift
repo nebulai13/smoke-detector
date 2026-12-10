@@ -49,11 +49,19 @@ public final class RegisterModel {
 
     public private(set) var stage: RegisterStage = .loading
 
-    public var displayName = ""
-    public var email = ""
-    public var password = ""
+    public var displayName = "" {
+        didSet { fieldErrors[.displayName] = nil }
+    }
+    public var email = "" {
+        didSet { fieldErrors[.email] = nil }
+    }
+    public var password = "" {
+        didSet { fieldErrors[.password] = nil }
+    }
     /// The consents given; none at first.
-    public var consents: Set<ConsentKey> = []
+    public var consents: Set<ConsentKey> = [] {
+        didSet { missingConsents.subtract(consents) }
+    }
 
     public private(set) var fieldErrors: [FieldName: Phrase] = [:]
     /// The consents that were not given at the last `register()`.
@@ -74,11 +82,103 @@ public final class RegisterModel {
         self.app = app
     }
 
-    public func load() async {}
+    public func load() async {
+        stage = .loading
+        message = nil
+        do {
+            let inForce = try await app.services.api.send(Endpoint(.get, "/legal/consents", as: ConsentVersions.self))
+            let shown = ConsentTexts.versions
+            let same = inForce.age18 == shown[.age18] && inForce.art9 == shown[.art9] && inForce.privacy == shown[.privacy]
+            if same {
+                stage = .form
+            } else {
+                // A consent to a text the user has not seen must not be sent.
+                stage = .outdated
+                message = Phrase(.registerOutdatedApp)
+            }
+        } catch {
+            stage = .failed
+            message = Problems.explain(error).message ?? Phrase(.problemUnexpected)
+        }
+    }
 
-    public func register() async {}
+    public func register() async {
+        guard stage == .form, !busy else {
+            return
+        }
+        message = nil
+        var problems: [FieldName: Phrase] = [:]
+        if trimmed(displayName).isEmpty {
+            problems[.displayName] = Phrase(.fieldDisplayNameRequired)
+        }
+        if trimmed(email).isEmpty {
+            problems[.email] = Phrase(.fieldEmailRequired)
+        }
+        // Counted as Unicode code points, as the server counts them.
+        let length = password.unicodeScalars.count
+        if password.isEmpty {
+            problems[.password] = Phrase(.fieldPasswordRequired)
+        } else if length < 10 {
+            problems[.password] = Phrase(.commonPasswordTooShort)
+        } else if length > 200 {
+            problems[.password] = Phrase(.commonPasswordTooLong)
+        }
+        let missing = Set(ConsentKey.allCases).subtracting(consents)
+        fieldErrors = problems
+        missingConsents = missing
+        guard problems.isEmpty, missing.isEmpty else {
+            return
+        }
+        let address = trimmed(email)
+        let request = RegisterRequest(
+            email: address,
+            password: password,
+            displayName: trimmed(displayName),
+            avatar: RegisterRequest.defaultAvatar,
+            locale: app.language,
+            timeZone: app.timeZone,
+            consents: RegisterRequest.Consents(
+                age18: GivenConsent(accepted: true, version: ConsentTexts.versions[.age18] ?? ""),
+                art9: GivenConsent(accepted: true, version: ConsentTexts.versions[.art9] ?? ""),
+                privacy: GivenConsent(accepted: true, version: ConsentTexts.versions[.privacy] ?? "")
+            )
+        )
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await app.services.api.send(Endpoint(.post, "/auth/register", body: request, as: NoContent.self))
+            stage = .sent(email: address)
+            sentTo = Phrase(.inboxSentTo, .text(address))
+            nothingArrivedOpen = false
+            notice = nil
+        } catch {
+            if Problems.isOutdatedConsent(error) {
+                stage = .outdated
+                message = Phrase(.registerOutdatedApp)
+                return
+            }
+            let explained = Problems.explain(error, fields: [.displayName, .email, .password])
+            fieldErrors = explained.fields
+            message = explained.message
+        }
+    }
 
-    public func toggleNothingArrived() {}
+    public func toggleNothingArrived() {
+        nothingArrivedOpen.toggle()
+    }
 
-    public func resend() async {}
+    public func resend() async {
+        guard case let .sent(address) = stage, !resending else {
+            return
+        }
+        resending = true
+        defer { resending = false }
+        notice = nil
+        do {
+            _ = try await app.services.api.send(Endpoint(.post, "/auth/resend-verification", body: EmailRequest(email: address), as: NoContent.self))
+            notice = Phrase(.inboxResent)
+        } catch {
+            message = Problems.explain(error).message
+        }
+    }
 }

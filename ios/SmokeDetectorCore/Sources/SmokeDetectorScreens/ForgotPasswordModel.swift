@@ -24,7 +24,9 @@ import SmokeDetectorCore
 public final class ForgotPasswordModel {
     @ObservationIgnored public let app: AppModel
 
-    public var email = ""
+    public var email = "" {
+        didSet { fieldErrors[.email] = nil }
+    }
 
     public private(set) var fieldErrors: [FieldName: Phrase] = [:]
     public private(set) var message: Phrase?
@@ -40,11 +42,61 @@ public final class ForgotPasswordModel {
         self.app = app
     }
 
-    public func send() async {}
+    public func send() async {
+        guard !busy else {
+            return
+        }
+        message = nil
+        notice = nil
+        let address = trimmed(email)
+        guard !address.isEmpty else {
+            fieldErrors = [.email: Phrase(.fieldEmailRequired)]
+            return
+        }
+        fieldErrors = [:]
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await app.services.api.send(Endpoint(.post, "/auth/password-reset/request", body: EmailRequest(email: address), as: NoContent.self))
+            sent = true
+            nothingArrivedOpen = false
+            // The same words whether or not the address has an account.
+            notice = Phrase(.forgotSent)
+        } catch {
+            let explained = Problems.explain(error, fields: [.email])
+            fieldErrors = explained.fields
+            message = explained.message
+        }
+    }
 
-    public func toggleNothingArrived() {}
+    public func toggleNothingArrived() {
+        nothingArrivedOpen.toggle()
+    }
 
-    public func askAgain() {}
+    public func askAgain() {
+        sent = false
+        nothingArrivedOpen = false
+        notice = nil
+        message = nil
+    }
 
-    public func resendConfirmation() async {}
+    public func resendConfirmation() async {
+        guard !resending else {
+            return
+        }
+        let address = trimmed(email)
+        guard !address.isEmpty else {
+            fieldErrors = [.email: Phrase(.fieldEmailRequired)]
+            return
+        }
+        resending = true
+        defer { resending = false }
+        notice = nil
+        do {
+            _ = try await app.services.api.send(Endpoint(.post, "/auth/resend-verification", body: EmailRequest(email: address), as: NoContent.self))
+            notice = Phrase(.loginResent)
+        } catch {
+            message = Problems.explain(error).message
+        }
+    }
 }

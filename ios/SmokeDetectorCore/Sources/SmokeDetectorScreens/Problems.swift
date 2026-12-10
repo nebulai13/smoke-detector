@@ -1,3 +1,4 @@
+import Foundation
 import SmokeDetectorCore
 
 // What went wrong, in the words of the app (FR-I18N-01; web: `web/src/app/problems.ts`). The one place that turns
@@ -32,13 +33,93 @@ public enum FieldName: String, Hashable, Sendable, CaseIterable {
     case target
 }
 
-/// What a screen still has to build: every screen model of this slice is declared, and none is built yet. The
-/// screen models' actions do not throw (what goes wrong is state: a `Phrase`), so their placeholders do nothing and
-/// leave the state as it was; this is thrown where a placeholder has to throw.
-public struct NotBuiltYet: Error, Equatable, Sendable {
-    public var what: String
+/// The words for an error of a request: for an alert of the screen (`nil` when the fields say it all), and per field
+/// of the screen.
+struct Explained: Equatable, Sendable {
+    var message: Phrase?
+    var fields: [FieldName: Phrase]
+}
 
-    public init(_ what: String) {
-        self.what = what
+enum Problems {
+    /// The longest wait the limits of one device can ask for at the login (the contract's note "Login limits").
+    static let deviceLimitSeconds = 15 * 60
+
+    /// Whole minutes to wait, rounded up, at least one.
+    static func minutesToWait(_ seconds: Int) -> Int {
+        max(1, (seconds + 59) / 60)
     }
+
+    /// The words for `error`. `fields` are the fields the screen shows: an error of the server on any other field is
+    /// said in the alert instead, in general words.
+    static func explain(_ error: any Error, fields: [FieldName] = []) -> Explained {
+        if error is NetworkError {
+            return Explained(message: Phrase(.problemNoConnection), fields: [:])
+        }
+        guard let problem = error as? APIProblem else {
+            return Explained(message: Phrase(.problemUnexpected), fields: [:])
+        }
+        if problem.status == 429 || problem.type == "rate_limited" {
+            let message = problem.retryAfterSeconds.map { Phrase(.problemRateLimited, .number(minutesToWait($0))) }
+                ?? Phrase(.problemRateLimitedLater)
+            return Explained(message: message, fields: [:])
+        }
+        if problem.type == "invalid_credentials" {
+            return Explained(message: Phrase(.problemInvalidCredentials), fields: [:])
+        }
+        if problem.status >= 500 {
+            return Explained(message: Phrase(.problemServer), fields: [:])
+        }
+        if problem.status == 422, let errors = problem.errors, !errors.isEmpty {
+            var shown: [FieldName: Phrase] = [:]
+            var elsewhere = false
+            for error in errors {
+                guard let name = FieldName(rawValue: error.field), fields.contains(name) else {
+                    elsewhere = true
+                    continue
+                }
+                if shown[name] == nil {
+                    shown[name] = Phrase(words(for: name, code: error.code))
+                }
+            }
+            return Explained(message: Phrase(elsewhere ? .problemUnexpected : .problemCheckFields), fields: shown)
+        }
+        return Explained(message: Phrase(.problemUnexpected), fields: [:])
+    }
+
+    /// `field.<field>.<code>`, with the codes that share words, and `field.other` for a code without words of its own.
+    static func words(for field: FieldName, code: String) -> TextKey {
+        let shared: String
+        switch (field, code) {
+        case (.startingBaseline, "wrong_type"):
+            shared = "out_of_range"
+        case (.target, "out_of_range"):
+            shared = "must_be_below_baseline"
+        default:
+            shared = code
+        }
+        return TextKey(rawValue: "field.\(field.rawValue).\(shared)") ?? .fieldOther
+    }
+
+    /// The login's words for `error`: a `Retry-After` of more than 15 minutes means the address is locked for
+    /// everybody, and a password reset (which clears that count) is offered.
+    static func explainLogin(_ error: any Error) -> (problem: LoginProblem?, fields: [FieldName: Phrase]) {
+        if let problem = error as? APIProblem, problem.status == 429, let seconds = problem.retryAfterSeconds, seconds > deviceLimitSeconds {
+            return (LoginProblem(text: Phrase(.loginLockedForEverybody, .number(minutesToWait(seconds))), offersReset: true), [:])
+        }
+        let explained = explain(error, fields: [.email, .password])
+        return (explained.message.map { LoginProblem(text: $0, offersReset: false) }, explained.fields)
+    }
+
+    /// Whether `error` says that the consent texts this build shows are not the ones in force any more (LEG-03).
+    static func isOutdatedConsent(_ error: any Error) -> Bool {
+        guard let problem = error as? APIProblem, problem.status == 422 else {
+            return false
+        }
+        return (problem.errors ?? []).contains { $0.field.hasPrefix("consents.") && $0.code == "outdated_version" }
+    }
+}
+
+/// The address and the name as they are checked and sent: without the white space around them.
+func trimmed(_ text: String) -> String {
+    text.trimmingCharacters(in: .whitespacesAndNewlines)
 }

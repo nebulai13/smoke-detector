@@ -37,8 +37,12 @@ public struct LoginProblem: Hashable, Sendable {
 public final class LoginModel {
     @ObservationIgnored public let app: AppModel
 
-    public var email = ""
-    public var password = ""
+    public var email = "" {
+        didSet { fieldErrors[.email] = nil }
+    }
+    public var password = "" {
+        didSet { fieldErrors[.password] = nil }
+    }
 
     /// Problems said at the fields.
     public private(set) var fieldErrors: [FieldName: Phrase] = [:]
@@ -57,7 +61,57 @@ public final class LoginModel {
         self.app = app
     }
 
-    public func logIn() async {}
+    public func logIn() async {
+        guard !busy else {
+            return
+        }
+        problem = nil
+        notice = nil
+        var missing: [FieldName: Phrase] = [:]
+        if trimmed(email).isEmpty {
+            missing[.email] = Phrase(.fieldEmailRequired)
+        }
+        if password.isEmpty {
+            missing[.password] = Phrase(.fieldPasswordRequired)
+        }
+        guard missing.isEmpty else {
+            fieldErrors = missing
+            return
+        }
+        fieldErrors = [:]
+        busy = true
+        defer { busy = false }
+        do {
+            // Exactly as typed: nothing is trimmed (the server compares what it gets).
+            try await app.services.session.logIn(LogInRequest(email: email, password: password))
+            offersResend = false
+            // Signed in: `AppModel` follows the session.
+        } catch is CancellationError {
+            // Called off (a logout or another login came in meanwhile): nothing to say.
+        } catch {
+            let (problem, fields) = Problems.explainLogin(error)
+            self.problem = problem
+            fieldErrors = fields
+            if (error as? APIProblem)?.type == "invalid_credentials" {
+                offersResend = true
+            }
+        }
+    }
 
-    public func resendConfirmation() async {}
+    public func resendConfirmation() async {
+        guard !resending else {
+            return
+        }
+        resending = true
+        defer { resending = false }
+        notice = nil
+        do {
+            _ = try await app.services.api.send(Endpoint(.post, "/auth/resend-verification", body: EmailRequest(email: trimmed(email)), as: NoContent.self))
+            // The same words whatever the address: the server tells nothing either.
+            notice = Phrase(.loginResent)
+        } catch {
+            let (problem, _) = Problems.explainLogin(error)
+            self.problem = problem
+        }
+    }
 }

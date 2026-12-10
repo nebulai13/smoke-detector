@@ -65,32 +65,216 @@ public final class AppModel {
     /// At `.offlineStart`: `offline.stillOffline` after a retry that found no connection either; `nil` otherwise.
     public private(set) var offlineNotice: Phrase?
 
+    /// How many `start()` / `tryAgain()` runs are under way: meanwhile they, not the session's listener, decide the
+    /// route.
+    @ObservationIgnored private var gateRuns = 0
+
     public init(services: Services, lastAccount: any LastAccountStore, accountData: any AccountDeviceData, language: Language, timeZone: String) {
         self.services = services
         self.lastAccount = lastAccount
         self.accountData = accountData
         deviceLanguage = language
         self.timeZone = timeZone
+        // Called on any thread. The device forgets the account last signed in here at once, in step with the session
+        // (a `LastAccountStore` is synchronous); the screens follow on the main actor.
+        services.session.onChange { [weak self, lastAccount] status in
+            if status == .signedOut {
+                lastAccount.forget()
+            }
+            Task { @MainActor [weak self] in
+                await self?.followSession()
+            }
+        }
     }
 
     /// The language the screens speak now.
     public var language: Language {
-        deviceLanguage
+        account?.locale ?? deviceLanguage
     }
 
-    public func start() async {}
+    public func start() async {
+        route = .loading
+        problem = nil
+        offlineNotice = nil
+        gateRuns += 1
+        defer { gateRuns -= 1 }
+        await openGate(fromOfflineStart: nil)
+    }
 
-    public func tryAgain() async {}
+    public func tryAgain() async {
+        guard case let .offlineStart(accountId) = route else {
+            await start()
+            return
+        }
+        guard !retrying else {
+            return
+        }
+        // The offline start stays while the retry is on its way.
+        retrying = true
+        offlineNotice = nil
+        gateRuns += 1
+        defer {
+            gateRuns -= 1
+            retrying = false
+        }
+        await openGate(fromOfflineStart: accountId)
+    }
 
-    public func handle(_ event: AppEvent) async {}
+    public func handle(_ event: AppEvent) async {
+        guard event == .connectionRestored, case .offlineStart = route else {
+            return
+        }
+        await tryAgain()
+    }
 
-    public func show(_ route: Route) {}
+    public func show(_ asked: Route) {
+        switch asked {
+        case .loading, .startFailed, .offlineStart:
+            // Not something a screen can ask for.
+            return
+        default:
+            break
+        }
+        guard let account else {
+            if services.session.status == .signedIn {
+                // Signed in, the account not loaded yet (or it could not be): the gate decides.
+                return
+            }
+            route = Route.forGuests.contains(asked) ? asked : .login
+            return
+        }
+        route = account.onboardingComplete ? .home : .onboarding
+    }
 
-    public func logOut() async {}
+    public func logOut() async {
+        if let userId = account?.id ?? services.session.userId {
+            // A logbook that cannot be opened or emptied does not stop the logout.
+            if let logbook = try? services.logbook(for: userId) {
+                try? await logbook.clear()
+            }
+            await accountData.forget(userId: userId)
+        }
+        await services.session.logOut()
+        account = nil
+        route = .login
+    }
 
-    public func planIsMissing() {}
+    public func planIsMissing() {
+        guard var account else {
+            return
+        }
+        account.onboardingComplete = false
+        account.plan = nil
+        self.account = account
+        route = .onboarding
+    }
 
     /// `PUT /me/plan` answered with the account (`OnboardingModel`): it replaces the loaded one, and the app goes to
     /// `.home`.
-    func accountSaved(_ me: Me) {}
+    func accountSaved(_ me: Me) {
+        account = me
+        lastAccount.remember(me.id)
+        route = me.onboardingComplete ? .home : .onboarding
+    }
+
+    // MARK: - Inside
+
+    /// Restores the session and opens what it leads to. `fromOfflineStart`: the account of the offline start that
+    /// asked, which stays when there is still no connection.
+    private func openGate(fromOfflineStart offlineAccount: String?) async {
+        let status: SessionStatus
+        do {
+            status = try await services.session.restore()
+        } catch is NetworkError {
+            if let offlineAccount {
+                offlineNotice = Phrase(.offlineStillOffline)
+                route = .offlineStart(accountId: offlineAccount)
+            } else if let remembered = lastAccount.lastAccount() {
+                route = .offlineStart(accountId: remembered)
+            } else {
+                fail(Phrase(.problemNoConnection))
+            }
+            return
+        } catch {
+            fail(Problems.explain(error).message ?? Phrase(.problemUnexpected))
+            return
+        }
+        guard status == .signedIn else {
+            account = nil
+            route = .login
+            return
+        }
+        await loadAccount()
+    }
+
+    /// `GET /me`, then the screen of the account.
+    private func loadAccount() async {
+        route = .loading
+        problem = nil
+        let me: Me
+        do {
+            me = try await services.api.send(Endpoint(.get, "/me", as: Me.self))
+        } catch {
+            if services.session.status == .signedOut {
+                // The renewal was refused meanwhile: the login.
+                account = nil
+                route = .login
+            } else {
+                fail(Problems.explain(error).message ?? Phrase(.problemUnexpected))
+            }
+            return
+        }
+        lastAccount.remember(me.id)
+        account = me
+        problem = nil
+        offlineNotice = nil
+        route = me.onboardingComplete ? .home : .onboarding
+        if me.onboardingComplete {
+            sendWaitingLogs(of: me.id)
+        }
+    }
+
+    /// The logs made without a connection go out once the home screen of their account opens (the web's dashboard
+    /// does this). Only with this account's API (`Services.logbook(for:)`): never with another account's token. A
+    /// failure is not shown here.
+    private func sendWaitingLogs(of userId: String) {
+        guard let logbook = try? services.logbook(for: userId) else {
+            return
+        }
+        Task {
+            _ = try? await logbook.sync()
+        }
+    }
+
+    private func fail(_ phrase: Phrase) {
+        account = nil
+        problem = phrase
+        route = .startFailed
+    }
+
+    /// What the session's status is now, followed outside `start()` and `tryAgain()`.
+    private func followSession() async {
+        guard gateRuns == 0 else {
+            return
+        }
+        switch services.session.status {
+        case .signedOut:
+            account = nil
+            if !Route.forGuests.contains(route) {
+                route = .login
+            }
+        case .signedIn:
+            // A login of `LoginModel` at a screen of a guest, or a session of another account than the one loaded:
+            // load the account. (A start whose account could not be loaded is left to "Try again".)
+            let anotherAccount = account != nil && account?.id != services.session.userId
+            guard Route.forGuests.contains(route) || anotherAccount else {
+                return
+            }
+            gateRuns += 1
+            defer { gateRuns -= 1 }
+            await loadAccount()
+        case .unknown:
+            return
+        }
+    }
 }

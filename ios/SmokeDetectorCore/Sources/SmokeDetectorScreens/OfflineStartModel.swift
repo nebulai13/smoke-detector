@@ -41,26 +41,87 @@ public final class OfflineStartModel {
     }
 
     /// The products to choose from, in the order of the contract.
+    /// The logs of this visit, oldest first: the only ones "Undo" can take back.
+    private var thisVisit: [String] = []
+    /// The change of the logbook under way: the next one waits for it.
+    @ObservationIgnored private var lastChange: Task<Void, Never>?
+
     public var products: [ProductType] {
-        []
+        ProductType.allCases
     }
 
     /// The words of the log button: `dashboard.log` with the name of the product.
     public var logButton: Phrase? {
-        nil
+        Phrase(.dashboardLog, .key(Self.name(of: product)))
     }
 
     /// Whether "Undo" is offered.
     public var canUndo: Bool {
-        false
+        !thisVisit.isEmpty
     }
 
     /// How many logs this visit made and did not undo.
     public var loggedThisVisit: Int {
-        0
+        thisVisit.count
     }
 
-    public func log() async {}
+    public func log() async {
+        let chosen = product
+        await oneAtATime {
+            do {
+                let logbook = try self.app.services.logbook(for: self.accountId)
+                let log = try await logbook.log(LogInput(productType: chosen))
+                self.thisVisit.append(log.id)
+                self.message = nil
+            } catch {
+                self.message = Phrase(.problemUnexpected)
+            }
+            self.updateStatus()
+        }
+    }
 
-    public func undo() async {}
+    public func undo() async {
+        await oneAtATime {
+            guard let last = self.thisVisit.last else {
+                return
+            }
+            do {
+                try await self.app.services.logbook(for: self.accountId).remove(id: last)
+                self.thisVisit.removeLast()
+                self.message = nil
+            } catch {
+                self.message = Phrase(.problemUnexpected)
+            }
+            self.updateStatus()
+        }
+    }
+
+    private func updateStatus() {
+        status = thisVisit.isEmpty ? nil : Phrase(.offlineLogged, .number(thisVisit.count))
+    }
+
+    /// One change of the logbook at a time: an undo must know the log before it.
+    private func oneAtATime(_ change: @escaping @MainActor () async -> Void) async {
+        let previous = lastChange
+        let task = Task { @MainActor in
+            await previous?.value
+            await change()
+        }
+        lastChange = task
+        await task.value
+    }
+
+    /// The key of a product's name.
+    static func name(of product: ProductType) -> TextKey {
+        switch product {
+        case .cigarette: .productCigarette
+        case .rolled: .productRolled
+        case .cigar: .productCigar
+        case .pipe: .productPipe
+        case .shisha: .productShisha
+        case .vape: .productVape
+        case .heatedTobacco: .productHeatedTobacco
+        case .other: .productOther
+        }
+    }
 }
