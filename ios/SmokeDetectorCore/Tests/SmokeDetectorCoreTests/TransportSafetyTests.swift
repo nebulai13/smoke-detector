@@ -43,10 +43,10 @@ final class TransportSafetyTests: XCTestCase {
 
     private let refused = [
         "http://api.test/api/v1",
-        "http://smoke-detector.witch13.org/api/v1",
+        "http://api.example.org/api/v1",
         "http://localhost.evil.example/api/v1",
         "http://127.0.0.1.evil.example/api/v1",
-        "ftp://smoke-detector.witch13.org/api/v1",
+        "ftp://api.example.org/api/v1",
     ]
 
     func test_NFR_05_a_session_made_with_a_base_url_that_is_not_https_sends_nothing() async throws {
@@ -90,7 +90,7 @@ final class TransportSafetyTests: XCTestCase {
     }
 
     func test_NFR_05_https_and_plain_http_to_the_developers_own_machine_are_allowed() async throws {
-        for text in ["https://smoke-detector.witch13.org/api/v1", "http://localhost/api/v1", "http://localhost:8080/api/v1", "http://127.0.0.1:8080/api/v1"] {
+        for text in ["https://api.example.org/api/v1", "http://localhost/api/v1", "http://localhost:8080/api/v1", "http://127.0.0.1:8080/api/v1"] {
             let device = Device()
             device.transport.on("POST", "/auth/login") { _ in Reply.json(sessionAnswer()) }
             device.transport.on("GET", "/me") { _ in Reply.noContent() }

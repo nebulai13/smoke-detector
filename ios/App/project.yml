@@ -35,6 +35,8 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: invite
             CFBundleURLSchemes: [smokedetector]
+        # Which server the app talks to: from the build setting below, never written into the code.
+        APIBaseURL: $(SMOKE_DETECTOR_API_BASE_URL)
     dependencies:
       - package: SmokeDetectorCore
         product: SmokeDetectorCore
@@ -61,5 +63,14 @@ targets:
         INFOPLIST_KEY_UIApplicationSupportsMultipleScenes: NO
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+      configs:
+        # A debug build talks to a server on the development machine (the simulator reaches the Mac as localhost).
+        # The core accepts plain http only for localhost and 127.0.0.1.
+        Debug:
+          SMOKE_DETECTOR_API_BASE_URL: http://localhost:8080/api/v1
+        # A release build has no default: give SMOKE_DETECTOR_API_BASE_URL=https://…/api/v1 on the xcodebuild
+        # command line or in an untracked .xcconfig. Without it the app stops at its first start and says why.
+        Release:
+          SMOKE_DETECTOR_API_BASE_URL: ""
 # Known regions: XcodeGen derives them from the .lproj folders it finds, and a string catalog has none. UNVERIFIED
 # whether German is then a known region of the generated project: the README checklist says how to check and add it.

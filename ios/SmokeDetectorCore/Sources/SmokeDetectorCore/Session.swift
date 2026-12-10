@@ -151,7 +151,7 @@ public final class Session: Sendable {
     static let refreshTries = 3
 
     /// - Parameters:
-    ///   - baseURL: The API root, e.g. `https://smoke-detector.witch13.org/api/v1` (no trailing slash needed). Must be
+    ///   - baseURL: The API root, e.g. `https://api.example.org/api/v1` (no trailing slash needed). Must be
     ///     https (plain http only to `localhost` and `127.0.0.1`); otherwise every call that would send throws
     ///     `InsecureBaseURL` and nothing is sent.
     ///   - timeout: How long a request may wait for its answer; then it fails as `NetworkError` `.timedOut` (NFR-03).

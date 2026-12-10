@@ -26,8 +26,17 @@ struct SmokeDetectorApp: App {
     @State private var app: AppModel
     @State private var connection = ConnectionWatch()
 
-    /// The API of the server (`api/openapi.yaml`, `servers`).
-    private static let baseURL = URL(string: "https://smoke-detector.witch13.org/api/v1")!
+    /// The API of the server this build talks to. No server is named in the code: the address comes from the build
+    /// setting `SMOKE_DETECTOR_API_BASE_URL` (`project.yml` puts it into the Info.plist as `APIBaseURL`). A debug
+    /// build talks to a server on the development machine; a release build has no default, so that a test run can
+    /// never write into real accounts and a release without a server is noticed at its first start. NOT COMPILED.
+    private static let baseURL: URL = {
+        guard let text = Bundle.main.object(forInfoDictionaryKey: "APIBaseURL") as? String,
+              !text.isEmpty, let url = URL(string: text) else {
+            fatalError("This build names no server: set SMOKE_DETECTOR_API_BASE_URL (see ios/README.md).")
+        }
+        return url
+    }()
 
     init() {
         let tokens = KeychainTokenStore()
