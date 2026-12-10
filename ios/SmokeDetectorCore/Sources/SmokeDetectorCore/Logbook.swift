@@ -251,7 +251,8 @@ public final class Logbook: Sendable {
     private struct State {
         /// Raised by `clear()`: the answer to a request sent before must not bring anything back.
         var generation = 0
-        var running: (id: Int, task: Task<SyncOutcome, any Error>)?
+        /// The run under way and the generation it began in: a run of before a `clear()` is not joined.
+        var running: (id: Int, generation: Int, task: Task<SyncOutcome, any Error>)?
         var lastRunId = 0
     }
 
@@ -305,12 +306,20 @@ public final class Logbook: Sendable {
 
     /// Sends what was pending when it started, in batches of `syncBatchSize`, oldest first. A batch counts as sent
     /// (its ids as known to the server) from the moment it is read. Accepted and refused items leave the outbox;
-    /// refused ones are kept as rejections. Overlapping calls share one run. Throws `APIProblem` when the server
+    /// refused ones are kept as rejections. Overlapping calls share one run, unless a `clear()` came between them:
+    /// a sync after a `clear()` runs itself.
+    ///
+    /// An answer of a newer server does not block the outbox (NFR-12): an item whose `status` this version does not
+    /// know counts as not answered and stays pending (sent again later; the server stores items by id), a day whose
+    /// `status` it does not know is left out of `days`, members it does not know are ignored, and an unknown
+    /// `reason` is `RejectReason.unknown`. Throws `APIProblem` when the server
     /// fails or answers what the contract does not say (then what is left stays pending), and
     /// `WrongAccountError` when the session's token is another user's.
     public func sync() async throws -> SyncOutcome {
         let running = state.withLock { state -> Task<SyncOutcome, any Error> in
-            if let running = state.running {
+            // A run that began before a `clear()` sends nothing more and settles nothing: a sync asked after the
+            // clear runs on its own (the old run stops after the request it has in the air).
+            if let running = state.running, running.generation == state.generation {
                 return running.task
             }
             state.lastRunId += 1
@@ -325,7 +334,7 @@ public final class Logbook: Sendable {
                 }
                 return try await self.sendBatches()
             }
-            state.running = (id, task)
+            state.running = (id, state.generation, task)
             return task
         }
         return try await running.value
@@ -372,13 +381,13 @@ public final class Logbook: Sendable {
             }
             after = last.seq
 
-            let answer: LogSyncResult
+            let answer: SyncAnswer
             do {
                 answer = try await api.send(Endpoint(
                     .post,
                     "/logs/sync",
                     body: LogSyncRequest(items: batch.map(\.item)),
-                    as: LogSyncResult.self
+                    as: SyncAnswer.self
                 ))
             } catch is NetworkError {
                 // No connection, or no answer in time: the rest stays pending, unchanged, for the next sync.
@@ -386,7 +395,7 @@ public final class Logbook: Sendable {
             }
 
             var results: [String: LogItemResult] = [:]
-            for result in answer.results {
+            for case let result? in answer.results.map(\.value) {
                 results[result.id] = result
             }
             var settled: [Int64] = []
@@ -420,7 +429,7 @@ public final class Logbook: Sendable {
             }
             accepted += acceptedHere
             rejected += refused
-            for day in answer.days {
+            for case let day? in answer.days.map(\.value) {
                 days[day.date] = day
             }
         }
@@ -432,6 +441,22 @@ public final class Logbook: Sendable {
         guard (1...50).contains(count) else {
             throw InvalidLog(reason: "count must be a whole number from 1 to 50")
         }
+    }
+}
+
+/// `LogSyncResult` as this version reads it: a result or a day it cannot read (a `status` of a newer server) is
+/// `nil` and left out, instead of failing the whole answer. The arrays themselves are required, as in the contract.
+private struct SyncAnswer: Decodable, Sendable {
+    var results: [Lenient<LogItemResult>]
+    var days: [Lenient<Day>]
+}
+
+/// One element that is `nil` when it does not decode.
+private struct Lenient<Value: Decodable & Sendable>: Decodable, Sendable {
+    var value: Value?
+
+    init(from decoder: any Decoder) throws {
+        value = try? Value(from: decoder)
     }
 }
 

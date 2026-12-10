@@ -19,7 +19,7 @@ public enum AppEvent: Sendable, Equatable {
     case enteredBackground
 }
 
-/// Runs `sync` at once, and again on `connectionRestored` and `becameActive`, until it is stopped. A failed sync is
+/// Runs `sync` at once, and again on `connectionRestored` and `becameActive`, until it is stopped or let go. A failed sync is
 /// passed to `onError` (or dropped quietly) and does not stop the next one. A failing `onError` stops nothing either.
 ///
 /// Every trigger starts a sync of its own and does not wait for the one before, as on the web: a sync that hangs
@@ -53,6 +53,10 @@ public final class AutoSync: Sendable {
                 }
                 switch event {
                 case .connectionRestored, .becameActive:
+                    // Checked again: `stop()` may have come while the loop was waiting for this event.
+                    if stopped.withLock({ $0 }) || Task.isCancelled {
+                        break
+                    }
                     run()
                 case .enteredBackground:
                     break
@@ -65,5 +69,11 @@ public final class AutoSync: Sendable {
     public func stop() {
         stopped.withLock { $0 = true }
         listening.cancel()
+    }
+
+    /// Let go without `stop()`: stops listening all the same (the task of the stream does not hold this object, so
+    /// nothing else would end it).
+    deinit {
+        stop()
     }
 }
