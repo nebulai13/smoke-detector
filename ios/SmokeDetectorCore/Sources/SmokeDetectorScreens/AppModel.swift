@@ -152,16 +152,25 @@ public final class AppModel {
     }
 
     public func logOut() async {
+        // The invite belongs to the session it waits for (I1).
+        dropInvite()
         if let userId = account?.id ?? services.session.userId {
-            // A logbook that cannot be opened or emptied does not stop the logout.
-            if let logbook = try? services.logbook(for: userId) {
-                try? await logbook.clear()
-            }
+            await eraseLogbook(of: userId)
             await accountData.forget(userId: userId)
         }
         await services.session.logOut()
         account = nil
         route = .login
+    }
+
+    /// Erases what the device keeps of the account's logs (A4). A logbook that cannot be opened or erased does not stop
+    /// what follows; it is reported (`.eraseFailed`), with no file name and no id.
+    func eraseLogbook(of userId: String) async {
+        do {
+            try await services.logbook(for: userId).erase()
+        } catch {
+            storageReporter?.report(.eraseFailed)
+        }
     }
 
     public func planIsMissing() {
@@ -283,6 +292,10 @@ public final class AppModel {
 
     /// What the session's status is now, followed outside `start()` and `tryAgain()`.
     private func followSession() async {
+        // An invite opened in a session that is over, or that is somebody else's now, is dropped (I1).
+        if let bound = inviteSession, services.session.status != .signedIn || services.session.generation != bound {
+            dropInvite()
+        }
         guard gateRuns == 0 else {
             return
         }
@@ -319,6 +332,10 @@ public final class AppModel {
 
     /// The invite link that waits to be answered; `nil` when none does.
     public private(set) var heldInvite: HeldInvite? = nil
+    /// The session (`generation`) the invite was opened in; `nil` for one opened while signed out.
+    @ObservationIgnored private var inviteSession: Int?
+    /// The code a question of the friends screen is open about (I4).
+    @ObservationIgnored private var askedInvite: String?
 
     /// A link the app was opened with.
     public func openLink(_ url: URL) {
@@ -326,7 +343,17 @@ public final class AppModel {
             // No invite link: nothing changes.
             return
         }
+        // The same link delivered twice (`onOpenURL` and a universal link's activity), or the one a question is open
+        // about: one question, one request (I4).
+        if let held = heldInvite, held.code == code {
+            return
+        }
+        if let code, askedInvite == code {
+            return
+        }
         heldInvite = HeldInvite(code: code)
+        // Opened in a session: it belongs to that session (I1). Opened while signed out: it waits for the next login.
+        inviteSession = services.session.status == .signedIn ? services.session.generation : nil
         // Signed in with a plan: to the friends screen at once (otherwise the gate leads there once it can).
         if let account, account.onboardingComplete {
             route = .friends
@@ -335,8 +362,25 @@ public final class AppModel {
 
     /// Hands the waiting invite to the friends screen, once: a second call gets `nil`.
     public func takeInvite() -> HeldInvite? {
-        defer { heldInvite = nil }
+        defer {
+            heldInvite = nil
+            inviteSession = nil
+        }
+        if let code = heldInvite?.code {
+            askedInvite = code
+        }
         return heldInvite
+    }
+
+    /// The question about a code taken from a link was answered (sent or not): the same link may ask again later.
+    func inviteAnswered() {
+        askedInvite = nil
+    }
+
+    private func dropInvite() {
+        heldInvite = nil
+        inviteSession = nil
+        askedInvite = nil
     }
 
     /// At the login while an invite link waits: `login.invite`; `nil` otherwise.

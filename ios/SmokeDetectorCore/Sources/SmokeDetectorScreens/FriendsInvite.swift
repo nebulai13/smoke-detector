@@ -1,5 +1,5 @@
 // What the audit of slice 3 found about the invite link (slice 4 work; findings I1 to I4; tests in
-// `InviteLinkAuditTests`, and the changed invite tests of `FriendsTests` and `FriendsAuditTests`). NOT BUILT YET.
+// `InviteLinkAuditTests`, and the changed invite tests of `FriendsTests` and `FriendsAuditTests`).
 //
 // - I1: an invite held by `AppModel` belongs to the session it waits for: it is dropped (`heldInvite` `nil`) when the
 //   session ends (`logOut()`, `Session.end()`, a refused renewal) or another account signs in than the one it was
@@ -18,6 +18,6 @@
 extension FriendsModel {
     /// The app was handed an invite link while this screen is shown (I2): takes it and asks (I3).
     public func inviteArrived() async {
-        // NOT BUILT YET
+        askAboutHeldInvite()
     }
 }

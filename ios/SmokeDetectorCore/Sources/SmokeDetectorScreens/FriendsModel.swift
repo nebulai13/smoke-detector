@@ -149,16 +149,8 @@ public final class FriendsModel {
 
     public func open() async {
         await load()
-        // The invite link the app was opened with, once.
-        guard let held = app.takeInvite() else {
-            return
-        }
-        guard let invited = held.code else {
-            message = Phrase(.friendsLinkBroken)
-            return
-        }
-        code = invited
-        await send()
+        // The invite link the app was opened with, once: asked about, never sent without a yes (I3).
+        askAboutHeldInvite()
     }
 
     /// "Try again" after the lists could not be loaded.
@@ -256,7 +248,28 @@ public final class FriendsModel {
 
     /// The safe answer to `question` ("Keep Bob", "Do not block", "Keep the code"), also when it is dismissed.
     public func keep() {
+        if case .sendInvite = question {
+            // Not sent: the invite is dropped, and its code is not put anywhere.
+            app.inviteAnswered()
+        }
         question = nil
+    }
+
+    /// Sets the question (only `askAboutHeldInvite` and the `ask…` actions do).
+    func ask(_ asked: FriendsQuestion) {
+        question = asked
+    }
+
+    /// Takes the invite the app holds (once) and asks about it (I3); a broken link says so and asks nothing.
+    func askAboutHeldInvite() {
+        guard question == nil, !isBusy, let held = app.takeInvite() else {
+            return
+        }
+        guard let invited = held.code else {
+            message = Phrase(.friendsLinkBroken)
+            return
+        }
+        question = .sendInvite(code: invited)
     }
 
     /// The answer that acts ("Remove", "Block", "Get a new code").
@@ -302,6 +315,7 @@ public final class FriendsModel {
             }
         case let .sendInvite(invited):
             // Confirmed by the user (I3): sent as a typed code is; one that could not be sent stays in the field.
+            app.inviteAnswered()
             code = invited
             await send()
         }
