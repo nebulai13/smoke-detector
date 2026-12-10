@@ -57,6 +57,10 @@ public class AppModel(
     // - Everything the screens see (route, account, language, offline start, the back stack) changes under [lock], a
     //   plain monitor: the session calls its listener synchronously, under its own lock, and the change of the route
     //   must happen then (a logout that is followed by an open() must not find the old route).
+    // - LOCK ORDER: the session calls its listeners under ITS lock, and they take this lock. So this model NEVER asks the
+    //   session (status(), userId(), generation(), …) while it holds [lock]: it reads the session first, then takes the
+    //   lock only for the change, and re-validates there with [sessionEvents] (raised by the listeners under this lock):
+    //   when it changed since the session was read, the values read are stale and the change is not made.
     // - Starting, trying again and loading the account after a login take turns on [settling] (a Mutex), so that two of
     //   them never load the account at once. [handledGeneration] is the session generation the last one dealt with: a
     //   login raises it, so the listener's load after a login runs, and the one that the start's own restore set off
@@ -68,6 +72,9 @@ public class AppModel(
     private var offlineFor: String? = null
     private var started = false
     private var loggingOut: Job? = null
+
+    // Raised under [lock] by the session's listeners (status and user): see the lock order above.
+    private var sessionEvents = 0L
 
     private val _route = MutableStateFlow<Route>(Route.Loading)
     private val _account = MutableStateFlow<Me?>(null)
@@ -90,6 +97,7 @@ public class AppModel(
         val first = synchronized(lock) { !started.also { started = true } }
         if (first) {
             services.session.onChange(::sessionChanged)
+            services.session.onUserChange { synchronized(lock) { sessionEvents += 1 } }
             // Listening before anything is asked: "the connection is back" right after the start is not missed.
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 connectionBack.collect { if (route.value is Route.OfflineStart) tryAgain() }
@@ -132,12 +140,21 @@ public class AppModel(
         true
     }
 
-    override fun planSaved(me: Me): Unit = synchronized(lock) {
+    override fun planSaved(me: Me) {
         // An answer that arrives after the session ended or became another account's is dropped: it must neither open
-        // an account screen nor replace the account that is loaded now.
+        // an account screen nor replace the account that is loaded now. The session is read before the lock is taken.
+        val seen = events()
         val session = services.session
+        val status = session.status()
         val owner = session.userId()
-        if (_account.value?.id != me.id || session.status() != SessionStatus.SignedIn || (owner != null && owner != me.id)) return
+        synchronized(lock) {
+            if (sessionEvents != seen) return
+            if (_account.value?.id != me.id || status != SessionStatus.SignedIn || (owner != null && owner != me.id)) return
+            planSavedLocked(me)
+        }
+    }
+
+    private fun planSavedLocked(me: Me) {
         setAccount(me)
         show(listOf(if (me.onboardingComplete) Route.Home else Route.Onboarding))
     }
@@ -188,12 +205,13 @@ public class AppModel(
         }
         val session = services.session
         if (session.status() != SessionStatus.SignedIn) {
+            val seen = events()
             val status = try {
                 session.restore()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                cannotGoOn(e, fromOffline)
+                cannotGoOn(e, fromOffline, seen)
                 return@withLock
             }
             if (status == SessionStatus.SignedOut) {
@@ -208,6 +226,7 @@ public class AppModel(
 
     /** `GET /me` for the session that is signed in; leads to the onboarding or the home screen. Holding [settling]. */
     private suspend fun loadAccount(fromOffline: Boolean) {
+        val seen = events()
         val generation = services.session.generation()
         handledGeneration = generation
         val me = try {
@@ -217,14 +236,16 @@ public class AppModel(
         } catch (e: Exception) {
             // A failure after the session ended (a logout, a refused renewal) or changed leaves what that change showed.
             if (!stillThe(generation)) return
-            if (e is IllegalArgumentException) cannotGoOn(unexpectedAnswer(), fromOffline) else cannotGoOn(e, fromOffline)
+            if (e is IllegalArgumentException) cannotGoOn(unexpectedAnswer(), fromOffline, seen) else cannotGoOn(e, fromOffline, seen)
             return
         }
         // A logout or another login came in between: that one decides.
         if (!stillThe(generation)) return
         if (!remember(me.id, generation)) return
+        // Read before the lock; a sign-out after this read raises sessionEvents under the lock, which the check sees.
+        val still = stillThe(generation)
         synchronized(lock) {
-            if (!stillThe(generation)) return
+            if (!still || sessionEvents != seen) return
             _offlineStart.value = null
             offlineFor = null
             setAccount(me)
@@ -258,7 +279,7 @@ public class AppModel(
      * The start cannot go on. Without a connection and with a remembered account: the offline start for it (the same
      * model across the retries of this visit). Otherwise: "cannot start" with the words of the problem.
      */
-    private suspend fun cannotGoOn(error: Throwable, fromOffline: Boolean) {
+    private suspend fun cannotGoOn(error: Throwable, fromOffline: Boolean, seen: Long) {
         val generation = services.session.generation()
         val owner = services.session.userId()
         // Only for the account the session is known to be: after a cold start without a connection there is no access
@@ -270,6 +291,10 @@ public class AppModel(
         // change).
         if (owner != null && remembered == null && services.session.status() == SessionStatus.SignedIn) remember(owner, generation)
         synchronized(lock) {
+            // The session changed while the remembered account was read (a refused renewal, a logout, another login):
+            // what that change showed stands (the login for a signed-out device), never the offline start or
+            // "cannot start" for a device nobody is signed in on.
+            if (sessionEvents != seen) return
             if (remembered == null) {
                 _offlineStart.value = null
                 offlineFor = null
@@ -289,24 +314,35 @@ public class AppModel(
         when (status) {
             SessionStatus.SignedOut -> {
                 val wasSignedIn = synchronized(lock) {
+                    sessionEvents += 1
                     val guest = _route.value == Route.Login || _route.value == Route.Register || _route.value == Route.ForgotPassword
                     if (!guest) toSignedOut()
                     !guest
                 }
                 if (wasSignedIn) scope.launch { forgetLastAccount() }
             }
-            SessionStatus.SignedIn -> scope.launch {
-                settling.withLock {
-                    // Already dealt with (the start's own restore, or a renewal of the same session).
-                    if (services.session.generation() == handledGeneration) return@withLock
-                    if (services.session.status() != SessionStatus.SignedIn) return@withLock
-                    synchronized(lock) { showOnly(Route.Loading) }
-                    loadAccount(fromOffline = false)
-                }
+            SessionStatus.SignedIn -> {
+                synchronized(lock) { sessionEvents += 1 }
+                signedIn()
             }
             SessionStatus.Unknown -> Unit
         }
     }
+
+    /** What a sign-in starts: the account is loaded (not under any lock: this runs on its own). */
+    private fun signedIn() {
+        scope.launch {
+            settling.withLock {
+                // Already dealt with (the start's own restore, or a renewal of the same session).
+                if (services.session.generation() == handledGeneration) return@withLock
+                if (services.session.status() != SessionStatus.SignedIn) return@withLock
+                synchronized(lock) { showOnly(Route.Loading) }
+                loadAccount(fromOffline = false)
+            }
+        }
+    }
+
+    private fun events(): Long = synchronized(lock) { sessionEvents }
 
     private suspend fun readLastAccount(): String? = try {
         device.lastAccount.read()
