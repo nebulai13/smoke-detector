@@ -7,8 +7,7 @@ import SmokeDetectorCore
 /// `invite.ts`, `achievements.ts`, `web/src/screens/FriendsScreen.tsx`, `web/src/screens/friends/*`). The screen of
 /// `Route.friends`. The view makes it when `AppModel.route` is `.friends`, for `app.account` (a new one for every visit
 /// and every account), and calls `open()` once. The tests in `FriendsTests`, `FriendsAuditTests`, `FriendsSeenTests`,
-/// `FriendsNudgeTests` and `InviteLinkTests` say exactly what it must do. NOT BUILT YET: the bodies below are
-/// placeholders.
+/// `FriendsNudgeTests` and `InviteLinkTests` say exactly what it must do.
 ///
 /// Everything goes through `app.services.api(for: accountId)`. Every request about another user names them in its
 /// BODY (`UserReference`), never in its path. Words come from the app (`Phrase`), never from the server.
@@ -89,91 +88,399 @@ public final class FriendsModel {
     /// The action on its way; `nil` when none is.
     public private(set) var working: FriendsWork?
     /// The field "Invite code of a friend". Changing it clears `codeProblem`.
-    public var code = ""
+    public var code = "" {
+        didSet { codeProblem = nil }
+    }
     /// What is wrong with the code (at the field); `nil` otherwise.
     public private(set) var codeProblem: Phrase?
     /// The question asked (an alert); `nil` when none is.
     public private(set) var question: FriendsQuestion?
 
+    /// The number of the newest load (only its answer is shown) and of the changes made since the lists were shown (an
+    /// answer asked before a change does not replace what the change did).
+    @ObservationIgnored private var newestLoad = 0
+    @ObservationIgnored private var changes = 0
+    /// The friends nudged in this visit, and what was said in place of their button.
+    @ObservationIgnored private var nudged: [String: Phrase] = [:]
+
     /// `nil` when no account is loaded (`app.account`): the friends screen is the screen of an account.
     public init?(app: AppModel) {
-        // NOT BUILT YET: `nil` without `app.account`, the account's id otherwise.
+        guard let account = app.account else {
+            return nil
+        }
         self.app = app
-        accountId = ""
+        accountId = account.id
     }
 
     // MARK: - What the view shows
 
     /// An action is on its way: every other is disabled (questions too).
     public var isBusy: Bool {
-        false // NOT BUILT YET
+        working != nil
     }
 
     /// The words of `question`: its title, its text, the safe answer and the one that acts.
     public var questionWords: QuestionWords? {
-        nil // NOT BUILT YET
+        switch question {
+        case let .remove(_, name):
+            return QuestionWords(
+                title: Phrase(.friendsRemoveQuestion, .text(name)),
+                text: Phrase(.friendsRemoveText, .text(name)),
+                keep: Phrase(.friendsRemoveKeep, .text(name)),
+                act: Phrase(.friendsRemove)
+            )
+        case let .block(_, name):
+            return QuestionWords(
+                title: Phrase(.friendsBlockQuestion, .text(name)),
+                text: Phrase(.friendsBlockText, .text(name), .text(name)),
+                keep: Phrase(.friendsBlockKeep),
+                act: Phrase(.friendsBlock)
+            )
+        case .renewCode:
+            return QuestionWords(title: Phrase(.friendsRenewQuestion), text: Phrase(.friendsRenewText), keep: Phrase(.friendsRenewKeep), act: Phrase(.friendsRenew))
+        case nil:
+            return nil
+        }
     }
 
     // MARK: - Actions
 
     public func open() async {
-        // NOT BUILT YET
+        await load()
+        // The invite link the app was opened with, once.
+        guard let held = app.takeInvite() else {
+            return
+        }
+        guard let invited = held.code else {
+            message = Phrase(.friendsLinkBroken)
+            return
+        }
+        code = invited
+        await send()
     }
 
     /// "Try again" after the lists could not be loaded.
     public func tryAgain() async {
-        // NOT BUILT YET
+        await load()
     }
 
     public func accept(userId: String) async {
-        // NOT BUILT YET
+        guard begin(.accept(userId: userId)) else {
+            return
+        }
+        defer { working = nil }
+        do {
+            let added = try await api.send(Endpoint(.post, "/friends/requests/accept", body: UserReference(userId: userId), as: Friend.self))
+            change {
+                incoming.removeAll { $0.userId == userId }
+                friends.removeAll { $0.userId == userId }
+                friends.append(card(of: added))
+                friends.sort { $0.name.compare($1.name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedAscending }
+            }
+            status = Phrase(.friendsNowFriends, .text(added.user.displayName))
+        } catch {
+            await refused(error, about: userId)
+        }
     }
 
     public func decline(userId: String) async {
-        // NOT BUILT YET
+        await simple("/friends/requests/decline", .decline(userId: userId), userId: userId, done: .friendsDeclined) {
+            $0.incoming.removeAll { $0.userId == userId }
+        }
     }
 
     /// "Take back" an own request.
     public func withdraw(userId: String) async {
-        // NOT BUILT YET
+        await simple("/friends/requests/withdraw", .withdraw(userId: userId), userId: userId, done: .friendsWithdrawn) {
+            $0.outgoing.removeAll { $0.userId == userId }
+        }
     }
 
     public func unblock(userId: String) async {
-        // NOT BUILT YET
+        await simple("/friends/unblock", .unblock(userId: userId), userId: userId, done: .friendsUnblocked) {
+            $0.blocked.removeAll { $0.userId == userId }
+        }
     }
 
     public func nudge(userId: String) async {
-        // NOT BUILT YET
+        guard begin(.nudge(userId: userId)) else {
+            return
+        }
+        defer { working = nil }
+        let name = nameOf(userId)
+        do {
+            _ = try await api.send(Endpoint(.post, "/friends/nudge", body: UserReference(userId: userId), as: NoContent.self))
+            // That it was sent, never that it arrived (the server does not say, on purpose).
+            setNudgeNote(Phrase(.friendsNudged, .text(name), .text(name)), of: userId)
+        } catch let problem as APIProblem where problem.type == "already_nudged" {
+            setNudgeNote(Phrase(.friendsAlreadyNudged, .text(name)), of: userId)
+        } catch let problem as APIProblem where problem.status == 429 {
+            // The daily limit of reactions and nudges, not a wait in minutes. The nudge stays offered.
+            message = Phrase(.socialLimit)
+        } catch {
+            await refused(error, about: userId)
+        }
     }
 
     /// "Remove <name>": asks first.
     public func askToRemove(userId: String) {
-        // NOT BUILT YET
+        guard !isBusy, let friend = friends.first(where: { $0.userId == userId }) else {
+            return
+        }
+        question = .remove(userId: userId, name: friend.name)
     }
 
     /// "Block <name>" (a friend, or somebody with a request in either direction): asks first.
     public func askToBlock(userId: String) {
-        // NOT BUILT YET
+        guard !isBusy else {
+            return
+        }
+        let name = friends.first { $0.userId == userId }?.name
+            ?? incoming.first { $0.userId == userId }?.name
+            ?? outgoing.first { $0.userId == userId }?.name
+        guard let name else {
+            return
+        }
+        question = .block(userId: userId, name: name)
     }
 
     /// "Get a new code": asks first.
     public func askForNewCode() {
-        // NOT BUILT YET
+        guard !isBusy else {
+            return
+        }
+        question = .renewCode
     }
 
     /// The safe answer to `question` ("Keep Bob", "Do not block", "Keep the code"), also when it is dismissed.
     public func keep() {
-        // NOT BUILT YET
+        question = nil
     }
 
     /// The answer that acts ("Remove", "Block", "Get a new code").
     public func confirm() async {
-        // NOT BUILT YET
+        guard let asked = question else {
+            return
+        }
+        question = nil
+        switch asked {
+        case let .remove(userId, _):
+            await simple("/friends/remove", .remove(userId: userId), userId: userId, done: .friendsRemoved) {
+                $0.friends.removeAll { $0.userId == userId }
+            }
+        case let .block(userId, name):
+            guard begin(.block(userId: userId)) else {
+                return
+            }
+            defer { working = nil }
+            do {
+                _ = try await api.send(Endpoint(.post, "/friends/block", body: UserReference(userId: userId), as: NoContent.self))
+                change {
+                    friends.removeAll { $0.userId == userId }
+                    incoming.removeAll { $0.userId == userId }
+                    outgoing.removeAll { $0.userId == userId }
+                }
+                status = Phrase(.friendsBlocked, .text(name))
+                // The list of blocks is the server's.
+                await load(asWork: false)
+            } catch {
+                await refused(error, about: userId)
+            }
+        case .renewCode:
+            guard begin(.renew) else {
+                return
+            }
+            defer { working = nil }
+            do {
+                let renewed = try await api.send(Endpoint(.post, "/me/invite", as: Invite.self))
+                change { invite = renewed }
+                status = Phrase(.friendsRenewed)
+            } catch {
+                await refused(error, about: nil)
+            }
+        }
     }
 
     /// "Send the request" with `code`.
     public func send() async {
-        // NOT BUILT YET
+        guard !isBusy else {
+            return
+        }
+        let normalized = InviteCode.normalize(code)
+        if let problem = InviteCode.check(normalized) {
+            message = nil
+            status = nil
+            codeProblem = Self.words(of: problem)
+            return
+        }
+        guard begin(.send) else {
+            return
+        }
+        defer { working = nil }
+        do {
+            let sent = try await api.send(Endpoint(.post, "/friends/requests", body: InviteCodeRequest(code: normalized), as: FriendRequestSent.self))
+            let name = sent.user.displayName
+            status = sent.status == "accepted" ? Phrase(.friendsNowFriends, .text(name)) : Phrase(.friendsRequestSent, .text(name), .text(name))
+            code = ""
+            await load(asWork: false)
+        } catch let problem as APIProblem where problem.status == 422 && (problem.errors ?? []).contains(where: { $0.field == "code" }) {
+            codeProblem = Phrase(.friendsCodeFormat)
+        } catch {
+            await refused(error, about: nil)
+        }
+    }
+
+    // MARK: - Inside
+
+    private var api: API {
+        app.services.api(for: accountId)
+    }
+
+    /// Starts an action when none is on its way; a new action clears what the last one said.
+    private func begin(_ work: FriendsWork) -> Bool {
+        guard working == nil else {
+            return false
+        }
+        working = work
+        message = nil
+        status = nil
+        return true
+    }
+
+    /// A change of the lists after an answer that says what changed.
+    private func change(_ body: () -> Void) {
+        if isLoaded {
+            changes += 1
+        }
+        body()
+    }
+
+    /// A request about one user that answers 204, and what it changes.
+    private func simple(_ path: String, _ work: FriendsWork, userId: String, done: TextKey, _ apply: (FriendsModel) -> Void) async {
+        guard begin(work) else {
+            return
+        }
+        defer { working = nil }
+        let name = nameOf(userId)
+        do {
+            _ = try await api.send(Endpoint(.post, path, body: UserReference(userId: userId), as: NoContent.self))
+            change { apply(self) }
+            status = Phrase(done, .text(name))
+        } catch {
+            await refused(error, about: userId)
+        }
+    }
+
+    /// Loads all three lists together; only the newest load is shown, and not when the lists changed meanwhile.
+    private func load(asWork: Bool = true) async {
+        newestLoad += 1
+        let number = newestLoad
+        let changesBefore = changes
+        let started = asWork && working == nil
+        if started {
+            working = .load
+        }
+        defer {
+            if started, working == .load {
+                working = nil
+            }
+        }
+        let api = self.api
+        do {
+            async let overview = api.send(Endpoint(.get, "/friends", as: FriendOverview.self))
+            async let own = api.send(Endpoint(.get, "/me/invite", as: Invite.self))
+            async let blocks = api.send(Endpoint(.get, "/friends/blocked", as: BlockedUserList.self))
+            let (lists, invited, blockedList) = try await (overview, own, blocks)
+            guard number == newestLoad else {
+                return
+            }
+            loadProblem = nil
+            guard changesBefore == changes else {
+                return
+            }
+            // Turned into what the screen shows at once: nothing else of another user is kept.
+            incoming = lists.incoming.map { PersonRow(userId: $0.user.userId, name: $0.user.displayName, line: Phrase(.friendsIncoming, .text($0.user.displayName))) }
+            friends = lists.friends.map(card(of:))
+            outgoing = lists.outgoing.map { PersonRow(userId: $0.user.userId, name: $0.user.displayName, line: Phrase(.friendsOutgoing, .text($0.user.displayName))) }
+            blocked = blockedList.blocked.map { PersonRow(userId: $0.user.userId, name: $0.user.displayName, line: nil) }
+            invite = invited
+            isLoaded = true
+        } catch {
+            guard number == newestLoad else {
+                return
+            }
+            if !isLoaded {
+                loadProblem = Problems.explain(error).message ?? Phrase(.problemUnexpected)
+            }
+        }
+    }
+
+    /// The card of a friend: what it shows and nothing more.
+    private func card(of friend: Friend) -> FriendCard {
+        let badges = BadgeKey.allCases.filter { friend.badges.contains($0.rawValue) }
+        let milestones = HealthMilestoneKey.allCases.filter { friend.healthMilestones.contains($0.rawValue) }
+        return FriendCard(
+            userId: friend.user.userId,
+            name: friend.user.displayName,
+            level: Phrase(.friendsLevel, .number(friend.level)),
+            xp: Phrase(.friendsXp, .number(friend.xp)),
+            checkInStreak: Phrase(.friendsCheckInStreak, .number(friend.checkInStreak.current)),
+            underLimitStreak: Phrase(.friendsUnderLimitStreak, .number(friend.underLimitStreak.current)),
+            badgeCount: Phrase(.friendsBadges, .number(badges.count)),
+            badges: badges,
+            milestones: milestones,
+            nudgeNote: nudged[friend.user.userId]
+        )
+    }
+
+    private func setNudgeNote(_ note: Phrase, of userId: String) {
+        nudged[userId] = note
+        if let index = friends.firstIndex(where: { $0.userId == userId }) {
+            friends[index].nudgeNote = note
+        }
+    }
+
+    /// The name of somebody in one of the lists.
+    private func nameOf(_ userId: String) -> String {
+        friends.first { $0.userId == userId }?.name
+            ?? incoming.first { $0.userId == userId }?.name
+            ?? outgoing.first { $0.userId == userId }?.name
+            ?? blocked.first { $0.userId == userId }?.name
+            ?? ""
+    }
+
+    /// A refusal in the words of the app; the refusals that say the lists are out of date load them again.
+    private func refused(_ error: any Error, about userId: String?) async {
+        let name = userId.map(nameOf) ?? ""
+        switch (error as? APIProblem)?.type {
+        case "invite_not_found":
+            message = Phrase(.friendsProblemInviteNotFound)
+        case "own_invite":
+            message = Phrase(.friendsProblemOwnInvite)
+        case "already_friends":
+            message = Phrase(.friendsProblemAlreadyFriends)
+        case "friend_limit_reached":
+            message = Phrase(.friendsProblemLimit)
+        case "friend_not_found":
+            message = Phrase(.friendsProblemFriendGone, .text(name))
+            await load(asWork: false)
+        case "friend_request_not_found":
+            message = Phrase(.friendsProblemRequestGone)
+            await load(asWork: false)
+        case "block_not_found":
+            message = Phrase(.friendsProblemBlockGone, .text(name))
+            await load(asWork: false)
+        default:
+            message = Problems.explain(error).message ?? Phrase(.problemUnexpected)
+        }
+    }
+
+    private static func words(of problem: InviteCode.Problem) -> Phrase {
+        switch problem {
+        case .required: Phrase(.friendsCodeRequired)
+        case .format: Phrase(.friendsCodeFormat)
+        case .ambiguous: Phrase(.friendsCodeAmbiguous)
+        }
     }
 }
 
@@ -285,35 +592,69 @@ public enum InviteCode {
         case ambiguous
     }
 
+    /// The characters a code is made of.
+    private static let alphabet = Set("23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
+
     /// Without the spaces a chat program adds and the dashes a careful friend puts in (anywhere, of any kind), in
     /// capitals.
     public static func normalize(_ typed: String) -> String {
-        typed // NOT BUILT YET
+        var kept = String.UnicodeScalarView()
+        for scalar in typed.unicodeScalars {
+            let isDash = scalar.properties.generalCategory == .dashPunctuation || scalar == "\u{2212}"
+            if isDash || scalar.properties.isWhitespace {
+                continue
+            }
+            kept.append(scalar)
+        }
+        return String(kept).uppercased()
     }
 
     /// `nil` when the code can be sent.
     public static func check(_ code: String) -> Problem? {
-        nil // NOT BUILT YET
+        if code.isEmpty {
+            return .required
+        }
+        let lettersAndDigits = code.unicodeScalars.allSatisfy { ("A"..."Z").contains($0) || ("0"..."9").contains($0) }
+        guard code.unicodeScalars.count == 10, lettersAndDigits else {
+            return .format
+        }
+        return code.allSatisfy(alphabet.contains) ? nil : .ambiguous
     }
 
-    /// The code of an invite link (`https://<app>/invite#K7M2QX9RTB`): `.some(code)` for a link to `/invite` whose
-    /// fragment is a code that can be sent, `.some(nil)` for a link to `/invite` without one (broken), `nil` for a link
-    /// that is no invite link.
+    /// The code of an invite link (`https://<app>/invite#K7M2QX9RTB`, or the app's own scheme
+    /// `smokedetector://invite#K7M2QX9RTB`): `.some(code)` for a link to `/invite` whose fragment is a code that can be
+    /// sent, `.some(nil)` for a link to `/invite` without one (broken), `nil` for a link that is no invite link.
     public static func code(ofLink url: URL) -> String?? {
-        nil // NOT BUILT YET
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let path = components?.path ?? ""
+        let isInvite: Bool
+        switch components?.scheme?.lowercased() {
+        case "https":
+            isInvite = path == "/invite" || path == "/invite/"
+        case "smokedetector":
+            isInvite = components?.host?.lowercased() == "invite" && (path.isEmpty || path == "/")
+        default:
+            isInvite = false
+        }
+        guard isInvite else {
+            return nil
+        }
+        let fragment = (components?.fragment ?? "").removingPercentEncoding ?? ""
+        let code = normalize(fragment)
+        return .some(check(code) == nil ? code : nil)
     }
 }
 
 extension BadgeKey {
     /// `badges.name.<key>`.
     public var nameKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        TextKey(rawValue: "badges.name.\(rawValue)") ?? .commonLoading
     }
 }
 
 extension HealthMilestoneKey {
     /// `milestones.time.<key>`: the time alone ("2 weeks"), nothing about the body (LEG-04).
     public var timeKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        TextKey(rawValue: "milestones.time.\(rawValue)") ?? .commonLoading
     }
 }

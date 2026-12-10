@@ -38,11 +38,11 @@ public enum LocalDate {
         }
     }
 
-    private static let englishMonths = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
-    private static let germanMonths = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
+    static let englishMonths = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    static let germanMonths = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
 
     /// Year, month and day of `YYYY-MM-DD` (ASCII digits, a month 1 to 12, a day 1 to 31), `nil` otherwise.
-    private static func parts(_ date: String) -> (Int, Int, Int)? {
+    static func parts(_ date: String) -> (Int, Int, Int)? {
         let scalars = Array(date.unicodeScalars)
         guard scalars.count == 10, scalars[4] == "-", scalars[7] == "-" else {
             return nil
@@ -66,7 +66,7 @@ public enum LocalDate {
     }
 
     /// Howard Hinnant's `days_from_civil`: days since 1970-01-01.
-    private static func daysFromCivil(_ year: Int, _ month: Int, _ day: Int) -> Int {
+    static func daysFromCivil(_ year: Int, _ month: Int, _ day: Int) -> Int {
         let y = month <= 2 ? year - 1 : year
         let era = (y >= 0 ? y : y - 399) / 400
         let yearOfEra = y - era * 400
@@ -76,7 +76,7 @@ public enum LocalDate {
     }
 
     /// Howard Hinnant's `civil_from_days`.
-    private static func civil(fromDays days: Int) -> (Int, Int, Int) {
+    static func civil(fromDays days: Int) -> (Int, Int, Int) {
         let shifted = days + 719_468
         let era = (shifted >= 0 ? shifted : shifted - 146_096) / 146_097
         let dayOfEra = shifted - era * 146_097
@@ -88,7 +88,7 @@ public enum LocalDate {
         return (yearOfEra + era * 400 + (month <= 2 ? 1 : 0), month, day)
     }
 
-    private static func padded(_ value: Int, _ width: Int) -> String {
+    static func padded(_ value: Int, _ width: Int) -> String {
         let digits = String(value)
         return String(repeating: "0", count: max(0, width - digits.count)) + digits
     }

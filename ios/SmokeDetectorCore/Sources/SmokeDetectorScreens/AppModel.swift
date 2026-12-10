@@ -143,7 +143,12 @@ public final class AppModel {
             route = Route.forGuests.contains(asked) ? asked : .login
             return
         }
-        route = account.onboardingComplete ? .home : .onboarding
+        guard account.onboardingComplete else {
+            route = .onboarding
+            return
+        }
+        // With a plan: the screens of the main menu; anything of a guest or the onboarding is the home screen.
+        route = Route.mainMenu.contains(asked) ? asked : .home
     }
 
     public func logOut() async {
@@ -178,7 +183,7 @@ public final class AppModel {
         }
         account = me
         lastAccount.remember(me.id)
-        route = me.onboardingComplete ? .home : .onboarding
+        route = homeOf(me)
     }
 
     // MARK: - Inside
@@ -252,7 +257,7 @@ public final class AppModel {
         account = me
         problem = nil
         offlineNotice = nil
-        route = me.onboardingComplete ? .home : .onboarding
+        route = homeOf(me)
         if me.onboardingComplete {
             sendWaitingLogs(of: me.id)
         }
@@ -302,7 +307,7 @@ public final class AppModel {
         }
     }
 
-    // MARK: - slice 3: the invite link (NOT BUILT YET)
+    // MARK: - slice 3: the invite link
     //
     // An invite link (`https://<app>/invite#<code>`, FR-FRND-01; HLD §6.2 "The invite link") opens the app; the app
     // target hands it over (`onOpenURL`, a universal link's `NSUserActivity`): that is the app's job and a hand check.
@@ -317,16 +322,34 @@ public final class AppModel {
 
     /// A link the app was opened with.
     public func openLink(_ url: URL) {
-        // NOT BUILT YET
+        guard let code = InviteCode.code(ofLink: url) else {
+            // No invite link: nothing changes.
+            return
+        }
+        heldInvite = HeldInvite(code: code)
+        // Signed in with a plan: to the friends screen at once (otherwise the gate leads there once it can).
+        if let account, account.onboardingComplete {
+            route = .friends
+        }
     }
 
     /// Hands the waiting invite to the friends screen, once: a second call gets `nil`.
     public func takeInvite() -> HeldInvite? {
-        nil // NOT BUILT YET
+        defer { heldInvite = nil }
+        return heldInvite
     }
 
     /// At the login while an invite link waits: `login.invite`; `nil` otherwise.
     public var loginNotice: Phrase? {
-        nil // NOT BUILT YET
+        heldInvite != nil && account == nil ? Phrase(.loginInvite) : nil
+    }
+
+    /// Where an account opens: the onboarding without a plan; with one the friends screen while an invite link waits,
+    /// the home screen otherwise.
+    private func homeOf(_ me: Me) -> Route {
+        guard me.onboardingComplete else {
+            return .onboarding
+        }
+        return heldInvite != nil ? .friends : .home
     }
 }
