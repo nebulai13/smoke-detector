@@ -1,0 +1,154 @@
+# Smoke Detector — Android client
+
+Step 10 of the build plan (`docs/HLD.md` §10), first part: the core without screens (`docs/HLD.md` §6.4). **In
+progress:** the tests of the core are written and fail on purpose (every function of the core is still
+`TODO("not built yet")`); the code that makes them pass comes next.
+
+## Modules
+
+| Module | What it is |
+|---|---|
+| `:core` | Plain Kotlin/JVM, no Android classes: API access (`api/`), session and token storage interfaces (`session/`), logbook, its store and the auto sync (`logging/`), `Services.kt`. Tests in `core/src/test` (JUnit 5, MockWebServer, kotlinx-coroutines-test). |
+| `:app` | The Android app (Jetpack Compose, minSdk 26, application id `org.smokedetector.app`). For now one placeholder screen. |
+
+```
+android/
+├── core/src/main/kotlin/org/smokedetector/core/
+│   ├── api/        Api.kt (Api, createApi), Errors.kt (ApiError: ApiProblem, NetworkError, WrongAccountError)
+│   ├── session/    Session.kt (Session, createSession, userIdOfToken), DeviceStorage.kt (TokenStore, DeviceFlags, CoreLogger)
+│   ├── logging/    Logbook.kt, LogbookStore.kt (+ InMemoryLogbookStore), Model.kt, AutoSync.kt
+│   └── Services.kt (createServices: session, api, apiFor(userId))
+├── core/src/test/kotlin/org/smokedetector/core/
+│   ├── testing/    FakeServer.kt (MockWebServer with handlers per route), Support.kt (fakes, helpers)
+│   ├── api/ApiTest.kt, session/SessionTest.kt, logging/LogbookTest.kt, logging/AutoSyncTest.kt, AccountGuardTest.kt
+└── app/            MainActivity.kt, strings.xml (en, de)
+```
+
+## Toolchain (what builds on the development machine)
+
+| | Version |
+|---|---|
+| JDK | 17 (`/home/qw13/.jdks/jdk-17.0.21.1+2`; `/usr/bin/java` has no compiler) |
+| Gradle | 9.9.3 (wrapper, checksum pinned in `gradle/wrapper/gradle-wrapper.properties`) |
+| Android Gradle Plugin | 9.5.3 (Kotlin support built in) |
+| Kotlin | 2.5.0 (JVM plugin for `:core`, Compose compiler plugin for `:app`) |
+| Android SDK | platform `android-36.1` (`compileSdk = release(36) { minorApiLevel = 1 }`), build-tools 36.1.0, targetSdk 36, minSdk 26 |
+| Compose | BOM 2026.06.01 (Compose UI 1.11.4, Material 3 1.4.0), activity-compose 1.12.4 |
+| Libraries of `:core` | kotlinx-coroutines 1.11.0, kotlinx-serialization-json 1.13.0, OkHttp 4.12.0 |
+| Tests | JUnit 6.1.3 (Jupiter), MockWebServer 4.12.0, kotlinx-coroutines-test 1.11.0 |
+
+Compose stays below the newest: Compose 1.12 and later (BOM 2026.08.00 and later) and androidx.core 1.19 need
+`compileSdk` 37, and only `android-36.1` is installed here (there is no `sdkmanager` on the machine to add a platform).
+Moving to platform 37 later means: install it, set `compileSdk` 37, then raise the BOM.
+
+OkHttp stays on 4.12: its MockWebServer has the API the tests use, and a 4.x MockWebServer must not be mixed with
+OkHttp 5. All versions are in `gradle/libs.versions.toml`.
+
+## Build and test
+
+Once per checkout, tell Gradle where the SDK is (`local.properties` is git-ignored):
+
+```sh
+cd android
+echo "sdk.dir=/home/qw13/Android/Sdk" > local.properties
+```
+
+Then, with JDK 17:
+
+```sh
+export JAVA_HOME=/home/qw13/.jdks/jdk-17.0.21.1+2
+./gradlew :core:test          # the tests of the core, on the JVM
+./gradlew :app:assembleDebug  # app/build/outputs/apk/debug/app-debug.apk
+```
+
+For the shared development machine every Gradle command goes through a lock, so that builds of different agents take
+turns, and the Gradle processes are stopped afterwards:
+
+```sh
+flock "$LOCK" ./gradlew :core:test && ./gradlew --stop
+```
+
+### Memory
+
+`gradle.properties` keeps the build small on purpose, because the development machine is shared and short of memory:
+Gradle gets at most 1.5 GB of heap (`-Xmx1536m`, metaspace 512 MB), no daemon is left running, at most 2 workers,
+and the Kotlin compiler runs inside the Gradle process (no separate Kotlin daemon). Both `:core:test` and
+`:app:assembleDebug` build with these limits. On a machine with memory to spare, raise them in your own
+`~/.gradle/gradle.properties`.
+
+`:core:test` prints every test with its result. Right now every test fails with `kotlin.NotImplementedError` (the
+build itself is green up to the test task).
+
+## The tests, ported from the web core
+
+Each web test has one Kotlin test, in the same order, with the same requirement id and meaning in its name (Kotlin
+test names cannot contain `:`, so `NFR-05: …` became `NFR-05 …`). The fake server answers as `api/openapi.yaml`
+says; a request no test expects fails the test (as with MSW's `onUnhandledRequest: 'error'`). Tests that talk to the
+fake server run in real time (`runBlocking`), not on `runTest`'s virtual clock, so a time limit in the code under test
+cannot fire early.
+
+| Web test file | Kotlin test file | Web tests | Ported as is | Adapted | Dropped | New |
+|---|---|---|---|---|---|---|
+| `web/src/core/api/api.test.ts` | `core/.../api/ApiTest.kt` | 18 | 17 | 1 | 0 | 0 |
+| `web/src/core/session/session.test.ts` | `core/.../session/SessionTest.kt` | 27 | 12 | 14 | 1 | 6 |
+| `web/src/core/logging/logbook.test.ts` | `core/.../logging/LogbookTest.kt` | 24 | 20 | 4 | 0 | 1 |
+| `web/src/core/logging/autosync.test.ts` | `core/.../logging/AutoSyncTest.kt` | 3 | 2 | 1 | 0 | 0 |
+| `web/src/app/account-guard.test.ts` | `core/.../AccountGuardTest.kt` | 8 (one with 9 cases) | 7 | 1 | 0 | 0 |
+
+"Ported as is" may still add a check of the refresh token store. "Adapted" means the meaning is the same but what is checked is the native counterpart. In detail:
+
+**`ApiTest.kt`**
+
+- *NFR-05: sends cookies and the token to the app's own origin only* → `NFR-05 sends the token to the API only and
+  keeps no cookies`: a native app has no origin and no cookies. Checks that a cookie the server sets is never sent
+  back, and that the token does not reach another host when an answer redirects there.
+- *NFR-05: an expired access token is renewed once…* and *…cannot be renewed…*: additionally check that the renewal
+  presents the stored refresh token in the body and that the refresh token store is updated (or emptied).
+
+**`SessionTest.kt`** (cookies become the `TokenStore` and request bodies; `localStorage` becomes `DeviceFlags`)
+
+- *restores the session from the refresh cookie* → `…from the stored refresh token`: the request body is
+  `{"refreshToken": …}`, the refresh token of the answer replaces the stored one.
+- *without a valid refresh cookie* → `…stored refresh token`: also removes it.
+- *FR-ACC-04: logs in with the refresh token as a cookie…* → `…in the body, keeps it in the token store…`:
+  `refreshIn: "body"`; only the refresh token is written to the device.
+- *a device label that was not given is not sent*, *confirming the e-mail address…*, *a confirmation takes the place of
+  a logout…*: `refreshIn: "body"` instead of `"cookie"`; the token store is checked instead of `localStorage`.
+- *FR-ACC-05: logging out tells the server…*: the web test checks that the browser handled cookies; here the logout
+  body carries the refresh token and the store is empty afterwards.
+- *a logout that could not reach the server is delivered at the next start*: every delivery carries the stored refresh
+  token. Changed: after it was delivered, the last start asks **nothing** (no token is left on the device); the web
+  start asks the server, because only the server knows whether its cookie is still good. "Nothing remembered was a
+  token" becomes "only the refresh token was kept (to deliver the logout), never the access token".
+- *a logout that reached the server leaves nothing to deliver*: changed the same way: the next start sends nothing.
+- *a new login takes the place of an owed logout*: the next start refreshes with the new login's refresh token.
+- *a logout the server answered with a failure is still owed*: each try presents the refresh token.
+- *end()* tests: `end` also removes the refresh token; a late refresh answer's refresh token is not stored. *after end()
+  the next start asks the server as usual* → `after end the next start owes no logout and asks nothing` (no token left).
+- Dropped: *FR-ACC-05: a logout in one tab that is still owed signs the other tabs out too*. No tabs on Android.
+- New (NFR-06): `without a stored refresh token the app starts signed out and asks nothing`; `a rotated refresh token
+  replaces the old one, and the next refresh presents the new one`; `a refused renewal removes the refresh token`;
+  `a renewal the server could not answer keeps the refresh token and the session`; `a login answer without a refresh
+  token is no session`; `no token and no password is ever logged` (a recording `CoreLogger`, `toString()` and the
+  exception messages).
+
+**`LogbookTest.kt`** (IndexedDB becomes `InMemoryLogbookStore`)
+
+- *what is pending survives a restart of the app*: a new logbook over the same store object (Room makes it durable
+  later).
+- *a log the server could never take is refused when it is made*: `IllegalArgumentException` instead of `RangeError`.
+  The cases "invalid date (NaN)" and "count 1.5" cannot be expressed with `Instant` and `Int` and are left out; the
+  year 0 and a count of -1 and a correction with a count of 51 are added.
+- *two tabs take turns* → `two logbooks over one store take turns`: the app in front and a background worker.
+- *every user has a logbook of their own*: `logbookStoreName(userId)` instead of `logbookDatabaseName`.
+- New: `FR-LOG-02 ids are UUIDv7 made on the device`.
+
+**`AutoSyncTest.kt`**
+
+- *syncs when it starts, when the connection comes back and when the app comes to the front*: the part "the page
+  going to the background syncs nothing" is left out: the app reports only "came to the front" (`SyncTriggers`).
+
+**`AccountGuardTest.kt`**
+
+- *a token that becomes somebody else's while a request is renewed*: same check; on a phone the cause is another
+  account signing in on the device, not another tab. The 9 cases of `it.each` are one `@ParameterizedTest`.
