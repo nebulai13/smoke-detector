@@ -37,7 +37,12 @@ public data class LoginState(
     val resent: Boolean = false,
     val busy: Boolean = false,
     val resending: Boolean = false,
-)
+) {
+    /** Without the password and the address (NFR-06): a state that is printed (a log, a crash report) tells neither. */
+    override fun toString(): String =
+        "LoginState(emailError=$emailError, passwordError=$passwordError, message=$message, offerReset=$offerReset, " +
+            "offerResend=$offerResend, resent=$resent, busy=$busy, resending=$resending)"
+}
 
 /**
  * Login (FR-ACC-03, FR-ACC-04; HLD §6.2; the web's `LoginScreen.tsx`).
@@ -92,8 +97,11 @@ public class LoginModel(
                 }
                 _state.update { it.copy(busy = true, message = null, offerReset = false, resent = false) }
                 // The password exactly as typed: nothing is trimmed.
-                request(::failed) { services.session.logIn(LogInRequest(typed.email.trim(), typed.password)) }
-                // Signed in: the app model follows the session and leads on.
+                request(::failed) {
+                    services.session.logIn(LogInRequest(typed.email.trim(), typed.password))
+                    // Signed in: the password is not kept a moment longer; the app model follows the session and leads on.
+                    _state.update { it.copy(password = "") }
+                }
             } finally {
                 _state.update { it.copy(busy = false) }
                 sending.set(false)
@@ -138,8 +146,12 @@ public class LoginModel(
         }
         val explained = explain(error, setOf("email", "password"))
         val refused = error is ApiProblem && error.type == "invalid_credentials"
+        // A password the server refused must be typed again: it is emptied. One that can simply be sent again (no
+        // connection, a server that is down, too many tries) is kept.
+        val typeAgain = refused || explained.fields.containsKey("password")
         _state.update {
             it.copy(
+                password = if (typeAgain) "" else it.password,
                 message = explained.message,
                 emailError = explained.fields["email"] ?: it.emailError,
                 passwordError = explained.fields["password"] ?: it.passwordError,

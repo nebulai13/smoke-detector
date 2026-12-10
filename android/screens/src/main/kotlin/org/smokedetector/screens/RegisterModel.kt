@@ -69,7 +69,10 @@ public data class InboxState(
     val resent: Boolean = false,
     val message: Text? = null,
     val busy: Boolean = false,
-)
+) {
+    /** Without the address and its words ([sentTo] names it) (NFR-06). */
+    override fun toString(): String = "InboxState(nothingArrivedOpen=$nothingArrivedOpen, resent=$resent, message=$message, busy=$busy)"
+}
 
 /**
  * The registration's state.
@@ -92,7 +95,12 @@ public data class RegisterState(
     val message: Text? = null,
     val busy: Boolean = false,
     val inbox: InboxState? = null,
-)
+) {
+    /** Without the password, the address and the name (NFR-06). */
+    override fun toString(): String =
+        "RegisterState(versions=$versions, consents=$consents, displayNameError=$displayNameError, emailError=$emailError, " +
+            "passwordError=$passwordError, missingConsents=$missingConsents, message=$message, busy=$busy, inbox=$inbox)"
+}
 
 /**
  * Registration (FR-ACC-01, FR-ACC-02, FR-ACC-03, LEG-03; HLD §6.2; the web's `RegisterScreen.tsx`).
@@ -168,6 +176,9 @@ public class RegisterModel(
         return scope.launch {
             try {
                 val typed = _state.value
+                // Only to the texts in force that this build shows (LEG-03): while they are asked for, out of date or
+                // unreadable, nothing is sent and nothing changes.
+                if (typed.versions != ConsentVersions.Ready) return@launch
                 if (!checked(typed)) return@launch
                 _state.update { it.copy(busy = true, message = null) }
                 val email = typed.email.trim()
@@ -190,7 +201,7 @@ public class RegisterModel(
                 }
                 request(::failed) {
                     services.api.post("/auth/register", body)
-                    _state.update { it.copy(inbox = InboxState(email = email, sentTo = words(StringKey.InboxSentTo, email))) }
+                    _state.update { it.copy(password = "", inbox = InboxState(email = email, sentTo = words(StringKey.InboxSentTo, email))) }
                 }
             } finally {
                 _state.update { it.copy(busy = false) }
@@ -258,8 +269,11 @@ public class RegisterModel(
             return
         }
         val explained = explain(error, setOf("displayName", "email", "password"))
+        // A password the server refused must be typed again; one that can simply be sent again is kept.
+        val typeAgain = explained.fields.containsKey("password")
         _state.update {
             it.copy(
+                password = if (typeAgain) "" else it.password,
                 message = explained.message,
                 displayNameError = explained.fields["displayName"] ?: it.displayNameError,
                 emailError = explained.fields["email"] ?: it.emailError,
