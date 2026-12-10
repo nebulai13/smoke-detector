@@ -255,6 +255,8 @@ final class DashboardThirdAuditTests: XCTestCase {
         await gate.open()
         await opening.value
         XCTAssertEqual(model.today?.date, TODAY)
+        // Added by the final audit (G7c): the count is the server's today, without the log of yesterday on top.
+        XCTAssertEqual(model.count, countOf(3, 5))
     }
 
     // MARK: B9 (the Android audit)

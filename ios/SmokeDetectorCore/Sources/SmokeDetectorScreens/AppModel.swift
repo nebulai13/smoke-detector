@@ -427,6 +427,26 @@ public final class AppModel {
     /// Where problems of the device's storage are reported (the app's `Logger`); `nil`: nowhere.
     @ObservationIgnored public var storageReporter: (any StorageReporter)? = nil
 
+    // The final audit (NOT BUILT YET; the tests in `FinalAuditTests` say it exactly):
+    // - G1: when the account's logbook cannot be opened at a logout or after an account deletion (a file that cannot
+    //   be READ), its files are deleted all the same through `eraseLogbookFiles`; `.eraseFailed` is reported only when
+    //   that throws too (the files are still there).
+    // - G2: a session that ends by itself (a refused renewal) ends this device's registration of that account
+    //   (`unregister()`, the owner forgotten); its logbook is KEPT (what waits goes out at the next sign-in).
+    // - G3: a registration on its way (`DeviceNotificationsModel.turnOn()`) never outlives a logout: nothing is sent
+    //   and no owner written for the account that left, and a later account's registration is not ended by it.
+    // - G4: at the start, a registration of another account or of nobody is ended also for an account without a plan;
+    //   one of this account whose permission was taken back in the system's settings is ended and the device removed
+    //   from the server (`POST /devices/remove`).
+    // - G5: the settings say "on" only when this run's registration really succeeded; otherwise
+    //   `settings.device.notRegistered`.
+    // - G6: a tapped notification while the session is not known yet is kept and opened once the account is loaded
+    //   (dropped when it turns out signed out: the login); at the offline start it changes nothing.
+
+    /// Deletes the logbook files of an account without opening them (G1); the app sets it to
+    /// `FileLogbookStore.erase(userId:directory:)` with its directory. `nil`: only an opened logbook is erased.
+    @ObservationIgnored public var eraseLogbookFiles: (@Sendable (String) throws -> Void)? = nil
+
     /// The word the login screen says once (after the account was deleted); `nil` otherwise.
     public private(set) var loginWord: LoginWord? = nil
 
