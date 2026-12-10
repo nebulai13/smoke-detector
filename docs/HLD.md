@@ -3043,9 +3043,9 @@ light and of dark mode, one per colour scheme.
 **The core: built; checked on Linux only.** The core of the iOS app without screens is a Swift package,
 `ios/SmokeDetectorCore`: Swift and Foundation only, no dependencies, iOS 17 and macOS 14, Swift 6 language mode
 with strict concurrency (no warnings). It has the same parts as the web core (§6.1): `Session`, `API` (bound to one
-account with `api(for:)`), `APIProblem` / `NetworkError`, `Logbook` and `AutoSync`. Its 150 tests (100 ported one by
-one from the web core's tests or new for a device, 50 written after two audits) pass, and were not changed to make
-them pass. `ios/README.md` has the commands, the table of ported tests and the concurrency decisions.
+account with `api(for:)`), `APIProblem` / `NetworkError`, `Logbook` and `AutoSync`. Its tests (100 ported one by
+one from the web core's tests or new for a device, 50 written after two audits, and those of a second audit of the
+built code and of the logbook's file store) pass, and were not changed to make them pass. `ios/README.md` has the commands, the table of ported tests and the concurrency decisions.
 
 How it differs from the web core:
 
@@ -3070,6 +3070,12 @@ How it differs from the web core:
   the tries. Each try keeps the normal time limit of 30 seconds. A first version gave each try a short time limit of
   its own; that was wrong, because it abandons slow answers after the server has already rotated the token, which is
   exactly how a login gets lost on a slow network, so it was removed.
+- **What a refresh that ran out of time leaves** (the owner's issue #61). Such a try is not sent again, because the
+  server may already have rotated the token. If it did, the new token never arrived, and the server accepts the old
+  one only for ten seconds after the rotation. So the next refresh, normally minutes later, sends a token the server
+  has replaced: it answers `401 invalid_refresh_token`, the token is removed, and the user must log in again. A slow
+  network at the moment of a refresh can therefore cost the login; it cannot sign anybody in wrongly. Whether the
+  server's grace should be longer, or a timed-out refresh asked again within it, is open in #61.
 - **A Keychain that refuses or is slow.** A rotated token the store cannot write is kept in memory for this run: the
   refresh succeeds, the next refresh writes it again before sending it, and a logout carries it. A store that cannot
   be read is "cannot tell", never "signed out": `restore()` and `refresh()` throw its error and the status stays.
@@ -3077,7 +3083,13 @@ How it differs from the web core:
   for the store: one lock guards the state in memory and is never held while the Keychain or `UserDefaults` is
   called; a second lock orders the store's calls (a step checks `generation`, writes, commits, checks again).
 - **Late answers are dropped.** A login or verify-email answer that arrives after `logOut()`, `end()` or a login
-  started later throws `CancellationError`; it writes no token and clears no owed logout.
+  started later throws `CancellationError` and leaves the Keychain and the note of an owed logout as they were: when
+  its token was already written (a newer login started while the Keychain was writing it), the token before it is put
+  back, so the next start never signs in as a login that was called off.
+- **A login over an owed logout** clears the note before the session counts as signed in, so an app ended in between
+  does not log the new session out at its next start. It does not deliver the old logout: the old token is replaced
+  in the Keychain, and its session on the server runs out by itself (60 days after its last use).
+- **A listener that unsubscribed** is not called, also not for a change queued before.
 - **The session answer is checked against the contract** (`tokenType` `Bearer`, `expiresIn` at least 1, both tokens
   not empty); anything else is `unexpected_response` and stores nothing.
 - **Listeners hear changes in the order they happened**, also when two happen at once on two threads (a queue that
@@ -3095,6 +3107,15 @@ How it differs from the web core:
 - **The logbook:** a sync asked after `clear()` runs itself instead of joining the run from before it; an answer of a
   newer server does not block the outbox (an item with an unknown `status` stays pending, a day with an unknown
   `status` is left out). An `AutoSync` that is let go without `stop()` stops listening.
+- **The logbook's file store** (`FileLogbookStore`, in the package and tested on Linux against the same store
+  contract as the in-memory store): one JSON file per user with a `version`, written whole and atomically; a failed
+  write changes nothing; the sequence never goes back; a file of an older build still opens; an unreadable file is
+  moved aside as `.corrupt`, kept, reported once, and the logbook starts empty. File protection
+  `completeUntilFirstUserAuthentication` (not `complete`), so that a background sync can read it while the phone is
+  locked; the directory is excluded from backups.
+- **Logs of an account whose session ended elsewhere** (a refused renewal: the password was changed, the account
+  signed out everywhere) stay in that account's logbook on the device. They are never sent with another account's
+  token; they go out when that account signs in here again, and are deleted when it logs out here.
 - **No tabs:** nothing across tabs. One logbook per user per process, so the foreground and a background refresh
   (`BGAppRefreshTask`) take turns. Log ids are UUIDv7.
 - The calls are typed by hand (`Endpoint`) for now, not generated with `swift-openapi-generator` (§6): the core is
@@ -3115,14 +3136,14 @@ ends the session) and sends the logs made without a connection when the home scr
 other models: `LoginModel`, `RegisterModel`, `ForgotPasswordModel`, `OnboardingModel`, `OfflineStartModel`. The words
 are keys of one string catalog (`ios/App/Resources/Localizable.xcstrings`, English and German) with their arguments,
 never built sentences; the keys and words are the web's wherever the web has the same sentence, and a test compares
-them. Of the 87 tests of slice 1 (ported from the web's), 85 pass. Two do not and cannot as written: they answer a
-refresh with `401 unauthorized` and expect a sign-out, which the core's rule above (decided in the audit) does not
-do; they need the contract's `401 invalid_refresh_token` (`ios/README.md`, "Open"). Where the app differs from the web
-screens: the mail links open the web page (the app handles no link in this step); outdated consent texts ask for an
-update of the app instead of a reload (LEG-03); the onboarding shows the health disclaimer of LEG-04, which the web's
-onboarding lacks; until the dashboard exists, the account gate sends the logs made without a connection.
+them. All 87 tests of slice 1 (ported from the web's) pass; three were corrected by their authors to answer a session
+the server ended with the contract's `401 invalid_refresh_token`. Where the app differs from the web screens: the mail
+links open the web page (the app handles no link in this step); outdated consent texts ask for an update of the app
+instead of a reload (LEG-03); the onboarding shows the health disclaimer of LEG-04, which the web's onboarding lacks;
+the account gate sends the logs made without a connection when it opens the home screen (and the dashboard does too:
+the logbook makes the two one run).
 
-**The app side: written, never compiled.** `ios/App/Sources` holds the SwiftUI views (thin: a root view that switches
+**The app side (slice 1): written, never compiled.** `ios/App/Sources` holds the SwiftUI views (thin: a root view that switches
 on `Route`, one view per screen model, the words of a `Phrase` looked up in the app's language), the Keychain
 `TokenStore` (after first unlock, this device only), the `UserDefaults` notes, the connection watch (`NWPathMonitor`
 → the offline start tries again) and the logbook store. **The logbook is a JSON file per user, not SwiftData**
@@ -3130,9 +3151,12 @@ on `Route`, one view per screen model, the words of a `Phrase` looked up in the 
 failed write changes nothing, and `seq` is never given twice; the outbox of one user is small. On the first launch
 after an install (a marker in `UserDefaults` is missing) the app's Keychain item is removed before anything reads it,
 because the Keychain outlives a reinstall and `UserDefaults` (with the note "a logout is owed") does not; when it
-cannot be removed, the logout is noted as owed instead.
+cannot be removed, the logout is noted as owed instead. Never before the first unlock: iOS may launch the app then,
+when `UserDefaults` can read as empty and the Keychain answers `errSecInteractionNotAllowed`; the marker does nothing
+while the protected data is unavailable and takes that answer as "cannot tell", so it never wipes or logs out a valid
+session.
 
-**The screens, slice 2 (the dashboard): tests and declarations, not built.** `DashboardModel` follows §6.2 "The
+**The screens, slice 2 (the dashboard): built.** `DashboardModel` follows §6.2 "The
 dashboard: counting", "The check-in", "Nudges on the dashboard", "The progress" and "Logging out with logs waiting";
 its 74 tests are the web's (69, ported or adapted) and 5 of the app's own (`ios/README.md`, "Slice 2"). Where it differs
 from the web: the app's events (`AppEvent`: connection back, app in front) stand for `online` and `visibilitychange`;
@@ -3143,24 +3167,30 @@ account behind `LastProductStore` and forgotten at logout; the account gate keep
 start when it opens the home screen, and the dashboard sends them too (the logbook makes it one run). Two sentences are
 the app's own: `dashboard.notKept` (the device could not keep a log; the web speaks of a browser in private mode) and
 `dashboard.streakEndedOn` (the web's sentence names the day twice in English and once in German, which positional
-placeholders cannot carry). The catalog is written by `ios/tools/make_catalog.py`.
+placeholders cannot carry). The catalog is written by `ios/tools/make_catalog.py`. `DashboardModel` is a port of the
+web's `useToday` onto the main actor (one sync at a time with one queued behind it, a stamp so that an older answer of
+the dashboard does not replace a newer day). Its SwiftUI view (`DashboardView`) is written and never compiled: sounds
+and haptics of the celebration are marked TODO hooks (no assets yet).
 
-**The second audit (9 December 2026): tests, not fixed.** Failing tests pin down what it found: a sign-in called off
-by a newer login must leave no token in the Keychain; the note of an owed logout is cleared before a login counts as
-signed in; a listener that unsubscribed hears nothing more; an account or a plan that arrives after the session ended
-is dropped; a password is emptied once it is no longer needed; and the logbook's file store moves into the package
-(`FileLogbookStore` in `SmokeDetectorCore`), so that it is tested on Linux against the same store contract as the
-in-memory store and for what a file adds: a version number in the file, optional fields for what later versions add,
-and a file that cannot be read or decoded is moved aside (kept, reported once) instead of blocking the logbook.
+**The second audit (9 December 2026): fixed.** What it found is fixed and tested: a sign-in called off by a newer
+login leaves the Keychain as it was; the note of an owed logout is cleared before a login counts as signed in; a
+listener that unsubscribed hears nothing more; an account (`GET /me`) or a plan (`PUT /me/plan`) that arrives after
+the session ended or changed is dropped (no account, nothing remembered as last signed in, no home screen); the
+password leaves `LoginModel` and `RegisterModel` once it is no longer needed (after success, and after a refusal that
+means it must be typed again); and the logbook's file store lives in the package. Apple-only, without tests: the
+install marker before the first unlock, the views' accessibility work (VoiceOver focus, announcements, a labelled
+busy indicator, "Done" above the number pad), "Log out" disabled while the plan is saved, loads that do not reset a
+form, words with a count looked up so that the catalog's plural forms apply, and a privacy manifest (no tracking, the
+app's own data types, `UserDefaults` and file timestamps with their reasons).
 
-**What was checked where.** The package and its 237 tests build and run on Linux (Docker image `swift:6.1-noble`),
-three full runs in a row with the same result (235 pass, the two tests above fail), no warnings. The file logbook and
-the `UserDefaults` notes were compiled and exercised on Linux in a throwaway package. Not checked yet, because it
-needs a Mac: that the package builds for iOS and macOS and its tests pass there (Apple's Foundation differs from the
-Linux one in details such as `URLSession` and JSON decoding), `URLSessionTransport` against the real server (no cookie
-sent or kept, cancellation), everything in `ios/App` (an XcodeGen `project.yml`, no committed `.xcodeproj`): the views,
-the Keychain, the string catalog and its plurals, the connection watch. `ios/README.md` ends with the checklist for
-the first build on a Mac. Not written yet: the scene-phase events, the background refresh and APNs.
+**What was checked where.** The package and its 353 tests build and run on Linux (Docker image `swift:6.1-noble`):
+three full runs in a row, all pass, no warnings. Not checked yet, because it needs a Mac: that the package builds
+for iOS and macOS and its tests pass there (Apple's Foundation differs from the Linux one in details such as
+`URLSession` and JSON decoding), `URLSessionTransport` against the real server (no cookie sent or kept,
+cancellation), and everything in `ios/App` (an XcodeGen `project.yml`, no committed `.xcodeproj`): the views and their
+accessibility code (written, never run), the Keychain, the install marker before the first unlock, the string catalog
+and its plurals, the privacy manifest, the connection watch. `ios/README.md` ends with the checklist for the first
+build on a Mac. Not written yet: the background refresh and APNs.
 
 ---
 
