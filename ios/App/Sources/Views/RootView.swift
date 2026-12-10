@@ -1,5 +1,5 @@
 // NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built.
-// (The placeholder home screen of slice 1 is gone: `.home` is the dashboard.)
+// (The screens of the main menu, `.home` among them, are in the tab bar of `MainTabs`.)
 // The first build on a Mac (`cd ios/App && xcodegen generate`, then build in Xcode) is its first check.
 //
 // The root of the app: shows the screen of `AppModel.route` (HLD §6.2 "Routes and guards", in the app's terms) in the
@@ -14,8 +14,15 @@ struct RootView: View {
     let app: AppModel
 
     var body: some View {
-        NavigationStack {
-            screen
+        Group {
+            if app.route.menuEntry != nil {
+                // Signed in with a plan: the tab bar of the main menu (each tab has its own navigation).
+                MainTabs(app: app)
+            } else {
+                NavigationStack {
+                    screen
+                }
+            }
         }
         .environment(\.words, Words(language: app.language))
         .environment(\.locale, Locale(identifier: app.language.rawValue))
@@ -42,10 +49,9 @@ struct RootView: View {
             ForgotPasswordView(app: app)
         case .onboarding:
             OnboardingView(app: app)
-        case .home:
-            // A new dashboard for every account (and every visit of `.home`).
-            DashboardView(app: app)
-                .id(app.account?.id)
+        case .home, .friends, .duels, .leagues, .more:
+            // Shown by `MainTabs`.
+            EmptyView()
         }
     }
 }

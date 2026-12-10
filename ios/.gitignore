@@ -6,3 +6,5 @@ xcuserdata/
 DerivedData/
 .build/
 .swiftpm/
+# Written by XcodeGen from App/project.yml (info: properties)
+App/Info.plist

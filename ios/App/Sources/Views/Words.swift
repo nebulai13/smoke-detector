@@ -28,11 +28,22 @@ struct Words: Sendable {
         bundle.localizedString(forKey: key.rawValue, value: nil, table: nil)
     }
 
+    /// The words of one argument (a name, or the words of a key such as "a former friend").
+    func callAsFunction(_ argument: PhraseArgument) -> String {
+        switch argument {
+        case let .text(text): text
+        case let .key(key): self(key)
+        case let .number(value): NumberWords.format(value, language: language)
+        }
+    }
+
     /// The words of a phrase in the app's language. A key with placeholders is looked up as a
     /// `LocalizedStringResource` whose arguments come from the interpolation of its default value, so that the
     /// catalog's plural variations are chosen by the number and `%lld` is grouped in the language ("12.500"). Its key
-    /// must be written out (`StaticString`), hence one line per key with placeholders (`TextKey.argumentKinds`); a key
-    /// added there must be added here too (a missing one falls back to its words without arguments).
+    /// must be written out (`StaticString`), hence one line per key: every plural key, and the keys of slices 1 and 2
+    /// with placeholders. Any other key with placeholders (slice 3's non-plural ones) is formatted from its words with
+    /// `String(format:locale:)`, which is right as long as it has no plural variations: a plural key added to the
+    /// catalog must get its line here.
     func callAsFunction(_ phrase: Phrase) -> String {
         let arguments = phrase.arguments
         guard !arguments.isEmpty else {
@@ -76,7 +87,23 @@ struct Words: Sendable {
         case .dashboardCheckInDay: resource = LocalizedStringResource("dashboard.checkInDay", defaultValue: "\(t(0))", locale: locale)
         case .dashboardStreakEndedOn: resource = LocalizedStringResource("dashboard.streakEndedOn", defaultValue: "\(t(0))", locale: locale)
         case .dashboardNudgedBy: resource = LocalizedStringResource("dashboard.nudgedBy", defaultValue: "\(t(0))", locale: locale)
-        default: return self(phrase.key)
+        // slice 3: the plural keys
+        case .friendsCheckInStreak: resource = LocalizedStringResource("friends.checkInStreak", defaultValue: "\(n(0))", locale: locale)
+        case .friendsUnderLimitStreak: resource = LocalizedStringResource("friends.underLimitStreak", defaultValue: "\(n(0))", locale: locale)
+        case .friendsBadges: resource = LocalizedStringResource("friends.badges", defaultValue: "\(n(0))", locale: locale)
+        case .duelsCounted: resource = LocalizedStringResource("duels.counted", defaultValue: "\(t(0)) \(n(1))", locale: locale)
+        case .leaguesSmokeFree: resource = LocalizedStringResource("leagues.smokeFree", defaultValue: "\(n(0))", locale: locale)
+        case .leaguesCheckIns: resource = LocalizedStringResource("leagues.checkIns", defaultValue: "\(n(0))", locale: locale)
+        case .leaguesCounted: resource = LocalizedStringResource("leagues.counted", defaultValue: "\(n(0))", locale: locale)
+        default:
+            // No plural: the words of the key with its arguments in order (`%%` becomes one `%`).
+            let values: [any CVarArg] = arguments.indices.map { index -> any CVarArg in
+                if case .number = arguments[index] {
+                    return Int64(n(index))
+                }
+                return t(index)
+            }
+            return String(format: self(phrase.key), locale: locale, arguments: values)
         }
         return String(localized: resource)
     }

@@ -24,6 +24,12 @@ struct LoginView: View {
 
     var body: some View {
         Form {
+            if let notice = model.app.loginNotice {
+                // An invite link waits: log in to answer it.
+                Section {
+                    Text(words(notice))
+                }
+            }
             Section {
                 Text(words(.loginIntro))
             }

@@ -10,6 +10,9 @@
 // - The connection: `NWPathMonitor` posts `.connectionRestored`; `AppModel.handle(_:)` hears it (the offline start
 //   tries again by itself) and so does the dashboard (it sends what waits). The scene phase and the device's midnight
 //   are the dashboard's (`DashboardView`).
+// - Invite links (`AppModel.openLink(_:)`): the app's own scheme `smokedetector://invite#<code>` (`onOpenURL`, declared
+//   in `project.yml`) and a universal link `https://<app>/invite#<code>` (`onContinueUserActivity`). A universal link
+//   needs the associated domain and the server's `apple-app-site-association`: not set up (deployment checklist).
 // Not yet: `BGAppRefreshTask` and APNs.
 
 import Network
@@ -59,6 +62,14 @@ struct SmokeDetectorApp: App {
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .connectionRestored)) { _ in
                     Task { await app.handle(.connectionRestored) }
+                }
+                .onOpenURL { url in
+                    app.openLink(url)
+                }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    if let url = activity.webpageURL {
+                        app.openLink(url)
+                    }
                 }
         }
     }

@@ -25,6 +25,16 @@ targets:
       # The string catalog (English and German): the words of every screen model's `TextKey`; and the privacy
       # manifest (PrivacyInfo.xcprivacy), which must be copied into the app as a resource.
       - path: Resources
+    # The Info.plist XcodeGen writes from these properties; Xcode adds the INFOPLIST_KEY_ settings below to it
+    # (GENERATE_INFOPLIST_FILE). The app's own URL scheme opens invite links: smokedetector://invite#<code>.
+    # Universal links (https://<app>/invite#<code>) need an Associated Domains entitlement with the app's host and the
+    # server's apple-app-site-association file: both belong to the deployment, not set up here (no host is invented).
+    info:
+      path: Info.plist
+      properties:
+        CFBundleURLTypes:
+          - CFBundleURLName: invite
+            CFBundleURLSchemes: [smokedetector]
     dependencies:
       - package: SmokeDetectorCore
         product: SmokeDetectorCore
