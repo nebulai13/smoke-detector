@@ -8,12 +8,18 @@ plugins {
 }
 
 /**
- * The API root a debug build talks to: the production server unless `-Psmokedetector.apiBaseUrl=…` names another (for
- * a server on the development machine: `http://10.0.2.2:8080/api/v1` from the emulator). A release build always talks to
- * the production server. The core refuses anything but https, except plain http to localhost, 127.0.0.1 and 10.0.2.2.
+ * Which server a build talks to. No real server is named in this file.
+ *
+ * - A debug build talks to a server on the development machine: `http://10.0.2.2:8080/api/v1` (the emulator's name for
+ *   the machine it runs on), unless `-Psmokedetector.apiBaseUrl=…` names another. It never talks to the production
+ *   server by itself: a test run must not write into real accounts.
+ * - A release build needs `-Psmokedetector.releaseApiBaseUrl=https://…/api/v1` (or the same line in the untracked
+ *   `~/.gradle/gradle.properties`); without it the release build fails, with a message that says so.
+ *
+ * The core refuses anything but https, except plain http to localhost, 127.0.0.1 and 10.0.2.2.
  */
-val productionApi = "https://smoke-detector.witch13.org/api/v1"
-val debugApi = (findProperty("smokedetector.apiBaseUrl") as String?) ?: productionApi
+val debugApi = (findProperty("smokedetector.apiBaseUrl") as String?) ?: "http://10.0.2.2:8080/api/v1"
+val releaseApi = findProperty("smokedetector.releaseApiBaseUrl") as String?
 
 android {
     namespace = "org.smokedetector.app"
@@ -41,7 +47,7 @@ android {
         }
         release {
             isMinifyEnabled = false
-            buildConfigField("String", "API_BASE_URL", "\"$productionApi\"")
+            buildConfigField("String", "API_BASE_URL", "\"${releaseApi ?: ""}\"")
         }
     }
 
@@ -82,4 +88,13 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
+}
+
+// A release build without a server to talk to is refused when it is put together, not when it first runs.
+tasks.matching { task -> Regex("^(assemble|bundle|package).*Release$").matches(task.name) }.configureEach {
+    doFirst {
+        require(!releaseApi.isNullOrBlank()) {
+            "A release build needs -Psmokedetector.releaseApiBaseUrl=https://…/api/v1 (see the comment at the top of app/build.gradle.kts)."
+        }
+    }
 }
