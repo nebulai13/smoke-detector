@@ -547,4 +547,154 @@ final class LogbookTests: XCTestCase {
         let pending = try await annas.pending()
         XCTAssertEqual(pending, 1)
     }
+
+    // Audit finding 8: `clear()` and the run of `sync()` that began before it, and answers of a newer server.
+
+    func test_NFR_03_a_sync_after_clear_does_not_join_the_run_from_before_and_sends_the_new_log() async throws {
+        let gate = Gate()
+        let firstRequest = Locked(true)
+        let asked = Locked(false)
+        let given = try await givenALogbook { items in
+            if firstRequest.withLock({ value -> Bool in
+                defer { value = false }
+                return value
+            }) {
+                asked.value = true
+                await gate.wait()
+            }
+            return acceptAll(items)
+        }
+        try await given.logbook.log(LogInput(productType: .cigarette))
+        let stale = Task { try await given.logbook.sync() }
+        let arrived = await eventually { asked.value }
+        XCTAssertTrue(arrived, "the first sync sent nothing")
+
+        // A logout and a new login (or simply a clear), then a new log, while the old request is still in the air.
+        try await given.logbook.clear()
+        let fresh = try await given.logbook.log(LogInput(productType: .vape))
+        let next = Task { try await given.logbook.sync() }
+        await gate.open()
+        let outcome = try await next.value
+        _ = try? await stale.value
+
+        let sentIds = given.batches.value.flatMap { $0.map(itemId) }
+        XCTAssertTrue(sentIds.contains(fresh.id), "a sync after clear() joined the run from before it and did not send the new log")
+        XCTAssertEqual(outcome.status, .synced)
+        XCTAssertEqual(outcome.accepted, 1, "the sync after clear() reported the stale run's outcome")
+        let pending = try await given.logbook.pending()
+        XCTAssertEqual(pending, 0)
+    }
+
+    func test_NFR_03_an_item_made_after_clear_never_goes_out_with_the_run_that_began_before_it() async throws {
+        let gate = Gate()
+        let firstRequest = Locked(true)
+        let asked = Locked(false)
+        let given = try await givenALogbook { items in
+            if firstRequest.withLock({ value -> Bool in
+                defer { value = false }
+                return value
+            }) {
+                asked.value = true
+                await gate.wait()
+            }
+            return acceptAll(items)
+        }
+        // Two batches: the run would go on with a second one after the first answer.
+        for _ in 1...201 {
+            try await given.logbook.log(LogInput(productType: .cigarette))
+        }
+        let stale = Task { try await given.logbook.sync() }
+        let arrived = await eventually { asked.value }
+        XCTAssertTrue(arrived, "the first sync sent nothing")
+
+        try await given.logbook.clear()
+        let fresh = try await given.logbook.log(LogInput(productType: .vape))
+        await gate.open()
+        _ = try? await stale.value
+
+        // The run from before the clear sent its first batch and nothing more.
+        XCTAssertEqual(given.batches.value.count, 1, "the run from before clear() went on")
+        XCTAssertFalse(given.batches.value.flatMap { $0.map(itemId) }.contains(fresh.id))
+        _ = try await given.logbook.sync()
+        XCTAssertEqual(given.batches.value.last.map { $0.map(itemId) }, [fresh.id])
+    }
+
+    func test_NFR_03_the_in_memory_store_never_gives_a_sequence_number_twice_also_not_after_clear() async throws {
+        let store = InMemoryLogbookStore()
+        try await store.enqueue(.deletion(of: id(1)), markKnown: false)
+        try await store.enqueue(.deletion(of: id(2)), markKnown: false)
+        let before = try await store.lastSeq()
+
+        try await store.clear()
+        try await store.enqueue(.deletion(of: id(3)), markKnown: false)
+        let after = try await store.lastSeq()
+
+        XCTAssertGreaterThan(try XCTUnwrap(after), try XCTUnwrap(before))
+    }
+
+    // Decided per field, for an answer of a newer server (NFR-12: the API may grow; this version must not stop):
+    // - an item `status` this version does not know: that item counts as not answered and stays pending (sending it
+    //   again is harmless: the server stores items by id); the other items of the batch are settled as usual.
+    // - a day `status` this version does not know: the items are settled; that day is left out of `days` (the screens
+    //   read the days from the server anyway).
+    // - a product type: the contract's `LogSyncResult` carries none. Members this version does not know (a
+    //   `productType` in a result, say) are ignored.
+    // - a `reason` this version does not know is `RejectReason.unknown` (already so).
+    func test_NFR_03_an_answer_with_a_status_this_version_does_not_know_does_not_block_the_outbox() async throws {
+        let unknownDay: JSONValue = ["date": "2026-11-16", "count": 2, "limit": 9, "remaining": 7, "checkedIn": true, "status": "archived"]
+        let firstSync = Locked(true)
+        let given = try await givenALogbook { items in
+            guard firstSync.withLock({ value -> Bool in
+                defer { value = false }
+                return value
+            }) else {
+                return acceptAll(items)
+            }
+            return Reply.json([
+                "results": .array(items.map { item in
+                    itemId(item) == id(1)
+                        ? ["id": .string(itemId(item)), "status": "deferred"]
+                        : ["id": .string(itemId(item)), "status": "accepted", "productType": "snus"]
+                }),
+                "days": [dayJSON, unknownDay],
+            ])
+        }
+        try await given.logbook.log(LogInput(productType: .cigarette))
+        try await given.logbook.log(LogInput(productType: .vape))
+
+        let error = await failure { try await given.logbook.sync() }
+        XCTAssertNil(error, "an answer with a status this version does not know failed the sync: \(String(describing: error))")
+        let pending = try await given.logbook.pending()
+        XCTAssertEqual(pending, 1, "only the item with the unknown status stays pending")
+
+        let later = try await given.logbook.sync()
+        XCTAssertEqual(given.batches.value.last.map { $0.map(itemId) }, [id(1)])
+        XCTAssertEqual(later.accepted, 1)
+        let left = try await given.logbook.pending()
+        XCTAssertEqual(left, 0)
+    }
+
+    func test_NFR_03_a_day_with_a_status_this_version_does_not_know_is_left_out_and_the_items_are_settled() async throws {
+        let unknownDay: JSONValue = ["date": "2026-11-16", "count": 2, "limit": 9, "remaining": 7, "checkedIn": true, "status": "archived"]
+        let given = try await givenALogbook { items in acceptAll(items, days: [dayJSON, unknownDay]) }
+        try await given.logbook.log(LogInput(productType: .cigarette))
+
+        let error = await failure { try await given.logbook.sync() }
+
+        XCTAssertNil(error, "a day with a status this version does not know failed the sync: \(String(describing: error))")
+        let pending = try await given.logbook.pending()
+        XCTAssertEqual(pending, 0)
+        let outcome = try? await given.logbook.sync()
+        XCTAssertEqual(outcome?.status, .synced)
+    }
+
+    func test_NFR_03_the_days_of_an_answer_with_an_unknown_day_status_are_the_known_ones() async throws {
+        let unknownDay: JSONValue = ["date": "2026-11-16", "count": 2, "limit": 9, "remaining": 7, "checkedIn": true, "status": "archived"]
+        let given = try await givenALogbook { items in acceptAll(items, days: [dayJSON, unknownDay]) }
+        try await given.logbook.log(LogInput(productType: .cigarette))
+
+        let outcome = try? await given.logbook.sync()
+
+        XCTAssertEqual(outcome, SyncOutcome(status: .synced, accepted: 1, rejected: [], days: [day]))
+    }
 }

@@ -121,23 +121,30 @@ public final class Session: Sendable {
     private let tokenStore: any TokenStore
     private let flags: any DeviceFlags
     private let timeout: Duration
+    // NOT BUILT YET: not used so far; `refresh()` still makes one try.
+    private let now: @Sendable () -> ContinuousClock.Instant
     private let state = Protected(State())
 
     /// - Parameters:
     ///   - baseURL: The API root, e.g. `https://smoke-detector.witch13.org/api/v1` (no trailing slash needed).
     ///   - timeout: How long a request may wait for its answer; then it fails as `NetworkError` (NFR-03).
+    ///   - now: NOT BUILT YET. The clock of the refresh's tries: a refresh whose connection failed
+    ///     (`NetworkError.Kind.connectionFailed`, not `timedOut`) is asked again at once with the same token, while
+    ///     less than 8 seconds have passed since its first try was sent, at most three tries in all.
     public init(
         baseURL: URL,
         transport: any HTTPTransport,
         tokenStore: any TokenStore,
         flags: any DeviceFlags,
-        timeout: Duration = .seconds(30)
+        timeout: Duration = .seconds(30),
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) {
         root = apiRoot(of: baseURL)
         self.transport = transport
         self.tokenStore = tokenStore
         self.flags = flags
         self.timeout = timeout
+        self.now = now
     }
 
     /// `unknown` until it was found out.

@@ -79,4 +79,22 @@ final class AutoSyncTests: XCTestCase {
         XCTAssertEqual(failures.value, [String(describing: TheServerIsDown())])
         autoSync.stop()
     }
+
+    // Audit finding 13.
+
+    func test_NFR_03_an_auto_sync_that_is_let_go_without_stop_stops_listening() async throws {
+        let (events, app) = appEvents()
+        let syncs = Locked(0)
+        var autoSync: AutoSync? = AutoSync(events: events, sync: { syncs.withLock { $0 += 1 } })
+        let started = await eventually { syncs.value == 1 }
+        XCTAssertTrue(started, "no sync at the start")
+
+        autoSync = nil
+        XCTAssertNil(autoSync)
+        app.yield(.connectionRestored)
+        app.yield(.becameActive)
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(syncs.value, 1, "an AutoSync that nobody holds any more still synced")
+    }
 }

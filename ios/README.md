@@ -94,6 +94,13 @@ simulator and press ⌘U.
   that Xcode compiles the string catalog (`Localizable.xcstrings`, written by hand as JSON) with its plurals.
 - That the logbook survives a real restart of the app (the tests use `InMemoryLogbookStore`; the SwiftData store
   needs its own tests on a Mac).
+- **The Keychain outlives the app, `UserDefaults` does not.** A refresh token stored in the Keychain survives
+  deleting and reinstalling the app, while `UserDefaults` (where `DeviceFlags` keeps the note "a logout is owed") is
+  deleted with it. Without care, a reinstalled app finds a token without its note and renews a session the user
+  logged out of (or one whose logout was never delivered). Decided: the app target clears the Keychain items of the
+  app on the first launch after an install, detected by a marker in `UserDefaults` that is missing (it is written
+  right after the clearing). To check on a device: log in, delete the app, reinstall it: the app starts signed out
+  and sends no refresh; log in, put the device offline, log out, delete and reinstall: the same.
 
 ## Where the native core differs from the web core
 
@@ -163,6 +170,14 @@ requirement id keep none. XCTest (it runs in the Linux container).
 | **Total** | | **88** | **86** | | | **2** | **14** |
 
 100 Swift tests in all.
+
+**Tests of two audits (declared, not built yet).** 50 more tests check what two audits found wrong or untested
+(file by file: `SessionRefreshRetryTests` (a refresh whose connection failed is asked again), `SessionStoreFailureTests`
+(a Keychain that refuses or is slow), `SessionAuditTests` (late answers, owed logouts, refusals as the contract defines
+them, the session answer checked against the contract, the order of notifications), `RedactionTests` (nothing prints
+a secret, not even by reflection), `TransportSafetyTests` (no redirects, https only; the redirect test runs against a
+loopback server, on Linux too), and new tests at the end of `LogbookTests` and `AutoSyncTests`). The declarations
+they need are marked `NOT BUILT YET` in the sources. The core's fake server now answers on `https://api.test`.
 
 ## The screens (step 9, second part)
 

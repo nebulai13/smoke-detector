@@ -107,7 +107,8 @@ public struct InvalidLog: Error, Equatable, Sendable {
     }
 }
 
-/// One item of the outbox. `seq` orders the outbox; a replaced item gets a new, higher one.
+/// One item of the outbox. `seq` orders the outbox; a replaced item gets a new, higher one. A `seq` is never given
+/// twice in the life of a store, also not after `clear()` (see `LogbookStore`).
 public struct OutboxEntry: Codable, Equatable, Sendable {
     public var seq: Int64
     public var item: LogItem
@@ -121,6 +122,11 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
 /// The storage of one user's logbook: the outbox, the ids the server may know ("sent"), and the rejections. Every
 /// method is one atomic step (what was one IndexedDB transaction on the web). Survives a restart of the app in
 /// the app's implementation (SwiftData).
+///
+/// Sequence numbers: every entry gets a `seq` higher than every `seq` the store has given before, and `clear()` does
+/// not reset the counter (it keeps counting from where it was, or from a value above it). The logbook relies on it: a
+/// run of `sync()` takes only entries up to the `seq` that was last when it began, so an item made after a `clear()`
+/// can never be taken by a run that began before it, whatever the timing.
 public protocol LogbookStore: Sendable {
     /// Puts the item at the end of the outbox (a new `seq`), in place of what was pending for its id. With
     /// `markKnown`, the id is marked as known to the server in the same step.
