@@ -2093,7 +2093,11 @@ last on this device (kept in `localStorage` under a key with the account id; the
 of the server's day), then syncs. When a sync has emptied the outbox, the logs written before it are in the
 server's count, and the day its answer brings is shown. A sync that refused logs, or brought nothing about today,
 or found the outbox emptied by another visit of the app, makes the dashboard be asked again. An answer of the
-dashboard does not replace a day that a newer answer (of a sync or a check-in) brought meanwhile. "Try again" after
+dashboard does not replace a day that a newer answer (of a sync or a check-in) brought meanwhile, nor the answer of
+a dashboard asked after it. Only the dashboard says which day is the server's today: a day of a sync or a check-in
+is shown only when its date is that one (logs made before midnight and sent after it are answered with yesterday's
+day), and before the first answer of the dashboard the days of a sync are not shown at all (changed on 2026-12-10;
+before, the last day of the sync's answer was taken as today). "Try again" after
 a dashboard that could not be loaded sends what waits first, then asks for the dashboard. "N logs waiting to be
 sent" (a polite live region, not an alert) is said once a sync could not send them. "Undo" takes back the last log
 of this visit (`logbook.remove`, then a sync); a log that a sync already tried to send gets a deletion queued (§6.1).

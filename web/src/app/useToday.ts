@@ -16,7 +16,12 @@ import { isProblem } from './problems';
 // has emptied the outbox, everything written before is in the server's count, and the day the sync answered with
 // is shown. A sync that refused logs, or brought nothing about today, makes the dashboard be asked again (so does an
 // outbox that another visit of the app emptied meanwhile). An answer
-// of the dashboard does not replace a day that a newer answer (of a sync or a check-in) brought meanwhile.
+// of the dashboard does not replace a day that a newer answer (of a sync or a check-in) brought meanwhile, nor the
+// answer of a dashboard asked after it.
+//
+// Only the dashboard says which day is the server's today. A day of a sync or a check-in is shown only when its date
+// is that one: logs made before midnight and sent after it are answered with yesterday's day, which is not today's
+// count. Before the first answer of the dashboard, the days of a sync are not shown at all.
 
 export type Day = components['schemas']['Day'];
 export type Progress = components['schemas']['Progress'];
@@ -82,8 +87,11 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
   const unsettled = useRef(new Map<string, Unsettled>());
   const [, changed] = useReducer((version: number) => version + 1, 0);
   const serverDay = useRef<Day | null>(null);
-  // Raised with every day taken over, so that an older answer does not replace a newer one.
+  // Raised with every day taken from a sync or a check-in, so that a dashboard asked before does not replace it.
   const stamp = useRef(0);
+  // The dashboards asked for, and the newest one whose day is shown: an answer of one asked before it is older.
+  const dashboardsAsked = useRef(0);
+  const dashboardShown = useRef(0);
   const loadedOnce = useRef(false);
   const alive = useRef(true);
   const syncing = useRef<Promise<void> | null>(null);
@@ -93,15 +101,26 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
   const planRequired = useRef(onPlanRequired);
   planRequired.current = onPlanRequired;
 
-  const takeDay = useCallback((day: Day) => {
+  /** Shows a day of the server as today. Only one whose date is the server's today (see the rule at the top). */
+  const showDay = useCallback((day: Day) => {
     serverDay.current = day;
-    stamp.current += 1;
     setServer(day);
   }, []);
+
+  /** A day of a sync or a check-in, of the server's today: newer than a dashboard asked before. */
+  const takeDay = useCallback(
+    (day: Day) => {
+      stamp.current += 1;
+      showDay(day);
+    },
+    [showDay],
+  );
 
   /** `since`: the stamp from which a day taken meanwhile is newer than this answer (default: when it is asked). */
   const loadDashboard = useCallback(async (since?: number) => {
     const at = since ?? stamp.current;
+    dashboardsAsked.current += 1;
+    const number = dashboardsAsked.current;
     try {
       const dashboard = await api.GET('/me/dashboard');
       if (!alive.current) {
@@ -110,8 +129,9 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
       loadedOnce.current = true;
       setLoadError(null);
       setProgress(dashboard.progress);
-      if (stamp.current === at) {
-        takeDay(dashboard.today);
+      if (stamp.current === at && number > dashboardShown.current) {
+        dashboardShown.current = number;
+        showDay(dashboard.today);
       }
     } catch (error) {
       if (!alive.current || error instanceof WrongAccountError) {
@@ -125,7 +145,7 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
         setLoadError({ error });
       }
     }
-  }, [api, takeDay]);
+  }, [api, showDay]);
 
   // The number of the newest question for the nudges: only its answer is shown.
   const nudgesAsked = useRef(0);
@@ -185,8 +205,10 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
           const done = outcome.accepted + outcome.rejected.length;
           sent ||= done > 0;
           refused ||= outcome.rejected.length > 0;
+          // Only the day of the server's today, as the dashboard said it: not the last day of the answer, which may be
+          // yesterday's. Without a dashboard answer yet, none (the dashboard asked after the sync brings it).
           const date = serverDay.current?.date;
-          day = (date === undefined ? outcome.days.at(-1) : outcome.days.find((candidate) => candidate.date === date)) ?? day;
+          day = (date === undefined ? undefined : outcome.days.find((candidate) => candidate.date === date)) ?? day;
           // Written before the outbox is counted: if it is empty then, these are all in the server's count.
           const written = [...unsettled.current].filter(([, change]) => change.written).map(([key]) => key);
           const waiting = await book.pending();
@@ -220,7 +242,8 @@ export function useToday(userId: string, onPlanRequired: () => void): Today {
       if (!alive.current || !settled) {
         return;
       }
-      if (day !== undefined && !refused) {
+      // Asked again here: the dashboard may have said another today while the sync was on its way.
+      if (day !== undefined && !refused && day.date === serverDay.current?.date) {
         takeDay(day);
       } else if (sent || before > 0) {
         await loadDashboard();
