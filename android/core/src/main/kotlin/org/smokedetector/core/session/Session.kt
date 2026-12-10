@@ -39,15 +39,12 @@ public class VerifyEmailRequest(
 }
 
 /**
- * How long one refresh request may wait for its answer: shorter than [DEFAULT_TIMEOUT_MS], so that the first send and
- * two retries all end within the 10 seconds in which the server still answers a replaced refresh token.
+ * A refresh whose connection failed is asked again only while less than this has passed since the first try of that
+ * refresh was sent (the server answers a replaced refresh token for 10 seconds).
  */
-public const val DEFAULT_REFRESH_TIMEOUT_MS: Long = 2_500L
-
-/** A refresh that got no answer is sent again only while less than this has passed since its first send. */
 public const val REFRESH_RETRY_WINDOW_MS: Long = 8_000L
 
-/** How often a refresh without an answer is sent again, at most. */
+/** How often a refresh whose connection failed is asked again, at most: three tries in all. */
 public const val MAX_REFRESH_RETRIES: Int = 2
 
 /**
@@ -63,9 +60,13 @@ public const val MAX_REFRESH_RETRIES: Int = 2
  *
  * Rules that only a native client has (HLD §6.4; `/auth/refresh` and `/auth/logout` of the contract):
  * - **A lost refresh answer must not cost the login.** The server rotates with the request; the old token is answered
- *   with the same new one for 10 seconds only. So a refresh that gets no answer is sent again at once with the same
- *   token, at most [MAX_REFRESH_RETRIES] times and only while less than [REFRESH_RETRY_WINDOW_MS] have passed since the
- *   first send; each send has its own time limit ([DEFAULT_REFRESH_TIMEOUT_MS]). The answer of a retry is adopted.
+ *   with the same new one for 10 seconds only. So a refresh try whose **connection failed**
+ *   ([org.smokedetector.core.api.NetworkError.Kind.ConnectionFailed]) is asked again at once with the same token,
+ *   inside the same single-flight refresh: at most three tries in all ([MAX_REFRESH_RETRIES] more), and only while
+ *   less than [REFRESH_RETRY_WINDOW_MS] have passed since the first try was sent. Every try keeps the normal time
+ *   limit; a try that ran into it ([org.smokedetector.core.api.NetworkError.Kind.TimedOut]) is not asked again (on a
+ *   slow network another try would only be abandoned too), and neither is any answer (200, 401, 5xx). A logout, [end]
+ *   or a login in between ends the tries and adopts nothing. The answer of a later try is adopted and its token stored.
  * - **The answer is checked against `Session` of the contract:** an object with a non-empty `accessToken`, `tokenType`
  *   `Bearer`, an integer `expiresIn` of at least 1, and a non-empty `refreshToken`. Anything else is
  *   `unexpected_response` and changes nothing.
@@ -170,7 +171,6 @@ public interface Session {
  * @param timeoutMs how long a request may wait for its answer; then it fails as `NetworkError`.
  * @param httpClient the OkHttp client to build on; each request is sent once (no silent retry) and no cookie is kept.
  * @param logger gets diagnostics, never a token or a password.
- * @param refreshTimeoutMs the time limit of one refresh request.
  * @param clock milliseconds of a monotonic clock, for the retry window of a refresh (tests pass a fake one).
  */
 public fun createSession(
@@ -180,7 +180,6 @@ public fun createSession(
     timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     httpClient: OkHttpClient? = null,
     logger: CoreLogger = CoreLogger.NONE,
-    refreshTimeoutMs: Long = DEFAULT_REFRESH_TIMEOUT_MS,
     clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ): Session = TODO("not built yet")
 

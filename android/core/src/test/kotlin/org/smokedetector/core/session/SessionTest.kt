@@ -458,8 +458,7 @@ class SessionTest {
     fun `NFR-03 a request that gets no answer in time is given up as a network error`() = realTime {
         tokenStore.token = "refresh-1"
         server.on("POST", "/auth/refresh") { hang() }
-        // A refresh has a time limit of its own (SessionNativeTest), so both are short here.
-        val session = createSession(server.base, tokenStore, flags, timeoutMs = 300, refreshTimeoutMs = 300)
+        val session = newSession(timeoutMs = 300)
 
         failure<NetworkError> { session.restore() }
 
