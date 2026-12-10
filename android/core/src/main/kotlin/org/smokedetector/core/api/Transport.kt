@@ -1,0 +1,212 @@
+package org.smokedetector.core.api
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.CookieJar
+import okhttp3.Dispatcher
+import okhttp3.Headers
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import java.net.ProtocolException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+// The one way the core talks HTTP (the web core's `send` in errors.ts): used by the API and by the session alike, so
+// that both follow the same rules about redirects, cookies, caching, retries and time limits.
+
+/** An answer as the core uses it: the status, the headers and the whole body as text (read inside the time limit). */
+internal class Answer(val status: Int, val headers: Headers, val body: String) {
+    val isSuccess: Boolean get() = status in 200..299
+}
+
+/**
+ * The client the core starts from when the app passes none. One for the whole process, so that every session and API
+ * shares its connection pool and its threads. More requests to one host than OkHttp's default of 5 may be in the air:
+ * a request that waits in OkHttp's queue would wait outside its own time limit.
+ */
+private val defaultHttpClient: OkHttpClient by lazy {
+    OkHttpClient.Builder().dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 }).build()
+}
+
+/**
+ * The client the core sends with, built on [base] (or a default one): whatever [base] says, it follows no redirect (a
+ * 307/308 would replay a password, a refresh token or the access token to another address; a 3xx is
+ * `unexpected_response`), keeps no cookie and no HTTP cache, and never sends a request a second time on its own once
+ * it has gone out on a connection ([SendOnce]: the server may have acted on it already; the caller decides). The time
+ * limit is set per call ([exchange]), so the limits of [base] for connecting, reading and writing are switched off here.
+ *
+ * OkHttp's `retryOnConnectionFailure` stays on, on purpose: switched off, it also stops OkHttp from trying the next
+ * address of the host when a connection cannot be made at all (IPv6, then IPv4), and after one lost answer OkHttp marks
+ * the address that worked as failed, so the next request would try only the other one. A connection that cannot be
+ * made has sent nothing, so trying the next address is no repeat.
+ */
+internal fun coreHttpClient(base: OkHttpClient?): OkHttpClient = (base ?: defaultHttpClient).newBuilder()
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .cookieJar(CookieJar.NO_COOKIES)
+    .cache(null)
+    .retryOnConnectionFailure(true)
+    .apply { if (networkInterceptors().none { it === SendOnce }) addNetworkInterceptor(SendOnce) }
+    .connectTimeout(0, TimeUnit.MILLISECONDS)
+    .readTimeout(0, TimeUnit.MILLISECONDS)
+    .writeTimeout(0, TimeUnit.MILLISECONDS)
+    .callTimeout(0, TimeUnit.MILLISECONDS)
+    .build()
+
+/** The mark of one request of the core: whether it already failed after it went out on a connection. */
+private class SendMark {
+    @Volatile
+    var failedOnConnection = false
+}
+
+/**
+ * Stops OkHttp's silent repeat of a request that failed after it went out on a connection (a pooled connection the
+ * server had closed, an answer that broke off): such a request may have reached the server, and sending it again is the
+ * caller's decision (the session repeats a lost refresh on purpose, with its own rules). It sits among the network
+ * interceptors, which OkHttp calls only once a connection is made, so trying the next address of a host whose
+ * connection could not be made is not stopped. A `ProtocolException` is the one failure OkHttp never repeats.
+ *
+ * A repeat the server's own answer asks for is not stopped, because that answer says the first was not acted on: OkHttp
+ * sends once more after a 408 (Request Timeout) and after a 503 with `Retry-After: 0`, each at most once.
+ */
+private object SendOnce : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val mark = chain.request().tag(SendMark::class.java) ?: return chain.proceed(chain.request())
+        if (mark.failedOnConnection) throw ProtocolException("The request is not sent a second time.")
+        try {
+            return chain.proceed(chain.request())
+        } catch (e: IOException) {
+            mark.failedOnConnection = true
+            throw e
+        }
+    }
+}
+
+private val JSON_MEDIA_TYPE = "application/json".toMediaType()
+
+/** What every request of the core asks for: JSON, or a problem document. */
+internal const val ACCEPT = "application/json, application/problem+json"
+
+/** A JSON body. */
+internal fun JsonElement.toBody(): RequestBody = toString().toRequestBody(JSON_MEDIA_TYPE)
+
+/** The body of a POST without content (OkHttp wants one); it carries no media type, as the web core sends none. */
+internal val EMPTY_BODY: RequestBody = ByteArray(0).toRequestBody(null)
+
+/**
+ * Sends [request] once and waits for the whole answer, at most [timeoutMs] (NFR-03: a request that hangs counts as "no
+ * connection", so a sync can never hold its lock for ever). No answer, a broken connection or the time limit is a
+ * [NetworkError]. Cancelling the caller cancels the call.
+ */
+internal suspend fun OkHttpClient.exchange(request: Request, timeoutMs: Long): Answer {
+    val call = newCall(request.newBuilder().tag(SendMark::class.java, SendMark()).build())
+    // OkHttp's limit covers everything from the start of the call to the last byte of the body.
+    call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
+    // And a limit of our own around it, in case the call waits somewhere OkHttp's limit does not reach (its queue).
+    val answer = withTimeoutOrNull(timeoutMs + OUTER_LIMIT_MARGIN_MS) { await(call) }
+    if (answer == null) {
+        call.cancel()
+        throw NetworkError(IOException("The request got no answer in time."), NetworkError.Kind.TimedOut)
+    }
+
+    return answer
+}
+
+private const val OUTER_LIMIT_MARGIN_MS = 1_000L
+
+private suspend fun await(call: Call): Answer = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { call.cancel() }
+    call.enqueue(
+        object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                continuation.resumeWithException(networkError(e))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                // The body is read here, on OkHttp's thread and inside the call's time limit: an answer that stops
+                // half-way is no answer.
+                val answer = try {
+                    response.use { Answer(it.code, it.headers, it.body?.string().orEmpty()) }
+                } catch (e: IOException) {
+                    continuation.resumeWithException(networkError(e))
+                    return
+                }
+                continuation.resume(answer)
+            }
+        },
+    )
+}
+
+/**
+ * What a failure of OkHttp means. Its call time limit ends a call with an `InterruptedIOException` ("timeout"); a
+ * `SocketTimeoutException` is one too (the per-socket limits are off here, but a client passed in might bring its own
+ * socket factory). Everything else is a connection that failed or broke before an answer came.
+ */
+private fun networkError(e: IOException): NetworkError =
+    NetworkError(e, if (e is java.io.InterruptedIOException) NetworkError.Kind.TimedOut else NetworkError.Kind.ConnectionFailed)
+
+/** An answer that is not what the contract says: the HTML of a proxy, a captive portal's 200, a redirect. */
+internal fun unexpectedResponse(status: Int, retryAfterSeconds: Long? = null): ApiProblem =
+    ApiProblem(status, "unexpected_response", "Unexpected response", retryAfterSeconds = retryAfterSeconds)
+
+/** The JSON of a text, `null` when it is none. */
+internal fun parseJsonOrNull(text: String): JsonElement? = try {
+    Json.parseToJsonElement(text)
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    null
+}
+
+private val WHOLE_SECONDS = Regex("^\\d+$")
+
+/**
+ * Turns an answer that is no success into an [ApiProblem] (the web core's `problemFromResponse`): the problem document
+ * of the server when the body is one (an object with a text `type` and a numeric `status`), `unexpected_response`
+ * otherwise. The status is always the one of the HTTP answer. `Retry-After` is taken when it is a whole number of
+ * seconds.
+ */
+internal fun problemFrom(answer: Answer): ApiProblem {
+    val retryAfter = answer.headers["Retry-After"]?.trim()?.takeIf { WHOLE_SECONDS.matches(it) }?.toLongOrNull()
+    val body = parseJsonOrNull(answer.body) as? JsonObject
+    val type = body?.text("type")
+    val status = (body?.get("status") as? JsonPrimitive)?.takeIf { !it.isString }?.let { it.longOrNull ?: it.content.toDoubleOrNull() }
+    if (body == null || type == null || status == null) {
+        return unexpectedResponse(answer.status, retryAfter)
+    }
+    val errors = (body["errors"] as? JsonArray)?.mapNotNull { entry ->
+        val error = entry as? JsonObject ?: return@mapNotNull null
+        val field = error.text("field")
+        val code = error.text("code")
+        val message = error.text("message")
+        if (field == null || code == null || message == null) null else FieldError(field, code, message)
+    }
+
+    return ApiProblem(
+        status = answer.status,
+        type = type,
+        title = body.text("title") ?: type,
+        detail = body.text("detail"),
+        errors = errors,
+        retryAfterSeconds = retryAfter,
+    )
+}
+
+/** A member that is JSON text (not a number or `true` that happens to read as text). */
+internal fun JsonObject.text(name: String): String? = (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
