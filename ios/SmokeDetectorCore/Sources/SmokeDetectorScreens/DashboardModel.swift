@@ -789,6 +789,29 @@ public final class DashboardModel {
         }
     }
 
+    // MARK: - slice 4: what the audit of the dashboard round found (NOT BUILT YET)
+    //
+    // The tests in `DashboardThirdAuditTests` and `LogoutErasureTests` say exactly what changes:
+    // - B1: the earlier days are asked again at the next reload (`handle(.becameActive)`, `tryAgain()`) when their last
+    //   request failed, not only when the server's date changes; when the server's date changes, the earlier days of the
+    //   old date are dropped at once; only the two days before the server's today can ever be in `openDays`.
+    // - B2: an answer of the dashboard asked before a newer day or progress was taken over (a check-in, a sync) replaces
+    //   neither: not the day, and not the progress either.
+    // - B3: after `close()` nothing is sent or asked any more, also not the reload after a failed check-in.
+    // - B5: `celebration` is `nil` once the server's date has changed.
+    // - B7: an undo whose removal failed can be tried again (`canUndo` stays, the count is the one before the undo).
+    // - A4: the logout (`leave()`) erases the logbook through `app.logOut()` (see `AppModel`).
+    // - A5: `open()` takes the logbook's loss notice (`Logbook.takeLossNotice()`): `storageNotice` is
+    //   `dashboard.logsLost` once, until `dismissStorageNotice()`; a later visit does not say it again.
+
+    /// `dashboard.logsLost` when logs that waited on this device were lost (A5); `nil` otherwise.
+    public private(set) var storageNotice: Phrase? = nil
+
+    /// "OK" at `storageNotice`.
+    public func dismissStorageNotice() {
+        // NOT BUILT YET
+    }
+
     private static func words(of event: DayEventType, value: Int) -> Phrase {
         switch event {
         case .checkedIn: Phrase(.eventCheckedIn)

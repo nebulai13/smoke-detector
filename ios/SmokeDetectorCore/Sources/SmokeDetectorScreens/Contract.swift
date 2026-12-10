@@ -28,6 +28,13 @@ public struct CurrentPlan: Codable, Equatable, Sendable {
     public var baseline: Double
     public var dailyLimit: Int
 
+    // slice 4: the plan in the settings (FR-PLAN-01, FR-GAME-09). Optional in the contract, `nil` when absent.
+    /// The day of the last session before joining, if the user named one: a change of the plan sends it as it is
+    /// (leaving it out would take it away).
+    public var lastSessionBefore: String? = nil
+    /// After a change of goal or pace that is not in force yet: the day from which it counts.
+    public var pendingFrom: String? = nil
+
     public init(goalMode: GoalMode, target: Int, taperSpeed: TaperSpeed, defaultProduct: ProductType, startDate: String, baseline: Double, dailyLimit: Int) {
         self.goalMode = goalMode
         self.target = target

@@ -329,4 +329,43 @@ public final class AppModel {
     public var loginNotice: Phrase? {
         nil // NOT BUILT YET
     }
+
+    // MARK: - slice 4: push, the pages behind "More", the deletion, the audit of the dashboard round (NOT BUILT YET)
+    //
+    // What changes in the behaviour above (the tests in `NotificationsTests`, `MoreTests`, `LogoutErasureTests`,
+    // `DeleteAccountTests` say it exactly):
+    //
+    // - `show(_:)` opens `.more`, `.feed`, `.progress` and `.settings` for somebody with a plan (the guards of `.home`).
+    // - **The start** (an account with a plan loaded, `push` set): a registration whose remembered owner
+    //   (`push.owner`) is this account and whose permission is `allowed` is registered again
+    //   (`POST /devices {deviceId, platform: "ios", token}` with the account's API; one per start), in the background
+    //   (the route does not wait for it), without asking anything; one remembered for another account or for nobody, on an installation that is registered, is ended
+    //   (`registration.unregister()`, the owner forgotten) without a request and without a question.
+    // - **`logOut()`**: first, while the token is still good, when `push.owner` is this account: `POST /devices/remove
+    //   {deviceId}` (a failure does not stop the logout), then `registration.unregister()` and the owner forgotten. A
+    //   registration of the start still on its way is overtaken: it sends nothing after the logout. Without a
+    //   registration of this account nothing about devices is asked. Then the account's logbook is ERASED
+    //   (`Logbook.erase()`, A4: nothing of its logs stays on the device; in place of `clear()`); a logbook that cannot
+    //   be opened or erased does not stop the logout and is reported (`storageReporter`, `.eraseFailed`). Then
+    //   `AccountDeviceData.forget` and the session's logout, as before.
+
+    /// The parts of push on this device; the app sets them once at its start. `nil`: no notifications (the tests that
+    /// do not need them).
+    @ObservationIgnored public var push: PushSetup? = nil
+
+    /// Where problems of the device's storage are reported (the app's `Logger`); `nil`: nowhere.
+    @ObservationIgnored public var storageReporter: (any StorageReporter)? = nil
+
+    /// The word the login screen says once (after the account was deleted); `nil` otherwise.
+    public private(set) var loginWord: LoginWord? = nil
+
+    /// Hands the word to the login screen, once: a second call gets `nil`.
+    public func takeLoginWord() -> LoginWord? {
+        nil // NOT BUILT YET
+    }
+
+    /// A tapped notification: the screen of its type (`PushTarget`), through the guards of `show(_:)`.
+    public func openNotification(type: String?) {
+        // NOT BUILT YET
+    }
 }

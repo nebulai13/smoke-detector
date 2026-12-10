@@ -56,4 +56,24 @@ public enum Route: Hashable, Sendable {
     public var menuLabel: TextKey? {
         nil // NOT BUILT YET
     }
+
+    // MARK: - slice 4: the pages behind "More" (NOT BUILT YET)
+    //
+    // `.more` lists them (`MoreModel`); each is a page of its own whose back button leads to "More" (`parent`), and on
+    // each the main menu marks "More" (`menuEntry` is `.more`). The guards are those of `.home`: `AppModel.show(_:)` opens
+    // them for somebody with a plan, the onboarding for somebody without one, the login for somebody signed out. A
+    // tapped notification leads to one of them by its type (`PushTarget`).
+
+    /// The feed (`FeedModel`).
+    case feed
+    /// Badges and health milestones (`ProgressModel`).
+    case progress
+    /// The settings (`SettingsModel`).
+    case settings
+
+    /// Where the back button of this page leads: `.more` for the feed, the progress and the settings; `nil` for a page
+    /// without one (the entries of the main menu, the screens of a guest, the start).
+    public var parent: Route? {
+        nil // NOT BUILT YET
+    }
 }

@@ -118,6 +118,93 @@ app_only = {
         'Link teilen'),
 }
 
+# slice 4: the feed, the progress, the settings, "More", notifications on the device, and the audit's keys.
+kinds.update({
+    'feed.levelUp': 'tn', 'feed.levelUpMine': 'n', 'feed.badge': 'tt', 'feed.badgeMine': 't',
+    'feed.duelWon': 'tt', 'feed.duelWonMine': 't', 'feed.duelWonAnonymous': 't',
+    'feed.duelDraw': 'tt', 'feed.duelDrawMine': 't', 'feed.duelDrawAnonymous': 't',
+    'feed.milestone': 'tt', 'feed.milestoneMine': 't',
+    'feed.reacted.cheer': 't', 'feed.reacted.strong': 't', 'feed.reacted.keep_going': 't', 'feed.earned': 'n',
+    'progressScreen.earnedCount': 'nn', 'progressScreen.earnedOn': 't', 'progressScreen.newBadge': 't',
+    'progressScreen.since': 'tt', 'progressScreen.due': 't',
+    'settings.profile.avatarNumber': 'n', 'settings.profile.useDeviceZone': 't',
+    'settings.data.limit': 'n', 'settings.delete.tooMany': 'n',
+    'settings.plan.baseline': 't', 'settings.plan.limit': 'n', 'settings.plan.pending': 't',
+    'friends.linkQuestionText': 't',
+})
+plural |= {'settings.data.limit', 'settings.delete.tooMany'}
+app_only.update({
+    # the audit of the dashboard round: "Done" above the number pad, and logs that were lost (A5)
+    'common.done': (
+        'Done',
+        'Fertig'),
+    'dashboard.logsLost': (
+        'Logs that waited on this device could not be read and are lost. What the server has counted is safe.',
+        'Einträge, die auf diesem Gerät gewartet haben, konnten nicht gelesen werden und sind verloren. Was der Server gezählt hat, ist sicher.'),
+    # the audit of slice 3 (I3): a friend request from a link is asked first
+    'friends.linkQuestion': (
+        'Send a friend request with this invite code?',
+        'Mit diesem Einladungscode eine Freundschaftsanfrage senden?'),
+    'friends.linkQuestionText': (
+        'Code: %@. Send it only if the link came from somebody you know.',
+        'Code: %@. Sende sie nur, wenn der Link von jemandem kommt, den du kennst.'),
+    'friends.linkKeep': (
+        'Do not send',
+        'Nicht senden'),
+    # notifications on this device (the web's `settings.push.*` speak of a browser)
+    'settings.device.title': (
+        'Notifications on this device',
+        'Mitteilungen auf diesem Gerät'),
+    'settings.device.on': (
+        'This device shows notifications of the app.',
+        'Dieses Gerät zeigt Mitteilungen der App.'),
+    'settings.device.off': (
+        'This device shows no notifications of the app.',
+        'Dieses Gerät zeigt keine Mitteilungen der App.'),
+    'settings.device.turnOn': (
+        'Turn on notifications on this device',
+        'Mitteilungen auf diesem Gerät einschalten'),
+    'settings.device.turnOff': (
+        'Turn off notifications on this device',
+        'Mitteilungen auf diesem Gerät ausschalten'),
+    'settings.device.denied': (
+        'Notifications of Smoke Detector are not allowed on this device. You can change that in the Settings app, under Notifications.',
+        'Mitteilungen von Smoke Detector sind auf diesem Gerät nicht erlaubt. Das kannst du in der App „Einstellungen“ unter „Mitteilungen“ ändern.'),
+    'settings.device.notRegistered': (
+        'The server could not be told that this device shows notifications, so they may not arrive. The app tries again at the next start.',
+        'Dem Server konnte nicht gesagt werden, dass dieses Gerät Mitteilungen zeigt, darum kommen sie vielleicht nicht an. Die App versucht es beim nächsten Start noch einmal.'),
+    # the export goes to the share sheet, not to a download
+    'settings.data.ready': (
+        'Your data is ready as a file. Choose where to keep it.',
+        'Deine Daten sind als Datei bereit. Wähle, wo du sie aufbewahren willst.'),
+    'settings.delete.noAnswerApp': (
+        'No answer from the server. Your account may or may not be deleted. Open the app again later to find out.',
+        'Keine Antwort vom Server. Dein Konto ist vielleicht gelöscht, vielleicht nicht. Öffne die App später noch einmal, um es herauszufinden.'),
+    # Your plan: the web's words of the branch `dev/web-leftovers` (web/src/i18n/en.ts, de.ts there), not on this
+    # branch's web yet. When that branch is merged, take these off `slice4AppOnly` and out of this table.
+    'settings.plan.title': (
+        'Your plan',
+        'Dein Plan'),
+    'settings.plan.baseline': (
+        'Your baseline now: %@ a day. It follows what you log, week by week.',
+        'Deine Basis jetzt: %@ am Tag. Sie folgt dem, was du einträgst, Woche für Woche.'),
+    'settings.plan.limit': (
+        'Your limit today: %lld.',
+        'Dein Limit heute: %lld.'),
+    'settings.plan.pending': (
+        'Your change counts from %@. Until then your limit follows the plan as it was.',
+        'Deine Änderung gilt ab %@. Bis dahin richtet sich dein Limit nach dem Plan, wie er war.'),
+    'settings.plan.save': (
+        'Save the plan',
+        'Plan speichern'),
+    'settings.plan.saved': (
+        'Plan saved. Nothing you reached is reset.',
+        'Plan gespeichert. Nichts von dem, was du erreicht hast, wird zurückgesetzt.'),
+    'settings.plan.unchanged': (
+        'Nothing was changed.',
+        'Es wurde nichts geändert.'),
+})
+
 
 def convert(key, value):
     wanted = iter(kinds.get(key, ''))

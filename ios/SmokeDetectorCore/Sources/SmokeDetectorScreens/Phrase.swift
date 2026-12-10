@@ -326,14 +326,14 @@ public enum TextKey: String, Hashable, Sendable, CaseIterable {
         case .dashboardLog, .inboxSentTo, .dashboardCheckInDay, .dashboardStreakEndedOn, .dashboardNudgedBy:
             [.text]
         default:
-            TextKey.slice3ArgumentKinds[self] ?? []
+            TextKey.slice3ArgumentKinds[self] ?? TextKey.slice4ArgumentKinds[self] ?? []
         }
     }
 
     /// Whether the catalog has a plural form of the key (English and German: `one` and `other`), chosen by its
     /// `%lld` argument.
     public var isPlural: Bool {
-        TextKey.plurals.contains(self) || TextKey.slice3Plurals.contains(self)
+        TextKey.plurals.contains(self) || TextKey.slice3Plurals.contains(self) || TextKey.slice4Plurals.contains(self)
     }
 
     /// The keys with plural forms.
@@ -343,7 +343,7 @@ public enum TextKey: String, Hashable, Sendable, CaseIterable {
     ]
 
     /// The keys the web does not have: their words are the app's own.
-    public static let appOnly: Set<TextKey> = TextKey.slice3AppOnly.union([
+    public static let appOnly: Set<TextKey> = TextKey.slice3AppOnly.union(TextKey.slice4AppOnly).union([
         .onboardingDisclaimer, .registerOutdatedApp, .inboxThenLogIn, .forgotLinkOpensWeb,
         .dashboardNotKept, .dashboardStreakEndedOn,
     ])
@@ -653,6 +653,270 @@ public enum TextKey: String, Hashable, Sendable, CaseIterable {
     public static let percentKeysOfTheWeb: [TextKey: String] = [
         .duelsYouLess: "duels.youLess", .duelsYouMore: "duels.youMore", .duelsTheyLess: "duels.theyLess",
         .duelsTheyMore: "duels.theyMore", .leaguesLess: "leagues.less", .leaguesMore: "leagues.more",
+    ]
+
+    // MARK: - slice 4: the feed, the progress, the settings, "More", notifications on the device; the audit's keys
+    //
+    // The web's words (`feed.*`, `badges.about.*`, `milestones.name|after|summary.*`, `progressScreen.*`, `settings.*`,
+    // `more.*`, `nav.feed|progress|settings`). Their placeholders are in `slice4ArgumentKinds`, their plurals in
+    // `slice4Plurals`, the app's own in `slice4AppOnly` (read by `argumentKinds`, `isPlural` and `appOnly` above).
+    // Left out on purpose: `feed.yourReaction` (a sentence inside a sentence, which a `Phrase` cannot hold: the view
+    // names the group of an entry's reaction buttons with the entry's sentence), the browser's `settings.push.*` but
+    // `about`, `notOn` and `notOff` (the device's words are the app's own, `settings.device.*`),
+    // `settings.data.downloaded` (a share sheet, not a download: `settings.data.ready`), `settings.delete.noAnswer`
+    // ("Load the page again": `settings.delete.noAnswerApp`), `progressScreen.newBadgeLabel` is kept (the name of the
+    // celebration for VoiceOver).
+
+    /// The app's own (the audit of the dashboard round): "Done" above the number pad.
+    case commonDone = "common.done"
+    /// The app's own (the audit, A5): logs that waited on the device could not be read and are lost.
+    case dashboardLogsLost = "dashboard.logsLost"
+    /// The app's own (the audit of slice 3, I3): the question before a friend request from a link.
+    case friendsLinkQuestion = "friends.linkQuestion"
+    /// `%@`: the invite code.
+    case friendsLinkQuestionText = "friends.linkQuestionText"
+    case friendsLinkKeep = "friends.linkKeep"
+
+    // the main menu's page "More"
+    case navFeed = "nav.feed"
+    case navProgress = "nav.progress"
+    case navSettings = "nav.settings"
+    case moreTitle = "more.title"
+    case moreFeed = "more.feed"
+    case moreProgress = "more.progress"
+    case moreSettings = "more.settings"
+
+    // the feed
+    case feedTitle = "feed.title"
+    case feedList = "feed.list"
+    case feedEmpty = "feed.empty"
+    case feedLoadFailed = "feed.loadFailed"
+    /// `%@ reached level %lld.`
+    case feedLevelUp = "feed.levelUp"
+    case feedLevelUpMine = "feed.levelUpMine"
+    /// `%@`: the name, `%@`: the badge's name (`.key`).
+    case feedBadge = "feed.badge"
+    case feedBadgeMine = "feed.badgeMine"
+    case feedDuelWon = "feed.duelWon"
+    case feedDuelWonMine = "feed.duelWonMine"
+    case feedDuelWonAnonymous = "feed.duelWonAnonymous"
+    case feedDuelWonAnonymousMine = "feed.duelWonAnonymousMine"
+    case feedDuelDraw = "feed.duelDraw"
+    case feedDuelDrawMine = "feed.duelDrawMine"
+    case feedDuelDrawAnonymous = "feed.duelDrawAnonymous"
+    case feedDuelDrawAnonymousMine = "feed.duelDrawAnonymousMine"
+    /// `%@`: the name, `%@`: the milestone's words (`milestones.name.*`, `.key`).
+    case feedMilestone = "feed.milestone"
+    case feedMilestoneMine = "feed.milestoneMine"
+    case feedReactions = "feed.reactions"
+    case feedReactionCheer = "feed.reaction.cheer"
+    case feedReactionStrong = "feed.reaction.strong"
+    case feedReactionKeepGoing = "feed.reaction.keep_going"
+    case feedReactedCheer = "feed.reacted.cheer"
+    case feedReactedStrong = "feed.reacted.strong"
+    case feedReactedKeepGoing = "feed.reacted.keep_going"
+    /// `+%lld XP for your reaction.`
+    case feedEarned = "feed.earned"
+    case feedProblemEntryGone = "feed.problem.entryGone"
+    case feedProblemOwnEntry = "feed.problem.ownEntry"
+
+    // what each badge is for (the progress screen)
+    case badgeAboutFirstCheckIn = "badges.about.first_check_in"
+    case badgeAboutFirstSmokeFreeDay = "badges.about.first_smoke_free_day"
+    case badgeAboutCheckInStreak7 = "badges.about.check_in_streak_7"
+    case badgeAboutCheckInStreak30 = "badges.about.check_in_streak_30"
+    case badgeAboutCheckInStreak100 = "badges.about.check_in_streak_100"
+    case badgeAboutCheckInStreak365 = "badges.about.check_in_streak_365"
+    case badgeAboutUnderLimitStreak7 = "badges.about.under_limit_streak_7"
+    case badgeAboutUnderLimitStreak30 = "badges.about.under_limit_streak_30"
+    case badgeAboutLimitHalved = "badges.about.limit_halved"
+    case badgeAboutTargetReached = "badges.about.target_reached"
+    case badgeAboutFirstDuelWon = "badges.about.first_duel_won"
+    case badgeAboutFiveDuelsWon = "badges.about.five_duels_won"
+    case badgeAboutLeagueChampionWeek = "badges.about.league_champion_week"
+    case badgeAboutLeagueChampionMonth = "badges.about.league_champion_month"
+    case badgeAboutLeagueChampionQuarter = "badges.about.league_champion_quarter"
+    case badgeAboutLeagueChampionHalfYear = "badges.about.league_champion_half_year"
+    case badgeAboutCheerleader = "badges.about.cheerleader"
+
+    // the health milestones: in the feed (`name`), on the progress screen (`after`, `summary`)
+    case milestoneNameHeartRate = "milestones.name.heart_rate"
+    case milestoneNameCarbonMonoxide = "milestones.name.carbon_monoxide"
+    case milestoneNameCirculation = "milestones.name.circulation"
+    case milestoneNameBreathing = "milestones.name.breathing"
+    case milestoneNameHeartDiseaseHalved = "milestones.name.heart_disease_halved"
+    case milestoneNameStroke = "milestones.name.stroke"
+    case milestoneNameLungCancerHalved = "milestones.name.lung_cancer_halved"
+    case milestoneNameHeartDiseaseGone = "milestones.name.heart_disease_gone"
+    case milestoneAfterHeartRate = "milestones.after.heart_rate"
+    case milestoneAfterCarbonMonoxide = "milestones.after.carbon_monoxide"
+    case milestoneAfterCirculation = "milestones.after.circulation"
+    case milestoneAfterBreathing = "milestones.after.breathing"
+    case milestoneAfterHeartDiseaseHalved = "milestones.after.heart_disease_halved"
+    case milestoneAfterStroke = "milestones.after.stroke"
+    case milestoneAfterLungCancerHalved = "milestones.after.lung_cancer_halved"
+    case milestoneAfterHeartDiseaseGone = "milestones.after.heart_disease_gone"
+    case milestoneSummaryHeartRate = "milestones.summary.heart_rate"
+    case milestoneSummaryCarbonMonoxide = "milestones.summary.carbon_monoxide"
+    case milestoneSummaryCirculation = "milestones.summary.circulation"
+    case milestoneSummaryBreathing = "milestones.summary.breathing"
+    case milestoneSummaryHeartDiseaseHalved = "milestones.summary.heart_disease_halved"
+    case milestoneSummaryStroke = "milestones.summary.stroke"
+    case milestoneSummaryLungCancerHalved = "milestones.summary.lung_cancer_halved"
+    case milestoneSummaryHeartDiseaseGone = "milestones.summary.heart_disease_gone"
+
+    // the progress screen
+    case progressScreenTitle = "progressScreen.title"
+    case progressScreenBadges = "progressScreen.badges"
+    case progressScreenBadgesFailed = "progressScreen.badgesFailed"
+    case progressScreenWhenAwarded = "progressScreen.whenAwarded"
+    /// `%lld of %lld earned`.
+    case progressScreenEarnedCount = "progressScreen.earnedCount"
+    /// `Earned on %@`: the day, month and year in the account's time zone.
+    case progressScreenEarnedOn = "progressScreen.earnedOn"
+    case progressScreenNotYet = "progressScreen.notYet"
+    case progressScreenNew = "progressScreen.new"
+    case progressScreenNewBadgeLabel = "progressScreen.newBadgeLabel"
+    /// `New badge: %@` (the badge's name, `.key`).
+    case progressScreenNewBadge = "progressScreen.newBadge"
+    case progressScreenHealth = "progressScreen.health"
+    case progressScreenHealthFailed = "progressScreen.healthFailed"
+    /// `Counted from %@, %@.`: the date and the time (24 hours) in the account's time zone.
+    case progressScreenSince = "progressScreen.since"
+    case progressScreenNothingYet = "progressScreen.nothingYet"
+    case progressScreenLead = "progressScreen.lead"
+    case progressScreenReached = "progressScreen.reached"
+    /// `This time is reached on %@, …`.
+    case progressScreenDue = "progressScreen.due"
+    case progressScreenVaping = "progressScreen.vaping"
+    case progressScreenDisclaimer = "progressScreen.disclaimer"
+    case progressScreenSources = "progressScreen.sources"
+
+    // the settings
+    case settingsTitle = "settings.title"
+    case settingsFailed = "settings.failed"
+    case settingsNotSaved = "settings.notSaved"
+    case settingsSave = "settings.save"
+    case settingsProfileTitle = "settings.profile.title"
+    case settingsProfileDisplayName = "settings.profile.displayName"
+    case settingsProfileDisplayNameHint = "settings.profile.displayNameHint"
+    case settingsProfileNameRequired = "settings.profile.nameRequired"
+    case settingsProfileAvatar = "settings.profile.avatar"
+    /// `Avatar %lld`.
+    case settingsProfileAvatarNumber = "settings.profile.avatarNumber"
+    case settingsProfileLanguage = "settings.profile.language"
+    case settingsProfileTimeZone = "settings.profile.timeZone"
+    case settingsProfileTimeZoneHint = "settings.profile.timeZoneHint"
+    /// `%@`: the device's zone.
+    case settingsProfileUseDeviceZone = "settings.profile.useDeviceZone"
+    case settingsProfileEmail = "settings.profile.email"
+    case settingsProfileEmailHint = "settings.profile.emailHint"
+    case settingsProfileSave = "settings.profile.save"
+    case settingsProfileSaved = "settings.profile.saved"
+    case settingsProfileUnchanged = "settings.profile.unchanged"
+    case settingsLanguageEn = "settings.language.en"
+    case settingsLanguageDe = "settings.language.de"
+    case settingsPrivacyTitle = "settings.privacy.title"
+    case settingsPrivacyMilestones = "settings.privacy.milestones"
+    case settingsPrivacyFromTwoWeeks = "settings.privacy.from_two_weeks"
+    case settingsPrivacyFromTwoWeeksHint = "settings.privacy.from_two_weeksHint"
+    case settingsPrivacyPrivate = "settings.privacy.private"
+    case settingsPrivacyPrivateHint = "settings.privacy.privateHint"
+    case settingsPrivacyAll = "settings.privacy.all"
+    case settingsPrivacyAllHint = "settings.privacy.allHint"
+    case settingsPrivacyUnknown = "settings.privacy.unknown"
+    case settingsPrivacyChoose = "settings.privacy.choose"
+    case settingsPrivacyFeed = "settings.privacy.feed"
+    case settingsPrivacyFeedHint = "settings.privacy.feedHint"
+    case settingsPrivacySaved = "settings.privacy.saved"
+    case settingsNotificationsTitle = "settings.notifications.title"
+    case settingsNotificationsCheckInReminder = "settings.notifications.checkInReminder"
+    case settingsNotificationsReminderTime = "settings.notifications.reminderTime"
+    case settingsNotificationsStreakAtRisk = "settings.notifications.streakAtRisk"
+    case settingsNotificationsDuels = "settings.notifications.duels"
+    case settingsNotificationsLeagues = "settings.notifications.leagues"
+    case settingsNotificationsReactions = "settings.notifications.reactions"
+    case settingsNotificationsNudges = "settings.notifications.nudges"
+    case settingsNotificationsBadges = "settings.notifications.badges"
+    case settingsNotificationsQuietHours = "settings.notifications.quietHours"
+    case settingsNotificationsQuietFrom = "settings.notifications.quietFrom"
+    case settingsNotificationsQuietUntil = "settings.notifications.quietUntil"
+    case settingsNotificationsQuietNote = "settings.notifications.quietNote"
+    case settingsNotificationsNoQuietHours = "settings.notifications.noQuietHours"
+    case settingsNotificationsSaved = "settings.notifications.saved"
+    case settingsPushAbout = "settings.push.about"
+    case settingsPushNotOn = "settings.push.notOn"
+    case settingsPushNotOff = "settings.push.notOff"
+    /// The app's own words for push on the device (the web's speak of a browser).
+    case settingsDeviceTitle = "settings.device.title"
+    case settingsDeviceOn = "settings.device.on"
+    case settingsDeviceOff = "settings.device.off"
+    case settingsDeviceTurnOn = "settings.device.turnOn"
+    case settingsDeviceTurnOff = "settings.device.turnOff"
+    case settingsDeviceDenied = "settings.device.denied"
+    case settingsDeviceNotRegistered = "settings.device.notRegistered"
+    case settingsDataTitle = "settings.data.title"
+    case settingsDataAbout = "settings.data.about"
+    case settingsDataDownload = "settings.data.download"
+    /// Plural, `%lld` minutes until the next export.
+    case settingsDataLimit = "settings.data.limit"
+    /// The app's own: the file is ready for the share sheet (the web's says it was downloaded).
+    case settingsDataReady = "settings.data.ready"
+    case settingsDeleteTitle = "settings.delete.title"
+    case settingsDeleteAbout = "settings.delete.about"
+    case settingsDeleteKeep = "settings.delete.keep"
+    case settingsDeletePassword = "settings.delete.password"
+    case settingsDeletePasswordHint = "settings.delete.passwordHint"
+    case settingsDeletePasswordRequired = "settings.delete.passwordRequired"
+    case settingsDeleteConfirm = "settings.delete.confirm"
+    case settingsDeleteConfirmRequired = "settings.delete.confirmRequired"
+    case settingsDeleteSubmit = "settings.delete.submit"
+    case settingsDeleteWrongPassword = "settings.delete.wrongPassword"
+    /// Plural, `%lld` minutes.
+    case settingsDeleteTooMany = "settings.delete.tooMany"
+    case settingsDeleteTooManyLater = "settings.delete.tooManyLater"
+    case settingsDeleteServerFailed = "settings.delete.serverFailed"
+    case settingsDeleteDone = "settings.delete.done"
+    /// The app's own: the web's `settings.delete.noAnswer` says "Load the page again".
+    case settingsDeleteNoAnswerApp = "settings.delete.noAnswerApp"
+    // Your plan (FR-PLAN-01, FR-PLAN-03). The web's words of the branch `dev/web-leftovers`, not on this branch's web
+    // yet: the app's own until that branch is merged (then `CatalogTests` says to take them off `slice4AppOnly`).
+    case settingsPlanTitle = "settings.plan.title"
+    /// `%@`: the baseline with one decimal in the account's language ("7.4", "7,4").
+    case settingsPlanBaseline = "settings.plan.baseline"
+    /// `%lld`: today's limit.
+    case settingsPlanLimit = "settings.plan.limit"
+    /// `%@`: the day, month and year from which the change counts.
+    case settingsPlanPending = "settings.plan.pending"
+    case settingsPlanSave = "settings.plan.save"
+    case settingsPlanSaved = "settings.plan.saved"
+    case settingsPlanUnchanged = "settings.plan.unchanged"
+
+    /// The placeholders of the keys of slice 4 (`argumentKinds`); a key that is not here has none.
+    static let slice4ArgumentKinds: [TextKey: [PhraseArgument.Kind]] = [
+        .feedLevelUp: [.text, .number], .feedLevelUpMine: [.number], .feedBadge: [.text, .text], .feedBadgeMine: [.text],
+        .feedDuelWon: [.text, .text], .feedDuelWonMine: [.text], .feedDuelWonAnonymous: [.text],
+        .feedDuelDraw: [.text, .text], .feedDuelDrawMine: [.text], .feedDuelDrawAnonymous: [.text],
+        .feedMilestone: [.text, .text], .feedMilestoneMine: [.text],
+        .feedReactedCheer: [.text], .feedReactedStrong: [.text], .feedReactedKeepGoing: [.text], .feedEarned: [.number],
+        .progressScreenEarnedCount: [.number, .number], .progressScreenEarnedOn: [.text], .progressScreenNewBadge: [.text],
+        .progressScreenSince: [.text, .text], .progressScreenDue: [.text],
+        .settingsProfileAvatarNumber: [.number], .settingsProfileUseDeviceZone: [.text],
+        .settingsDataLimit: [.number], .settingsDeleteTooMany: [.number],
+        .settingsPlanBaseline: [.text], .settingsPlanLimit: [.number], .settingsPlanPending: [.text],
+        .friendsLinkQuestionText: [.text],
+    ]
+
+    /// The keys of slice 4 with plural forms (`isPlural`).
+    static let slice4Plurals: Set<TextKey> = [.settingsDataLimit, .settingsDeleteTooMany]
+
+    /// The keys of slice 4 the web does not have (`appOnly`).
+    static let slice4AppOnly: Set<TextKey> = [
+        .commonDone, .dashboardLogsLost, .friendsLinkQuestion, .friendsLinkQuestionText, .friendsLinkKeep,
+        .settingsDeviceTitle, .settingsDeviceOn, .settingsDeviceOff, .settingsDeviceTurnOn, .settingsDeviceTurnOff,
+        .settingsDeviceDenied, .settingsDeviceNotRegistered, .settingsDataReady, .settingsDeleteNoAnswerApp,
+        .settingsPlanTitle, .settingsPlanBaseline, .settingsPlanLimit, .settingsPlanPending, .settingsPlanSave,
+        .settingsPlanSaved, .settingsPlanUnchanged,
     ]
 }
 
