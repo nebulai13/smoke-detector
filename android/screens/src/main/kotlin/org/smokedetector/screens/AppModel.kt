@@ -97,7 +97,17 @@ public class AppModel(
         val first = synchronized(lock) { !started.also { started = true } }
         if (first) {
             services.session.onChange(::sessionChanged)
-            services.session.onUserChange { synchronized(lock) { sessionEvents += 1 } }
+            services.session.onUserChange { userId ->
+                synchronized(lock) {
+                    sessionEvents += 1
+                    // The held invite belongs to the account it was opened for (or to whoever signs in next, when it
+                    // was opened signed out): another account, or nobody, drops it.
+                    if (inviteOwner != null && userId != inviteOwner) {
+                        dropInvite()
+                        publishInvite()
+                    }
+                }
+            }
             // Listening before anything is asked: "the connection is back" right after the start is not missed.
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 connectionBack.collect { if (route.value is Route.OfflineStart) tryAgain() }
@@ -156,7 +166,7 @@ public class AppModel(
 
     private fun planSavedLocked(me: Me) {
         setAccount(me)
-        show(listOf(if (me.onboardingComplete) Route.Home else Route.Onboarding))
+        show(entryStack(me))
     }
 
     override fun logOut(): Job = synchronized(lock) {
@@ -249,7 +259,7 @@ public class AppModel(
             _offlineStart.value = null
             offlineFor = null
             setAccount(me)
-            show(listOf(if (me.onboardingComplete) Route.Home else Route.Onboarding))
+            show(entryStack(me))
         }
     }
 
@@ -374,6 +384,22 @@ public class AppModel(
     private fun setAccount(me: Me?) {
         _account.value = me
         _language.value = me?.locale
+        // slice 3: an invite opened signed out belongs to the account that signs in; one of another account, or of an
+        // account that is gone, is dropped.
+        when {
+            invite == null -> Unit
+            me == null -> if (inviteOwner != null) dropInvite()
+            inviteOwner == null -> inviteOwner = me.id
+            inviteOwner != me.id -> dropInvite()
+        }
+        publishInvite()
+    }
+
+    /** Where an account opens: the onboarding without a plan; with one "Today", and the friends above it while an invite waits. */
+    private fun entryStack(me: Me): List<Route> = when {
+        !me.onboardingComplete -> listOf(Route.Onboarding)
+        invite != null -> listOf(Route.Home, Route.Friends)
+        else -> listOf(Route.Home)
     }
 
     /** A screen on top of the ones before; one that is in the stack already is gone back to instead. */
@@ -385,6 +411,7 @@ public class AppModel(
     private fun show(newStack: List<Route>) {
         stack = newStack
         _route.value = newStack.last()
+        _mainTab.value = MainTab.entries.firstOrNull { it.route == newStack.last() }
     }
 
     /** A screen that has no screen before it (loading, cannot start, the offline start). */
@@ -414,41 +441,63 @@ public class AppModel(
         return DashboardModel(services, me, device, lastProduct, this, ::accountHasNoPlan, scope, triggers)
     }
 
-    // --- slice 3: the main menu, friends, duels, leagues and the invite link (not built yet) ---
+    // --- slice 3: the main menu, friends, duels, leagues and the invite link ---
+    //
+    // The invite that waits ([invite]) and the account it belongs to ([inviteOwner]: the account loaded when the link was
+    // opened, or the one that signs in next when nobody was) change under [lock], like the route. The friends model
+    // takes it through [takeInvite] (this lock, never the model's: a model never holds its own lock while it calls
+    // here, and this model never calls a screen model).
+
+    private var invite: HeldInvite? = null
+    private var inviteOwner: String? = null
+    private val _mainTab = MutableStateFlow<MainTab?>(null)
+    private val _heldInvite = MutableStateFlow<HeldInvite?>(null)
+    private val _loginNote = MutableStateFlow<Text?>(null)
 
     /**
      * The entry of the main menu of the screen shown ([MainTab.Today] at [Route.Home], [MainTab.Friends] at
      * [Route.Friends], …, [MainTab.More] at [Route.More]); `null` on every other screen (signed out, the onboarding,
      * loading, the offline start), which has no menu.
      */
-    public val mainTab: StateFlow<MainTab?>
-        get() = TODO("not built yet")
+    public val mainTab: StateFlow<MainTab?> = _mainTab.asStateFlow()
 
     /**
      * An entry of the main menu: [MainTab.Today] shows [Route.Home] alone, any other entry its screen right above it
      * (the stack is `[Home, that screen]`, so the back button leads to "Today" and from there out of the app). The
      * guards hold: signed out it leads to the login, without a plan to the onboarding.
      */
-    public fun openMain(tab: MainTab): Unit = TODO("not built yet")
+    public fun openMain(tab: MainTab): Unit = synchronized(lock) {
+        val me = _account.value
+        when {
+            me == null -> show(listOf(Route.Login))
+            !me.onboardingComplete -> show(listOf(Route.Onboarding))
+            tab == MainTab.Today -> show(listOf(Route.Home))
+            else -> show(listOf(Route.Home, tab.route))
+        }
+    }
 
     /**
      * The friends screen of the account loaded, for [Route.Friends] (made by the UI when it shows the screen, [scope] its
      * `viewModelScope`). It takes the invite link that waits ([heldInvite]) when it starts, once.
      * @throws IllegalStateException when no account with a plan is loaded.
      */
-    public fun friends(scope: CoroutineScope): FriendsModel = TODO("not built yet")
+    public fun friends(scope: CoroutineScope): FriendsModel {
+        val me = accountWithPlan()
+
+        return FriendsModel(services, me, { takeInvite(me.id) }, scope, heldInvite)
+    }
 
     /**
      * The duels screen of the account loaded, for [Route.Duels].
      * @throws IllegalStateException when no account with a plan is loaded.
      */
-    public fun duels(scope: CoroutineScope): DuelsModel = TODO("not built yet")
+    public fun duels(scope: CoroutineScope): DuelsModel = DuelsModel(services, accountWithPlan(), scope)
 
     /**
      * The leagues screen of the account loaded, for [Route.Leagues].
      * @throws IllegalStateException when no account with a plan is loaded.
      */
-    public fun leagues(scope: CoroutineScope): LeaguesModel = TODO("not built yet")
+    public fun leagues(scope: CoroutineScope): LeaguesModel = LeaguesModel(services, accountWithPlan(), scope)
 
     /**
      * The app was opened with an invite link (FR-FRND-01; HLD §6.2 "The invite link"). Receiving the link is the app
@@ -465,16 +514,55 @@ public class AppModel(
      * The held invite belongs to whoever signs in next: a logout, a session that ends, or another account signing in
      * drops it (no request ever goes out as somebody the link was not opened for).
      */
-    public fun inviteLinkOpened(link: String): Unit = TODO("not built yet")
+    public fun inviteLinkOpened(link: String) {
+        val code = codeOfLink(link)
+        synchronized(lock) {
+            val me = _account.value
+            invite = HeldInvite(code)
+            inviteOwner = me?.id
+            publishInvite()
+            when {
+                // Signed out: the login says why. Starting (loading, the offline start, "cannot start"): the start decides,
+                // and the invite waits for the account it loads.
+                me == null -> if (_route.value == Route.Login || _route.value == Route.Register || _route.value == Route.ForgotPassword) {
+                    show(listOf(Route.Login))
+                }
+                !me.onboardingComplete -> show(listOf(Route.Onboarding))
+                else -> show(listOf(Route.Home, Route.Friends))
+            }
+        }
+    }
 
     /** The invite link that waits to be sent, `null` when none does (taken by the friends screen, or dropped). */
-    public val heldInvite: StateFlow<HeldInvite?>
-        get() = TODO("not built yet")
+    public val heldInvite: StateFlow<HeldInvite?> = _heldInvite.asStateFlow()
 
     /**
      * What the login screen says above its form: [StringKey.LoginInvite] ("Log in to answer the invitation…") while an
      * invite link waits and nobody is signed in, `null` otherwise.
      */
-    public val loginNote: StateFlow<Text?>
-        get() = TODO("not built yet")
+    public val loginNote: StateFlow<Text?> = _loginNote.asStateFlow()
+
+    private fun accountWithPlan(): Me =
+        _account.value?.takeIf { it.onboardingComplete } ?: throw IllegalStateException("No account with a plan is loaded.")
+
+    /** The friends screen of [userId] takes the invite that waits for that account, once. */
+    private fun takeInvite(userId: String): HeldInvite? = synchronized(lock) {
+        val held = invite ?: return null
+        if (inviteOwner != userId || _account.value?.id != userId) return null
+        dropInvite()
+        publishInvite()
+        held
+    }
+
+    /** Holding [lock]. */
+    private fun dropInvite() {
+        invite = null
+        inviteOwner = null
+    }
+
+    /** Holding [lock]. */
+    private fun publishInvite() {
+        _heldInvite.value = invite
+        _loginNote.value = if (invite != null && _account.value == null) words(StringKey.LoginInvite) else null
+    }
 }
