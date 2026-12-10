@@ -351,13 +351,15 @@ class RoomLogbooks(private val context: Context, private val apiFor: (String) ->
      *
      * 1. The account is marked as erased: from now on [logbookFor] of it throws for as long as the process lives, so
      *    neither the dashboard's sync nor the background sync can open (and so make) the database again.
-     * 2. The database this process holds open for it is closed (after the transaction that runs, if any) and dropped
-     *    from the cache. A [Logbook] handed out earlier for this account fails from then on.
+     * 2. The database this process holds open for it is closed (after the transaction that runs, if any), and only once
+     *    the close succeeded is it dropped from the cache. A [Logbook] handed out earlier for this account fails from
+     *    then on. When the close throws, the entry stays in the cache (so a later [erase] closes it again), no file is
+     *    deleted, and the failure goes up to the caller; the account stays marked as erased.
      * 3. Its files are deleted with `Context.deleteDatabase(logbookStoreName(userId))`, which removes the database
      *    file and, next to it, its `-journal`, `-shm` and `-wal` files (and SQLite's `-mj*` master journals). Only
      *    this account's name is passed: another account's database is never touched.
      *
-     * Throws [IOException] when the file is still there afterwards (the deletion of the account goes on all the same,
+     * Throws what the close threw (see 2.), or [IOException] when the file is still there afterwards (the deletion of the account goes on all the same,
      * see [org.smokedetector.screens.DeleteAccountModel]). Not for a logout: there the store stays cached and is cleared
      * and compacted instead (see [compact]), because a sync of that logbook may still be finishing.
      */
@@ -365,16 +367,9 @@ class RoomLogbooks(private val context: Context, private val apiFor: (String) ->
         mutex.withLock {
             require(ACCOUNT_ID.matches(userId)) { "Not an account id." }
             erased += userId
-            val store = open.remove(userId)?.second
-            try {
-                store?.close()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Closing failed: the files are deleted all the same (a database deleted while open is gone with its
-                // last handle).
-                logger.log("The logbook could not be closed before it was erased (${e.javaClass.simpleName}).")
-            }
+            // Dropped from the cache only after the close succeeded: a close that throws leaves the entry, and goes up.
+            open[userId]?.second?.close()
+            open.remove(userId)
             val name = logbookStoreName(userId)
             val gone = withContext(Dispatchers.IO) {
                 val app = context.applicationContext
