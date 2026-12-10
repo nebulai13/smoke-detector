@@ -108,17 +108,30 @@ internal class HttpSession(
         return { userListeners -= listener }
     }
 
-    /** Must be called holding [lock]. Tells the listeners of what changed, and only that. */
+    /** Must be called holding [lock]. Tells the listeners of what changed, and only that ([tell]). */
     private fun setState(nextStatus: SessionStatus, nextToken: String?) {
         token = nextToken
         val nextUser = userIdOfToken(nextToken)
         if (nextUser != user) {
             user = nextUser
-            for (listener in userListeners) listener(nextUser)
+            for (listener in userListeners) tell { listener(nextUser) }
         }
         if (nextStatus != status) {
             status = nextStatus
-            for (listener in listeners) listener(nextStatus)
+            for (listener in listeners) tell { listener(nextStatus) }
+        }
+    }
+
+    /**
+     * Calls one listener. One that throws breaks nothing: the change is complete, the other listeners are told, and the
+     * call that caused the change carries on. Its exception goes to the logger by its class name only (its message
+     * might quote anything).
+     */
+    private inline fun tell(call: () -> Unit) {
+        try {
+            call()
+        } catch (e: Exception) {
+            logger.log("A session listener failed (${e.javaClass.simpleName}).")
         }
     }
 
@@ -217,6 +230,12 @@ internal class HttpSession(
                     // Cannot be read now: owed, so that the next start reads it again and delivers it.
                     logger.log("The refresh token could not be read for the logout (${e.javaClass.simpleName}).")
                     noted = attempt("Noting the owed logout") { deviceFlags.setLogoutOwed(true) }
+                    if (!noted) {
+                        // Neither sent nor noted: a token left behind would sign the user in again at the next start.
+                        logger.log("The logout could neither be sent nor noted; the refresh token is removed instead.")
+                        synchronized(lock) { heldRefreshToken = null }
+                        attempt("Removing the refresh token") { tokenStore.clear() }
+                    }
                     return@withLock null
                 }
                 if (present == null) {
@@ -266,6 +285,18 @@ internal class HttpSession(
         }
     }
 
+    override suspend fun writeHeldToken() {
+        if (synchronized(lock) { heldRefreshToken } == null) return
+        withContext(NonCancellable) {
+            storage.withLock {
+                val held = synchronized(lock) { heldRefreshToken } ?: return@withLock
+                if (attempt("Storing the rotated refresh token again") { tokenStore.write(held) }) {
+                    synchronized(lock) { if (heldRefreshToken == held) heldRefreshToken = null }
+                }
+            }
+        }
+    }
+
     /** Forgets the token on this device only: what a log out does here, without telling the server. */
     private fun forgetHere() = synchronized(lock) {
         if (token != null || status == SessionStatus.SignedIn) {
@@ -281,8 +312,14 @@ internal class HttpSession(
      * login came in between, which it leaves alone).
      */
     private suspend fun deliverOwedLogout(started: Long): SessionStatus {
-        // A store that cannot be read is "cannot tell": thrown, and the status stays.
-        val refreshToken = presentableRefreshToken()
+        // The token and the generation in one step under the storage lock: a login adopted after the check of the note
+        // has replaced the token, and its token must never go to /auth/logout. A store that cannot be read is "cannot
+        // tell": thrown, and the status stays.
+        val toDeliver = storage.withLock {
+            if (generation() != started) LoginInBetween else presentableRefreshTokenLocked()
+        }
+        if (toDeliver === LoginInBetween) return synchronized(lock) { settled() }
+        val refreshToken = toDeliver as String?
         val outcome = if (refreshToken == null) LogoutOutcome.CannotBeDelivered else sendLogout(refreshToken)
         if (outcome != LogoutOutcome.StillOwed) {
             withContext(NonCancellable) {
@@ -295,6 +332,9 @@ internal class HttpSession(
             settled()
         }
     }
+
+    /** What the start finds instead of a token when a login was adopted since it read the note. */
+    private object LoginInBetween
 
     private enum class LogoutOutcome { Delivered, CannotBeDelivered, StillOwed }
 
@@ -332,16 +372,30 @@ internal class HttpSession(
         if (!answer.isSuccess) throw problemFrom(answer)
         val tokens = readSession(answer)
         // Once the answer is here, adopting it is one step that a cancelled caller does not cut in half.
-        withContext(NonCancellable) {
+        val adopted = withContext(NonCancellable) {
             storage.withLock {
-                if (!loginStillCounts(ticket)) {
-                    logger.log("A login answer arrived after a logout, an end or a newer login; it was dropped.")
-                    return@withLock
+                if (!loginStillCounts(ticket)) return@withLock false
+                // Over a logout that is still owed, the note goes first: a note left set next to the new token would
+                // make the next refresh sign the new login out and the next start send its token to /auth/logout. A
+                // note that cannot be cleared makes the login fail, and the old token stays for the owed logout. A flag
+                // that cannot be read counts as set.
+                val owed = try {
+                    deviceFlags.logoutOwed()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    true
                 }
+                if (owed) deviceFlags.setLogoutOwed(false)
                 // A store that refuses the token makes the login fail: a session that cannot survive a restart of the app
-                // would look signed in and be lost without a word.
-                tokenStore.write(tokens.refresh)
-                val adopted = synchronized(lock) {
+                // would look signed in and be lost without a word. The note is set again for the logout still owed.
+                try {
+                    tokenStore.write(tokens.refresh)
+                } catch (e: Exception) {
+                    if (owed) attempt("Noting the owed logout again") { deviceFlags.setLogoutOwed(true) }
+                    throw e
+                }
+                synchronized(lock) {
                     if (!loginStillCounts(ticket)) return@synchronized false
                     newestLoginAdopted = ticket
                     generation += 1
@@ -350,9 +404,12 @@ internal class HttpSession(
                     setState(SessionStatus.SignedIn, tokens.access)
                     true
                 }
-                // The token of this answer has replaced the one an owed logout was meant for.
-                if (adopted) attempt("Clearing the note of an owed logout") { deviceFlags.setLogoutOwed(false) }
             }
+        }
+        if (!adopted) {
+            logger.log("A login answer arrived after a logout, an end or a newer login; it was dropped.")
+            // As on iOS: the caller must not carry on as if signed in.
+            throw CancellationException("The answer of this login came too late and was dropped.")
         }
     }
 
