@@ -37,6 +37,8 @@ import org.smokedetector.core.logging.createLogbook
 import org.smokedetector.core.logging.logbookStoreName
 import org.smokedetector.core.session.CoreLogger
 import org.smokedetector.screens.Logbooks
+import java.io.File
+import java.io.IOException
 import java.time.Instant
 
 // The logbook of one account on the device (FR-LOG-02, NFR-03; HLD §6.4): Room, one database per account, named
@@ -302,9 +304,13 @@ class RoomLogbooks(private val context: Context, private val apiFor: (String) ->
     private val mutex = Mutex()
     private val open = HashMap<String, Pair<Logbook, RoomLogbookStore>>()
 
+    /** The accounts whose logbook was [erase]d in this process: their database is never opened again. */
+    private val erased = HashSet<String>()
+
     override suspend fun logbookFor(userId: String): Logbook = mutex.withLock {
         // The id names a file: only what an id of the server can be (a UUID).
         require(ACCOUNT_ID.matches(userId)) { "Not an account id." }
+        check(userId !in erased) { "This account's logbook was erased." }
         open.getOrPut(userId) {
             val database = Room.databaseBuilder(context.applicationContext, LogbookDatabase::class.java, logbookStoreName(userId))
                 .addCallback(SecureDelete { on -> if (!on) logger.log("The logbook's database did not turn on secure_delete.") })
@@ -340,25 +346,50 @@ class RoomLogbooks(private val context: Context, private val apiFor: (String) ->
     }
 
     /**
-     * Deletes the logbook of [userId] from this device for good: the database is closed (if this process has it open)
-     * and dropped from the cache under the lock, then its files (`databases/<name>` with its `-wal`, `-shm` and
-     * `-journal`) are removed (`Context.deleteDatabase`). `true` when the files are gone or were never there.
+     * Erases the logbook of [userId] from this device for good, for an account that was deleted (FR-ACC-08, NFR-03;
+     * [Logbooks.erase]). Under the lock, in this order:
      *
-     * For when the account's data is erased for good (the account was deleted). There is no account deletion on Android
-     * yet, so nothing calls this. Not for a logout: there the store stays cached and is cleared and compacted instead
-     * (see [compact]), because a sync of that logbook may still be finishing. A [Logbook] handed out earlier for this
-     * account fails from then on; the next [logbookFor] opens a new, empty database.
+     * 1. The account is marked as erased: from now on [logbookFor] of it throws for as long as the process lives, so
+     *    neither the dashboard's sync nor the background sync can open (and so make) the database again.
+     * 2. The database this process holds open for it is closed (after the transaction that runs, if any) and dropped
+     *    from the cache. A [Logbook] handed out earlier for this account fails from then on.
+     * 3. Its files are deleted with `Context.deleteDatabase(logbookStoreName(userId))`, which removes the database
+     *    file and, next to it, its `-journal`, `-shm` and `-wal` files (and SQLite's `-mj*` master journals). Only
+     *    this account's name is passed: another account's database is never touched.
+     *
+     * Throws [IOException] when the file is still there afterwards (the deletion of the account goes on all the same,
+     * see [org.smokedetector.screens.DeleteAccountModel]). Not for a logout: there the store stays cached and is cleared
+     * and compacted instead (see [compact]), because a sync of that logbook may still be finishing.
      */
-    suspend fun deleteForGood(userId: String): Boolean = mutex.withLock {
-        require(ACCOUNT_ID.matches(userId)) { "Not an account id." }
-        open.remove(userId)?.second?.close()
-        val name = logbookStoreName(userId)
-        withContext(Dispatchers.IO) {
-            context.applicationContext.deleteDatabase(name) || !context.applicationContext.getDatabasePath(name).exists()
+    override suspend fun erase(userId: String) {
+        mutex.withLock {
+            require(ACCOUNT_ID.matches(userId)) { "Not an account id." }
+            erased += userId
+            val store = open.remove(userId)?.second
+            try {
+                store?.close()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Closing failed: the files are deleted all the same (a database deleted while open is gone with its
+                // last handle).
+                logger.log("The logbook could not be closed before it was erased (${e.javaClass.simpleName}).")
+            }
+            val name = logbookStoreName(userId)
+            val gone = withContext(Dispatchers.IO) {
+                val app = context.applicationContext
+                app.deleteDatabase(name)
+                val file = app.getDatabasePath(name)
+                SIDE_FILES.none { File(file.path + it).exists() } && !file.exists()
+            }
+            if (!gone) throw IOException("The logbook's files could not all be deleted.")
         }
     }
 
     private companion object {
         val ACCOUNT_ID = Regex("^[A-Za-z0-9-]{1,64}$")
+
+        /** The files SQLite keeps next to a database; `deleteDatabase` removes them, and [erase] checks it did. */
+        val SIDE_FILES = listOf("-journal", "-shm", "-wal")
     }
 }
