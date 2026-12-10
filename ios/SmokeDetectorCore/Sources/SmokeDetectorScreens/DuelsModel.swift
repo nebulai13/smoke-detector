@@ -5,7 +5,7 @@ import SmokeDetectorCore
 /// The duels screen (slice 3; SRS FR-COMP-01 to FR-COMP-05, FR-COMP-08, FR-COMP-09, NFR-09; HLD §4.8, §6.2 "The duels
 /// screen"; web: `web/src/app/useDuels.ts`, `web/src/screens/DuelsScreen.tsx`, `web/src/screens/duels/*`). The screen
 /// of `Route.duels`. The view makes it when `AppModel.route` is `.duels`, for `app.account`, and calls `open()` once.
-/// The tests in `DuelsTests` say exactly what it must do. NOT BUILT YET: the bodies below are placeholders.
+/// The tests in `DuelsTests` say exactly what it must do.
 ///
 /// Everything goes through `app.services.api(for: accountId)`; the duel id travels in the BODY of `/duels/show`,
 /// `/duels/accept`, `/duels/decline` and `/duels/cancel`, the friend's id in the body of `POST /duels`, never in a path.
@@ -84,61 +84,338 @@ public final class DuelsModel {
     /// The duel whose days are on their way.
     public private(set) var loadingDays: String?
 
+    /// The number of the newest load: only its answer is shown.
+    @ObservationIgnored private var newestLoad = 0
+
     /// `nil` when no account is loaded.
     public init?(app: AppModel) {
-        // NOT BUILT YET
+        guard let account = app.account else {
+            return nil
+        }
         self.app = app
-        accountId = ""
+        accountId = account.id
     }
 
     // MARK: - What the view shows
 
     /// No duel in any list: `duels.none`.
     public var isEmpty: Bool {
-        false // NOT BUILT YET
+        incoming.isEmpty && outgoing.isEmpty && running.isEmpty && finished.isEmpty
     }
 
     /// A change is on its way: every other is disabled.
     public var isBusy: Bool {
-        false // NOT BUILT YET
+        working != nil
     }
 
     /// The four periods, in order.
     public var periods: [DuelPeriod] {
-        [] // NOT BUILT YET
+        DuelPeriod.allCases
     }
 
     // MARK: - Actions
 
     public func open() async {
-        // NOT BUILT YET
+        await load()
     }
 
     public func tryAgain() async {
-        // NOT BUILT YET
+        await load()
     }
 
     /// "Challenge" the friend chosen for the period chosen.
     public func challenge() async {
-        // NOT BUILT YET
+        guard !isBusy else {
+            return
+        }
+        let chosen = opponents.first { $0.userId == opponentId } ?? opponents.first
+        guard let chosen, begin(.challenge) else {
+            return
+        }
+        defer { working = nil }
+        do {
+            _ = try await api.send(Endpoint(.post, "/duels", body: DuelProposal(opponentId: chosen.userId, periodDays: period.rawValue), as: Duel.self))
+            status = Phrase(.duelsChallenged, .text(chosen.name))
+            await load(asWork: false)
+        } catch {
+            await refused(error)
+        }
     }
 
     public func accept(duelId: String) async {
-        // NOT BUILT YET
+        guard let row = incoming.first(where: { $0.duelId == duelId }), begin(.accept(duelId: duelId)) else {
+            return
+        }
+        defer { working = nil }
+        do {
+            let accepted = try await api.send(Endpoint(.post, "/duels/accept", body: DuelReference(duelId: duelId), as: Duel.self))
+            incoming.removeAll { $0.duelId == duelId }
+            if let place = classify(accepted) {
+                put(place)
+            }
+            if let startsOn = accepted.startsOn, let day = LocalDate.dayAndMonth(startsOn, language: app.language) {
+                status = Phrase(.duelsAccepted, row.name, .text(day))
+            } else {
+                status = Phrase(.duelsAcceptedNoDate, row.name)
+            }
+            await load(asWork: false)
+        } catch {
+            await refused(error)
+        }
     }
 
     public func decline(duelId: String) async {
-        // NOT BUILT YET
+        guard let row = incoming.first(where: { $0.duelId == duelId }), begin(.decline(duelId: duelId)) else {
+            return
+        }
+        defer { working = nil }
+        do {
+            _ = try await api.send(Endpoint(.post, "/duels/decline", body: DuelReference(duelId: duelId), as: NoContent.self))
+            incoming.removeAll { $0.duelId == duelId }
+            status = Phrase(.duelsDeclined, row.name)
+        } catch {
+            await refused(error)
+        }
     }
 
     /// "Take back" an own challenge (`POST /duels/cancel`).
     public func withdraw(duelId: String) async {
-        // NOT BUILT YET
+        guard let row = outgoing.first(where: { $0.duelId == duelId }), begin(.withdraw(duelId: duelId)) else {
+            return
+        }
+        defer { working = nil }
+        do {
+            _ = try await api.send(Endpoint(.post, "/duels/cancel", body: DuelReference(duelId: duelId), as: NoContent.self))
+            outgoing.removeAll { $0.duelId == duelId }
+            status = Phrase(.duelsWithdrawn, row.name)
+        } catch {
+            await refused(error)
+        }
     }
 
     /// "Show the days" / hide them again.
     public func toggleDays(duelId: String) async {
-        // NOT BUILT YET
+        if days[duelId] != nil {
+            days[duelId] = nil
+            return
+        }
+        guard loadingDays == nil, let row = (running + finished).first(where: { $0.duelId == duelId }), row.showsDays else {
+            return
+        }
+        loadingDays = duelId
+        defer { loadingDays = nil }
+        do {
+            let detail = try await api.send(Endpoint(.post, "/duels/show", body: DuelReference(duelId: duelId), as: DuelDetail.self))
+            // The levels in words, and nothing else of the answer.
+            days[duelId] = DuelDaysTable(name: row.name, rows: detail.days.map { day in
+                DuelDayRow(
+                    day: day.day,
+                    mine: day.mine.flatMap(DuelDayLevel.init(rawValue:)).map { Phrase($0.nameKey) } ?? Phrase(.duelsStillOpen),
+                    theirs: day.theirs.flatMap(DuelDayLevel.init(rawValue:)).map { Phrase($0.nameKey) } ?? Phrase(.duelsNotFinal)
+                )
+            })
+        } catch {
+            message = Problems.explain(error).message ?? Phrase(.problemUnexpected)
+        }
+    }
+
+    // MARK: - Inside
+
+    private enum Place {
+        case incoming(DuelRow)
+        case outgoing(DuelRow)
+        case running(DuelRow)
+        case finished(DuelRow)
+    }
+
+    private var api: API {
+        app.services.api(for: accountId)
+    }
+
+    private func begin(_ work: DuelsWork) -> Bool {
+        guard working == nil else {
+            return false
+        }
+        working = work
+        message = nil
+        status = nil
+        return true
+    }
+
+    private func put(_ place: Place) {
+        switch place {
+        case let .incoming(row): incoming.append(row)
+        case let .outgoing(row): outgoing.append(row)
+        case let .running(row): running.append(row)
+        case let .finished(row): finished.append(row)
+        }
+    }
+
+    /// Loads the duels and the friends together; only the newest load is shown.
+    private func load(asWork: Bool = true) async {
+        newestLoad += 1
+        let number = newestLoad
+        let started = asWork && working == nil
+        if started {
+            working = .load
+        }
+        defer {
+            if started, working == .load {
+                working = nil
+            }
+        }
+        let api = self.api
+        do {
+            async let duelList = api.send(Endpoint(.get, "/duels", as: DuelList.self))
+            async let friendList = api.send(Endpoint(.get, "/friends", as: FriendOverview.self))
+            let (list, overview) = try await (duelList, friendList)
+            guard number == newestLoad else {
+                return
+            }
+            // Turned into what the screen shows at once: nothing else of the other side is kept.
+            incoming = []
+            outgoing = []
+            running = []
+            finished = []
+            for duel in list.duels {
+                if let place = classify(duel) {
+                    put(place)
+                }
+            }
+            opponents = overview.friends
+                .map { PersonRow(userId: $0.user.userId, name: $0.user.displayName, line: nil) }
+                .sorted { $0.name.compare($1.name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedAscending }
+            loadProblem = nil
+            isLoaded = true
+        } catch {
+            guard number == newestLoad else {
+                return
+            }
+            if !isLoaded {
+                loadProblem = Problems.explain(error).message ?? Phrase(.problemUnexpected)
+            }
+        }
+    }
+
+    /// Where a duel is listed and what its entry says; `nil` for what is nothing to list (a challenge the user
+    /// declined themself, a period this version does not know).
+    private func classify(_ duel: Duel) -> Place? {
+        guard let period = DuelPeriod(rawValue: duel.periodDays) else {
+            return nil
+        }
+        let known = duel.opponent?.displayName
+        let name: PhraseArgument = known.map { .text($0) } ?? .key(.duelsFormerFriend)
+        let dates: Phrase = {
+            guard let startsOn = duel.startsOn, let endsOn = duel.endsOn,
+                  let ends = LocalDate.periodEnds(startsOn: startsOn, endsOn: endsOn, language: app.language)
+            else {
+                return Phrase(period.nameKey)
+            }
+            return Phrase(.duelsDates, .key(period.nameKey), .text(ends.from), .text(ends.to))
+        }()
+        func row(title: Phrase, detail: Phrase?, standing: Phrase? = nil, mine: Phrase? = nil, theirs: Phrase? = nil, xp: Phrase? = nil, showsDays: Bool = false) -> DuelRow {
+            DuelRow(duelId: duel.id, name: name, title: title, detail: detail, standing: standing, mine: mine, theirs: theirs, xp: xp, showsDays: showsDays)
+        }
+        let own = duel.mine?.reductionPercent.map(Self.ownReduction)
+        switch duel.status {
+        case "proposed":
+            if duel.challenger {
+                return .outgoing(row(title: Phrase(.duelsOutgoing, name), detail: Phrase(period.nameKey)))
+            }
+            let zone = app.account?.timeZone ?? "UTC"
+            let until = LocalDate.dayAndMonth(at: duel.expiresAt, timeZone: zone, language: app.language)
+            return .incoming(row(
+                title: Phrase(.duelsIncoming, name, .key(period.nameKey)),
+                detail: until.map { Phrase(.duelsAnswerUntil, .text($0)) }
+            ))
+        case "active":
+            // Of the friend only the counted days: never a percentage, smoke-free days or check-ins (FR-COMP-08).
+            let theirs = duel.theirs.map { Phrase(.duelsCounted, name, .number($0.countedDays)) }
+            let standing: Phrase
+            switch duel.standing {
+            case "ahead": standing = Phrase(.duelsAhead)
+            case "behind": standing = Phrase(.duelsBehind, name)
+            case "level": standing = Phrase(.duelsLevel)
+            default:
+                let counted = (duel.mine?.countedDays ?? 0) + (duel.theirs?.countedDays ?? 0)
+                standing = Phrase(counted == 0 ? .duelsNoDayYet : .duelsStandingLater)
+            }
+            return .running(row(title: Phrase(.duelsAgainst, name), detail: dates, standing: standing, mine: own, theirs: theirs, showsDays: duel.opponent != nil))
+        default:
+            if duel.status == "declined", !duel.challenger {
+                // What the user declined themself is nothing to list.
+                return nil
+            }
+            let decided = duel.status == "completed"
+            let theirs: Phrase? = decided ? duel.theirs?.reductionPercent.flatMap { percent in
+                known.map { Self.theirReduction(.text($0), percent) }
+            } : nil
+            let xp: Phrase? = decided ? duel.xp.flatMap { $0 > 0 ? Phrase(.duelsXp, .number($0)) : nil } : nil
+            return .finished(row(
+                title: Self.ending(duel, name: known),
+                detail: dates,
+                mine: decided ? own : nil,
+                theirs: theirs,
+                xp: xp,
+                showsDays: decided && known != nil
+            ))
+        }
+    }
+
+    /// What happened to a duel that is over, with the name when it is known.
+    private static func ending(_ duel: Duel, name: String?) -> Phrase {
+        let named = name.map { PhraseArgument.text($0) }
+        switch duel.status {
+        case "completed":
+            switch duel.outcome {
+            case "won": return named.map { Phrase(.duelsWon, $0) } ?? Phrase(.duelsWonAnonymous)
+            case "lost": return named.map { Phrase(.duelsLost, $0) } ?? Phrase(.duelsLostAnonymous)
+            default: return named.map { Phrase(.duelsDraw, $0) } ?? Phrase(.duelsDrawAnonymous)
+            }
+        case "declined":
+            return named.map { Phrase(.duelsDeclinedByThem, $0) } ?? Phrase(.duelsDeclinedAnonymous)
+        case "expired":
+            if duel.challenger {
+                return named.map { Phrase(.duelsExpiredMine, $0) } ?? Phrase(.duelsExpiredMineAnonymous)
+            }
+            return named.map { Phrase(.duelsExpiredTheirs, $0) } ?? Phrase(.duelsExpiredTheirsAnonymous)
+        case "cancelled":
+            return Phrase(.duelsCancelled)
+        default:
+            return Phrase(.duelsForfeited)
+        }
+    }
+
+    /// "You: 40 % less", "You: 12 % more": never a minus sign.
+    private static func ownReduction(_ percent: Int) -> Phrase {
+        percent < 0 ? Phrase(.duelsYouMore, .number(-percent)) : Phrase(.duelsYouLess, .number(percent))
+    }
+
+    /// "Bob: 30 % less", of a decided duel only.
+    private static func theirReduction(_ name: PhraseArgument, _ percent: Int) -> Phrase {
+        percent < 0 ? Phrase(.duelsTheyMore, name, .number(-percent)) : Phrase(.duelsTheyLess, name, .number(percent))
+    }
+
+    /// A refusal in the words of the app; those that say the lists are out of date load them again.
+    private func refused(_ error: any Error) async {
+        let words: TextKey?
+        switch (error as? APIProblem)?.type {
+        case "duel_exists": words = .duelsProblemExists
+        case "duel_limit_reached": words = .duelsProblemLimit
+        case "friend_not_found": words = .duelsProblemNotFriends
+        case "duel_not_open": words = .duelsProblemNotOpen
+        case "duel_not_found": words = .duelsProblemNotFound
+        case "plan_required":
+            message = Phrase(.duelsProblemPlanRequired)
+            return
+        default: words = nil
+        }
+        guard let words else {
+            message = Problems.explain(error).message ?? Phrase(.problemUnexpected)
+            return
+        }
+        message = Phrase(words)
+        await load(asWork: false)
     }
 }
 
@@ -214,13 +491,23 @@ public enum DuelsWork: Equatable, Sendable {
 extension DuelPeriod {
     /// `duels.period7` … `duels.period180`.
     public var nameKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        switch self {
+        case .week: .duelsPeriod7
+        case .month: .duelsPeriod30
+        case .quarter: .duelsPeriod90
+        case .halfYear: .duelsPeriod180
+        }
     }
 }
 
 extension DuelDayLevel {
     /// `duels.dayLevel.<level>`.
     public var nameKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        switch self {
+        case .smokeFree: .duelsDayLevelSmokeFree
+        case .wellUnder: .duelsDayLevelWellUnder
+        case .under: .duelsDayLevelUnder
+        case .notUnder: .duelsDayLevelNotUnder
+        }
     }
 }
