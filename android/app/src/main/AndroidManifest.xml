@@ -21,13 +21,30 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <!--
+            singleTask: one copy of the activity, so an invite link tapped in another app while this one runs reaches
+            it through onNewIntent.
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!--
+                The invite link (FR-FRND-01): smokedetector://invite#<code>, handed to AppModel.inviteLinkOpened. Any app
+                or page can fire it, so the friends screen asks before a request is sent.
+                NOTE: an https App Link (autoVerify) needs /.well-known/assetlinks.json on the web host, a deployment
+                item; no host is declared here until that is decided.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="smokedetector" android:host="invite" />
             </intent-filter>
         </activity>
     </application>
