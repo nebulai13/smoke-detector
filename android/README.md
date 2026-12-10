@@ -94,10 +94,10 @@ cannot fire early.
 | `web/src/core/logging/logbook.test.ts` | `core/.../logging/LogbookTest.kt` | 24 | 20 | 4 | 0 | 1 |
 | `web/src/core/logging/autosync.test.ts` | `core/.../logging/AutoSyncTest.kt` | 3 | 2 | 1 | 0 | 0 |
 | `web/src/app/account-guard.test.ts` | `core/.../AccountGuardTest.kt` | 8 (one with 9 cases) | 7 | 1 | 0 | 0 |
-| — (audit of the iOS port) | `core/.../session/SessionNativeTest.kt` | — | — | — | — | 18 (29 runs) |
+| — (audit of the iOS port) | `core/.../session/SessionNativeTest.kt` | — | — | — | — | 23 (32 runs) |
 | — (audit of the iOS port) | in `ApiTest.kt` and `LogbookTest.kt` | — | — | — | — | 1 + 3 |
 
-`./gradlew :core:test` runs 127 tests (parameterized cases counted one by one); all of them fail with
+`./gradlew :core:test` runs 130 tests (parameterized cases counted one by one); all of them fail with
 `kotlin.NotImplementedError` until the core is built.
 
 "Ported as is" may still add a check of the refresh token store. "Adapted" means the meaning is the same but what is checked is the native counterpart. In detail:
@@ -161,8 +161,11 @@ cannot fire early.
 **Tests from the audit of the iOS port** (not in the web tests; every rule from `api/openapi.yaml`, see the KDoc of
 `Session` and `Logbook`):
 
-- `SessionNativeTest.kt`: a refresh whose answer was lost is sent again at once with the same token (at most twice,
-  only within 8 s of the first send, with its own time limit of 2.5 s), and its answer is adopted; a rotated token the
+- `SessionNativeTest.kt`: a refresh try whose connection failed is asked again at once with the same token, inside
+  the same single-flight refresh (at most three tries in all, only within 8 s of the first try), and the answer of a
+  later try is adopted; a try that ran into the time limit is not asked again (every try keeps the normal limit: on a
+  slow network a shorter one would abandon tries that have already rotated the token), nor is any answer (200, 401,
+  5xx); callers at the same moment share the tries; a logout in between ends them; a rotated token the
   store cannot write is kept in memory and written later; a store or flags that cannot be read mean "cannot tell"; a
   store that refuses the token makes the login fail; `logOut` and `end` never throw; late login and confirmation answers
   (after `logOut`, `end` or a newer login) are dropped, and of two logins the one started last wins; an owed logout is

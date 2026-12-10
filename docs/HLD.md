@@ -3075,8 +3075,12 @@ Rules a native client needs beyond the web core (from the audit of the iOS port;
 the end of `LogbookTest.kt`):
 
 - **A lost refresh answer must not cost the login.** The server has rotated; the old token is answered with the same new
-  one for 10 seconds only. A refresh without an answer is sent again at once with the same token, at most twice and only
-  within 8 seconds of the first send; a refresh has its own time limit (2.5 s).
+  one for 10 seconds only. A refresh try whose connection failed is asked again at once with the same token, inside the
+  same single-flight refresh: at most three tries in all, and only within 8 seconds of the first try. Every try keeps the
+  normal time limit, and a try that ran into it is not asked again: on a slow network a shorter limit would abandon tries
+  the server answers after 3 or 4 seconds, each of which has rotated the token. An answer of any kind is not asked again.
+  A logout, `end()` or a login in between ends the tries. (Changed on 2026-12-09 after the audit of the web rule; the
+  first version had a shorter time limit per try.)
 - **Storage that fails** never signs the user out: a rotated token that cannot be written is kept in memory and written
   later; a store that cannot be read means "cannot tell". A login whose token cannot be stored fails. `logOut` and `end`
   never throw.

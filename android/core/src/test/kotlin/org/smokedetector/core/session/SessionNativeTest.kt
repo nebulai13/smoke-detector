@@ -36,7 +36,6 @@ import org.smokedetector.core.testing.realTime
 import org.smokedetector.core.testing.refreshTokenSent
 import org.smokedetector.core.testing.sessionAnswer
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 // What only a native client has to get right about its session, and what the web tests never covered (found by the
@@ -55,25 +54,18 @@ class SessionNativeTest {
     @AfterEach
     fun closeServer() = server.close()
 
-    private fun newSession(
-        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
-        refreshTimeoutMs: Long = DEFAULT_REFRESH_TIMEOUT_MS,
-    ): Session = createSession(
-        server.base,
-        tokenStore,
-        flags,
-        timeoutMs = timeoutMs,
-        refreshTimeoutMs = refreshTimeoutMs,
-        clock = clock::millis,
-    )
+    private fun newSession(timeoutMs: Long = DEFAULT_TIMEOUT_MS): Session =
+        createSession(server.base, tokenStore, flags, timeoutMs = timeoutMs, clock = clock::millis)
 
     /** Rethrows a NotImplementedError caught by `runCatching`, so that a test of what is not built fails for that. */
     private fun Result<*>.orNotBuilt(): Throwable? = exceptionOrNull()?.also { if (it is NotImplementedError) throw it }
 
-    // 1. A refresh whose answer is lost must not cost the login.
+    // 1. A refresh whose answer is lost must not cost the login. Every try keeps the normal time limit; only a try whose
+    // connection failed is asked again, at once, with the same token: at most three tries in all, and only within
+    // 8 seconds of the first try (a try abandoned for its time limit may still have rotated the token on the server).
 
     @Test
-    fun `NFR-06 a refresh whose answer was lost is sent again at once with the same token, and its answer is adopted`() = realTime {
+    fun `NFR-06 a refresh whose connection failed is asked again at once with the same token, and its answer is adopted`() = realTime {
         tokenStore.token = "refresh-1"
         val presented = CopyOnWriteArrayList<String?>()
         server.on("POST", "/auth/refresh") {
@@ -92,59 +84,123 @@ class SessionNativeTest {
     }
 
     @Test
-    fun `NFR-06 a refresh without an answer is tried again at most twice, and the stored token stays`() = realTime {
+    fun `NFR-06 a refresh whose connection fails three times gives up after the third try, and the stored token stays`() = realTime {
         tokenStore.token = "refresh-1"
-        val sends = AtomicInteger()
+        val tries = AtomicInteger()
         server.on("POST", "/auth/refresh") {
-            sends.incrementAndGet()
+            tries.incrementAndGet()
             networkError()
         }
         val session = newSession()
 
-        failure<NetworkError> { session.restore() }
+        val failure = failure<NetworkError> { session.restore() }
 
-        assertEquals(3, sends.get())
+        assertEquals(NetworkError.Kind.ConnectionFailed, failure.kind)
+        assertEquals(3, tries.get())
         assertEquals(SessionStatus.Unknown, session.status())
         assertEquals("refresh-1", tokenStore.token)
     }
 
     @Test
-    fun `NFR-06 a refresh is not tried again once about 8 seconds have passed since it was first sent`() = realTime {
+    fun `NFR-06 a refresh is not asked again once 8 seconds have passed since its first try`() = realTime {
         tokenStore.token = "refresh-1"
-        val sends = AtomicInteger()
+        val tries = AtomicInteger()
         server.on("POST", "/auth/refresh") {
-            sends.incrementAndGet()
-            // The answer took 9 seconds to get lost: a retry would come after the 10 seconds of grace.
-            clock.advance(9_000)
+            tries.incrementAndGet()
+            // Each failed try takes 5 seconds: the second starts at 5 s (asked again), a third would start at 10 s.
+            clock.advance(5_000)
             networkError()
         }
         val session = newSession()
 
         failure<NetworkError> { session.restore() }
 
-        assertEquals(1, sends.get())
+        assertEquals(2, tries.get())
         assertEquals("refresh-1", tokenStore.token)
     }
 
     @Test
-    fun `NFR-06 a refresh has a time limit of its own, shorter than that of other requests`() = realTime {
+    fun `NFR-06 a refresh try that ran into the time limit is not asked again`() = realTime {
+        // On a slow network the server may answer after 3 or 4 seconds: a short limit per try would abandon every try,
+        // each having rotated the token. So a try keeps the normal limit, and one that runs into it is the end.
         tokenStore.token = "refresh-1"
-        val sends = AtomicInteger()
+        val tries = AtomicInteger()
         server.on("POST", "/auth/refresh") {
-            sends.incrementAndGet()
+            tries.incrementAndGet()
             hang()
         }
-        val session = newSession(timeoutMs = 60_000, refreshTimeoutMs = 200)
-        val started = System.nanoTime()
+        val session = newSession(timeoutMs = 300)
 
-        failure<NetworkError> { session.restore() }
+        val failure = failure<NetworkError> { session.restore() }
 
-        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 5_000, "the refresh waited for the long limit")
-        assertTrue(sends.get() in 1..3)
-        assertTrue(DEFAULT_REFRESH_TIMEOUT_MS < DEFAULT_TIMEOUT_MS)
-        // Three sends with their time limits fit into the window in which the server still answers a replaced token.
-        assertTrue(3 * DEFAULT_REFRESH_TIMEOUT_MS <= 10_000)
-        assertTrue(REFRESH_RETRY_WINDOW_MS <= 8_000)
+        assertEquals(NetworkError.Kind.TimedOut, failure.kind)
+        assertEquals(1, tries.get())
+        assertEquals(SessionStatus.Unknown, session.status())
+        assertEquals("refresh-1", tokenStore.token)
+    }
+
+    @Test
+    fun `NFR-06 a refresh that got an answer is not asked again, also not a failure of the server`() = realTime {
+        tokenStore.token = "refresh-1"
+        val tries = AtomicInteger()
+        server.on("POST", "/auth/refresh") {
+            tries.incrementAndGet()
+            problem(503, "service_unavailable")
+        }
+        val session = newSession()
+
+        assertEquals(503, failure<ApiProblem> { session.restore() }.status)
+
+        assertEquals(1, tries.get())
+        assertEquals("refresh-1", tokenStore.token)
+    }
+
+    @Test
+    fun `NFR-06 callers that ask for a refresh at the same moment share its tries`() = realTime {
+        server.on("POST", "/auth/login") { sessionAnswer("access-1", "refresh-1") }
+        val tries = AtomicInteger()
+        server.on("POST", "/auth/refresh") {
+            if (tries.incrementAndGet() == 1) {
+                networkError()
+            } else {
+                Thread.sleep(100)
+                sessionAnswer("access-2", "refresh-2")
+            }
+        }
+        val session = newSession()
+        session.logIn(anna)
+
+        val results = List(3) { async(Dispatchers.IO) { session.refresh() } }.map { it.await() }
+
+        assertEquals(listOf(true, true, true), results)
+        assertEquals(2, tries.get())
+        assertEquals("access-2", session.accessToken())
+        assertEquals("refresh-2", tokenStore.token)
+    }
+
+    @Test
+    fun `NFR-06 a logout between two tries of a refresh ends the tries and adopts nothing`() = realTime {
+        server.on("POST", "/auth/login") { sessionAnswer("access-1", "refresh-1") }
+        server.on("POST", "/auth/logout") { noContent() }
+        val session = newSession()
+        session.logIn(anna)
+        val tries = AtomicInteger()
+        server.on("POST", "/auth/refresh") {
+            if (tries.incrementAndGet() == 1) {
+                // The user logs out while the first try is out; then its connection fails.
+                kotlinx.coroutines.runBlocking { session.logOut() }
+                networkError()
+            } else {
+                sessionAnswer("access-2", "refresh-2")
+            }
+        }
+
+        runCatching { session.refresh() }.orNotBuilt()
+
+        assertEquals(1, tries.get())
+        assertEquals(SessionStatus.SignedOut, session.status())
+        assertNull(session.accessToken())
+        assertNull(tokenStore.token)
     }
 
     // 2. A store that fails.

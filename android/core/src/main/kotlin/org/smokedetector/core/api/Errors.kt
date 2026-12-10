@@ -33,8 +33,21 @@ public class ApiProblem(
 /**
  * A request that got no answer at all: no connection, DNS failure, connection reset, or no answer within the time
  * limit (NFR-03: a request that hangs counts as "no connection", so a sync can never hold its lock for ever).
+ *
+ * [kind] tells the two apart: a refresh is asked again after a failed connection, never after a time limit (HLD §6.4).
  */
-public class NetworkError(cause: Throwable? = null) : ApiError("The request got no answer.", cause)
+public class NetworkError(
+    cause: Throwable? = null,
+    public val kind: Kind = Kind.ConnectionFailed,
+) : ApiError("The request got no answer.", cause) {
+    public enum class Kind {
+        /** The connection failed or broke before an answer came: no connection, DNS failure, reset, closed early. */
+        ConnectionFailed,
+
+        /** No answer within the time limit of the request. */
+        TimedOut,
+    }
+}
 
 /**
  * A request of one account that was not sent, because the access token it would have carried names another user
