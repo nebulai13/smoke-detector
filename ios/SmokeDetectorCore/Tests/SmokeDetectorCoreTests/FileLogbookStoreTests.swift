@@ -124,7 +124,11 @@ final class FileLogbookStoreTests: XCTestCase {
         XCTAssertEqual(reported.value.count, 1)
     }
 
-    func test_NFR_03_a_file_that_cannot_be_read_is_moved_aside_too() async throws {
+    // Changed in slice 4 (the audit of the dashboard round, A3). It was "a file that cannot be read is moved aside too"
+    // and expected the store to start empty: a file that cannot be READ is not broken, its unsent logs may be fine, so
+    // it is left alone and opening the store fails (the next open tries again). Only a file that cannot be decoded is
+    // moved aside (the test above).
+    func test_NFR_03_a_file_that_cannot_be_read_is_left_alone_and_opening_the_store_fails() async throws {
         try Data("{}".utf8).write(to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
         if FileManager.default.isReadableFile(atPath: file.path) {
@@ -132,12 +136,12 @@ final class FileLogbookStoreTests: XCTestCase {
         }
         let reported = Locked(0)
 
-        let store = try open { _ in reported.withLock { $0 += 1 } }
+        let error = await failure { try self.open { _ in reported.withLock { $0 += 1 } } }
 
-        let pending = try await store.pendingCount()
-        XCTAssertEqual(pending, 0)
-        XCTAssertEqual(reported.value, 1)
-        XCTAssertEqual(try movedAside().count, 1)
+        XCTAssertNotNil(error, "a store over a file it cannot read opened as if it were empty")
+        XCTAssertEqual(reported.value, 0)
+        XCTAssertEqual(try movedAside(), [])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "the file is gone")
     }
 
     func test_NFR_03_a_file_moved_aside_is_never_overwritten_by_the_next_one() async throws {
