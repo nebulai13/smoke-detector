@@ -912,7 +912,7 @@ private class QuietHours(val from: String, val until: String)
 // --- Your data ---
 
 /**
- * The export, ready to be handed over: the bytes of the JSON document the server sent (`GET /me/export`, FR-ACC-07),
+ * The export, ready to be saved: the bytes of the JSON document exactly as the server sent them (`GET /me/export`, FR-ACC-07),
  * [fileName] `smoke-detector-data.json`, [mimeType] `application/json`. Not a data class: printed, it tells the size
  * only, never a byte of the data.
  *
@@ -950,7 +950,10 @@ public data class DataState(
     val working: Boolean = false,
 )
 
-/** `GET /me/export` with the account's API (`services.apiFor(me.id)`), on the button only. */
+/**
+ * `GET /me/export` with the account's API (`services.apiFor(me.id).downloadExport()`), on the button only: the export is
+ * the bytes the server sent, unchanged.
+ */
 public class DataExportModel internal constructor(
     private val services: Services,
     private val me: Me,
@@ -977,13 +980,15 @@ public class DataExportModel internal constructor(
         }
 
         return own.launch {
-            val answer = attempt { services.apiFor(me.id).get("/me/export") ?: throw ApiProblem(200, "unexpected_response", "Unexpected response") }
+            // The very bytes the server sent (never parsed and written out again); an answer that is no JSON object is
+            // `unexpected_response` (the core's [org.smokedetector.core.api.Api.downloadExport]).
+            val answer = attempt { services.apiFor(me.id).downloadExport() }
             if (answer == null) {
                 change { it.copy(working = false) }
                 return@launch
             }
             answer.fold(
-                onSuccess = { document -> change { DataState(export = ExportFile(document.toString().toByteArray(Charsets.UTF_8))) } },
+                onSuccess = { bytes -> change { DataState(export = ExportFile(bytes)) } },
                 onFailure = { error -> change { DataState(message = exportProblem(error)) } },
             )
         }
