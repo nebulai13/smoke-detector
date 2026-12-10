@@ -33,6 +33,11 @@ public data class OnboardingState(
     val message: Text? = null,
     val busy: Boolean = false,
 ) {
+    /** Without the numbers that were typed (NFR-06: what somebody smokes). */
+    override fun toString(): String =
+        "OnboardingState(goal=$goal, pace=$pace, product=$product, baselineError=$baselineError, targetError=$targetError, " +
+            "message=$message, busy=$busy)"
+
     /** Whether the target field is shown: quitting has no number to choose. */
     val showsTarget: Boolean
         get() = goal == GoalMode.Reduce

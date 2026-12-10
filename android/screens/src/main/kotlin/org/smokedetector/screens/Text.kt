@@ -17,10 +17,17 @@ public sealed interface Text {
      * A `<string>` with its arguments in order (`%1$s`, `%2$d`, …): a [String] for [Arg.Text], an [Int] for
      * [Arg.Number]. An argument may itself be a [Text] (a product's name in "+1 %1$s"): the UI looks it up first.
      */
-    public data class Str(val key: StringKey, val args: List<Any> = emptyList()) : Text
+    public data class Str(val key: StringKey, val args: List<Any> = emptyList()) : Text {
+        /** The key and the types of the arguments, never their values (a name, a count: NFR-06). */
+        override fun toString(): String =
+            if (args.isEmpty()) "Str($key)" else "Str($key, ${args.joinToString(prefix = "[", postfix = "]") { it.javaClass.simpleName }})"
+    }
 
     /** A `<plurals>` for [count]; its one placeholder `%1$d` is [count]. */
-    public data class Plural(val key: PluralKey, val count: Int) : Text
+    public data class Plural(val key: PluralKey, val count: Int) : Text {
+        /** The key only, never the count (NFR-06). */
+        override fun toString(): String = "Plural($key)"
+    }
 }
 
 /** The kind of a placeholder: `%n$s` or `%n$d`. */
