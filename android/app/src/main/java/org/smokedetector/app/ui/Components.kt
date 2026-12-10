@@ -316,7 +316,10 @@ fun SwitchRow(text: String, checked: Boolean, description: String? = null, enabl
  * A choice from a long list (a time zone, a time of day): the row shows [label] and the value chosen and opens a dialog
  * with the options as a radio group that scrolls (lazily: there are some 600 zones), the chosen one in view; with
  * [searchable] a field above it narrows the list (the letters anywhere in the option, ignoring case). Choosing closes
- * the dialog; the back button and a tap outside close it without a change. [problem] is read as the row's error.
+ * the dialog; the button "OK" under the list, the back button and a tap outside close it without a change (a visible way
+ * out for whoever does not know the gestures, and for TalkBack). "OK" is the catalogue's only word that fits a dismissal
+ * (`dashboard_ok`, the same in both languages); a common "Close" key would read better. [problem] is read as the row's
+ * error.
  * [focus] lets the screen move the focus to the row (after "Use this device's time zone").
  */
 @Composable
@@ -393,7 +396,11 @@ fun PickerField(
                     }
                 }
             },
-            confirmButton = {},
+            confirmButton = {
+                TextButton(onClick = { open = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.dashboard_ok))
+                }
+            },
         )
     }
 }
