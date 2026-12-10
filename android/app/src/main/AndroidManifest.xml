@@ -56,21 +56,6 @@
         </activity>
 
         <!--
-            The data export handed to the share sheet (FR-ACC-07): serves cache/export/ only (xml/export_paths), to no
-            app by itself (exported="false"); the app that is chosen gets a read grant for that one URI through the
-            intent (grantUriPermissions="true", FLAG_GRANT_READ_URI_PERMISSION). See export/ExportFiles.kt.
-        -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.export"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/export_paths" />
-        </provider>
-
-        <!--
             WorkManager (the background sync, sync/BackgroundSync.kt) starts with its default initializer (androidx
             startup's InitializationProvider, merged from the library): the worker needs no factory of its own, it takes
             what it needs from the Application.

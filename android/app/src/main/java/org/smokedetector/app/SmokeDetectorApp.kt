@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import org.smokedetector.app.export.ExportFiles
+import org.smokedetector.app.export.ExportSaver
 import org.smokedetector.app.push.AndroidPushPermission
 import org.smokedetector.app.push.NoPushTokens
 import org.smokedetector.app.storage.KeystoreTokenStore
@@ -47,10 +48,12 @@ import java.io.File
  * Sending the outbox is the dashboard's ([org.smokedetector.screens.DashboardModel] starts the core's auto sync on
  * [triggers] while it is shown); the process only feeds the triggers. While the app is closed, WorkManager sends what
  * waits ([BackgroundSyncSchedule]): scheduled when the app goes to the background with logs of the remembered account
- * waiting (and by the dashboard when it says logs wait), cancelled when the account is gone (a logout, an ended
- * session, the deletion of the account).
+ * waiting (and by the dashboard when a sync of its visit ends with logs left waiting), cancelled when the account is
+ * gone (a logout, an ended session, the deletion of the account).
  *
- * At every start the folder of the data export is emptied (a share sheet the app died behind leaves its file there).
+ * The data export is saved through the system's "save as" picker ([exportSaver]); the folder `cacheDir/export` that
+ * older builds shared it from is deleted at every start and whenever the account goes (a logout, an ended session, the
+ * deletion of the account).
  */
 class SmokeDetectorApp : Application() {
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -85,6 +88,10 @@ class SmokeDetectorApp : Application() {
     lateinit var pushPermission: AndroidPushPermission
         private set
 
+    /** The data export's "save as" picker; the activity attaches its launcher to it. */
+    lateinit var exportSaver: ExportSaver
+        private set
+
     private val cameToFront = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     override fun onCreate() {
@@ -112,7 +119,8 @@ class SmokeDetectorApp : Application() {
         shownBadges = PrefsShownBadgesStore(this)
         lastAccount = PrefsLastAccountStore(this)
         val device = DeviceMemory(lastAccount, logbooks, accountData)
-        scope.launch { ExportFiles.clean(this@SmokeDetectorApp) }
+        exportSaver = ExportSaver(this, scope)
+        scope.launch { ExportFiles.removeLeftovers(this@SmokeDetectorApp) }
         val connectivity = ConnectivityWatch(this).also { it.start() }
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
@@ -134,7 +142,7 @@ class SmokeDetectorApp : Application() {
         // Notifications on this device: one per process, given to the app model before it starts. Without a Firebase
         // project there is no token (NoPushTokens), and the settings say so.
         appModel.usePush(PushDevice(services, pushPermission, NoPushTokens, PrefsPushMemory(this), scope))
-        cancelSyncWhenAccountGoes()
+        cleanUpWhenAccountGoes()
         appModel.start()
     }
 
@@ -156,14 +164,18 @@ class SmokeDetectorApp : Application() {
 
     /**
      * An account that was loaded is gone (a logout, an ended session, the deletion of the account): the background sync
-     * is cancelled. It would send nothing for another account anyway (`syncInBackground` checks the session), but
-     * nothing of the account that left should stay scheduled.
+     * is cancelled, and a leftover export folder of an older build is deleted. The sync would send nothing for another
+     * account anyway (`syncInBackground` checks the session), but nothing of the account that left should stay
+     * scheduled or on the device.
      */
-    private fun cancelSyncWhenAccountGoes() {
+    private fun cleanUpWhenAccountGoes() {
         scope.launch {
             var before: String? = null
             appModel.account.collect { me ->
-                if (before != null && me == null) BackgroundSyncSchedule.cancel(this@SmokeDetectorApp)
+                if (before != null && me == null) {
+                    BackgroundSyncSchedule.cancel(this@SmokeDetectorApp)
+                    launch { ExportFiles.removeLeftovers(this@SmokeDetectorApp) }
+                }
                 before = me?.id
             }
         }
