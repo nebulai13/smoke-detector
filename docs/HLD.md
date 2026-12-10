@@ -1888,7 +1888,7 @@ SoundManager / Haptics / Celebration overlay ← driven by server "events" in re
 | UI | React 18 + Vite + TS | SwiftUI, iOS 17+ | Jetpack Compose, minSdk 26 |
 | State | TanStack Query + small store | Observation (`@Observable`) | ViewModel + StateFlow |
 | API client | `openapi-typescript` + `openapi-fetch` | `swift-openapi-generator` | `openapi-generator` (kotlin + ktor/okhttp) |
-| Local store / outbox | IndexedDB (via `idb`) + Service Worker | SwiftData | Room |
+| Local store / outbox | IndexedDB (via `idb`) + Service Worker | a JSON file per user (§6.5; SwiftData was planned) | Room |
 | Background sync | on focus / online event | BGAppRefreshTask + foreground | WorkManager |
 | Token storage | access in memory, refresh in httpOnly cookie | Keychain | EncryptedSharedPreferences / DataStore+Tink |
 | Push | Web Push (VAPID) via Service Worker | APNs | FCM |
@@ -3037,6 +3037,245 @@ light and of dark mode, one per colour scheme.
 - A hint "an update is available", or an automatic reload, to take a new version at once (today an open page
   gets the new version at its next navigation or reload).
 - Artwork for the icons (see above), and an `apple-touch-icon`.
+
+### 6.5 iOS client: the core and the first screens (step 9)
+
+**The core: built; checked on Linux only.** The core of the iOS app without screens is a Swift package,
+`ios/SmokeDetectorCore`: Swift and Foundation only, no dependencies, iOS 17 and macOS 14, Swift 6 language mode
+with strict concurrency (no warnings). It has the same parts as the web core (§6.1): `Session`, `API` (bound to one
+account with `api(for:)`), `APIProblem` / `NetworkError`, `Logbook` and `AutoSync`. Its tests (100 ported one by
+one from the web core's tests or new for a device, 50 written after two audits, and those of a second audit of the
+built code and of the logbook's file store) pass, and were not changed to make them pass. `ios/README.md` has the commands, the table of ported tests and the concurrency decisions.
+
+How it differs from the web core:
+
+- **The refresh token is no cookie.** The app asks for `refreshIn: body` (contract), keeps the token behind a
+  `TokenStore` protocol (the Keychain, in the app) and sends it in the body of refresh and logout. Every refresh
+  stores the new token in place of the old one. The access token stays in memory only.
+- **When the token leaves the store.** On a delivered logout (only a `204` counts as delivered; a logout the server
+  refused with its own problem document for 400 or 422 is given up, because it will never take it), on `end()`, and
+  when the server refuses a renewal as the contract says: `401 invalid_refresh_token`, or `422 validation_failed`,
+  each with the server's problem document. Any other answer to a refresh (5xx, a 400, `401 unauthorized`, the page of
+  a proxy) keeps the token and the session and is thrown as `APIProblem`. A logout that could not be delivered keeps
+  the token until the next start delivers the logout; until then nothing renews the session with it. The logout is
+  noted as owed before it is sent (the web: after the answer), so an app ended while it is in the air still delivers
+  it. An owed logout is read together with its token in one step, so it is delivered with the token it was owed for,
+  never with the token of a login that came in between, and it leaves such a login alone.
+- **A refresh whose connection failed is asked again.** When the transport threw (`NetworkError.kind ==
+  .connectionFailed`), the refresh is sent again at once with the same token, while less than 8 seconds have passed
+  since its first try (an injected clock), at most three tries, inside the one refresh that all callers share. The
+  server answers a repeated refresh of the token it has just replaced with the same new token (10 seconds of grace),
+  so an answer lost on the way does not cost the login. A try that ran out of its time limit (`.timedOut`) is not sent
+  again, because it may have reached the server, and any answer is final; a logout, `end()` or login in between ends
+  the tries. Each try keeps the normal time limit of 30 seconds. A first version gave each try a short time limit of
+  its own; that was wrong, because it abandons slow answers after the server has already rotated the token, which is
+  exactly how a login gets lost on a slow network, so it was removed.
+- **What a refresh that ran out of time leaves** (the owner's issue #61). Such a try is not sent again, because the
+  server may already have rotated the token. If it did, the new token never arrived, and the server accepts the old
+  one only for ten seconds after the rotation. So the next refresh, normally minutes later, sends a token the server
+  has replaced: it answers `401 invalid_refresh_token`, the token is removed, and the user must log in again. A slow
+  network at the moment of a refresh can therefore cost the login; it cannot sign anybody in wrongly. Whether the
+  server's grace should be longer, or a timed-out refresh asked again within it, is open in #61.
+- **A Keychain that refuses or is slow.** A rotated token the store cannot write is kept in memory for this run: the
+  refresh succeeds, the next refresh writes it again before sending it, and a logout carries it. A store that cannot
+  be read is "cannot tell", never "signed out": `restore()` and `refresh()` throw its error and the status stays.
+  `logOut()` and `end()` never throw. Reading the session (`status`, `accessToken`, `userId`, `generation`) never waits
+  for the store: one lock guards the state in memory and is never held while the Keychain or `UserDefaults` is
+  called; a second lock orders the store's calls (a step checks `generation`, writes, commits, checks again).
+- **Late answers are dropped.** A login or verify-email answer that arrives after `logOut()`, `end()` or a login
+  started later throws `CancellationError` and leaves the Keychain and the note of an owed logout as they were: when
+  its token was already written (a newer login started while the Keychain was writing it), the token before it is put
+  back, so the next start never signs in as a login that was called off.
+- **A login over an owed logout** clears the note before the session counts as signed in, so an app ended in between
+  does not log the new session out at its next start. It does not deliver the old logout: the old token is replaced
+  in the Keychain, and its session on the server runs out by itself (60 days after its last use).
+- **A listener that unsubscribed** is not called, also not for a change queued before.
+- **The session answer is checked against the contract** (`tokenType` `Bearer`, `expiresIn` at least 1, both tokens
+  not empty); anything else is `unexpected_response` and stores nothing.
+- **Listeners hear changes in the order they happened**, also when two happen at once on two threads (a queue that
+  whoever finds idle delivers).
+- **Nothing prints a secret** (NFR-06): requests, responses, endpoints, the session, the session answer and the auth
+  bodies print no token and no password, the login request no e-mail address, also through `Mirror`, `dump` and the
+  debugger.
+- **https only** (NFR-05): a `Session` or an `API` made with a base URL that is not https (plain http only to
+  `localhost` and `127.0.0.1`) sends nothing, and every call that would send throws `InsecureBaseURL`.
+  `URLSessionTransport` follows no redirect (a delegate of the session refuses it): a 3xx is the answer, so a refresh
+  token is never sent on to another host.
+- **Storage and network are behind protocols:** `LogbookStore` (a JSON file per user in the app; an in-memory store
+  for the tests) and `HTTPTransport` (`URLSession` in the app; a fake server in the tests). The note "a logout is
+  owed" is a `DeviceFlags` flag (`UserDefaults`).
+- **The logbook:** a sync asked after `clear()` runs itself instead of joining the run from before it; an answer of a
+  newer server does not block the outbox (an item with an unknown `status` stays pending, a day with an unknown
+  `status` is left out). An `AutoSync` that is let go without `stop()` stops listening.
+- **The logbook's file store** (`FileLogbookStore`, in the package and tested on Linux against the same store
+  contract as the in-memory store): one JSON file per user with a `version`, written whole and atomically; a failed
+  write changes nothing; the sequence never goes back; a file of an older build still opens; an unreadable file is
+  moved aside as `.corrupt`, kept, reported once, and the logbook starts empty. File protection
+  `completeUntilFirstUserAuthentication` (not `complete`), so that a background sync can read it while the phone is
+  locked; the directory is excluded from backups.
+- **Logs of an account whose session ended elsewhere** (a refused renewal: the password was changed, the account
+  signed out everywhere) stay in that account's logbook on the device. They are never sent with another account's
+  token; they go out when that account signs in here again, and are deleted when it logs out here.
+- **No tabs:** nothing across tabs. One logbook per user per process, so the foreground and a background refresh
+  (`BGAppRefreshTask`) take turns. Log ids are UUIDv7.
+- The calls are typed by hand (`Endpoint`) for now, not generated with `swift-openapi-generator` (§6): the core is
+  meant to have no dependencies.
+- **Shared state behind locks, not actors**, because `Session.status`, `Session.end()` and
+  `Services.logbook(for:)` answer synchronously. A request that hangs is given up after its time limit without
+  waiting for the transport (a task of its own, raced against a timer).
+
+**The screens (second part of step 9), slice 1: the models are built.** Everything a screen does lives in the
+package, in a second library `SmokeDetectorScreens` (Swift, Foundation and `Observation`; builds and is tested on
+Linux): one `@MainActor @Observable` screen model per screen, with its state as plain values, its actions, the checks
+of its form, the mapping of errors to words (the rules of §6.2 "Rules for every screen"), and where the app goes next
+as a `Route` value (the web's addresses). `AppModel` is the shell and the account gate: it restores the session,
+loads the account, chooses the route (loading, cannot start, offline start, login, registration, forgot password,
+onboarding, home), follows the session (a session that ends leads to the login and the device forgets the account
+last signed in), applies the guards, logs out (empties the account's logbook, forgets what the device keeps for it,
+ends the session) and sends the logs made without a connection when the home screen of their account opens. The
+other models: `LoginModel`, `RegisterModel`, `ForgotPasswordModel`, `OnboardingModel`, `OfflineStartModel`. The words
+are keys of one string catalog (`ios/App/Resources/Localizable.xcstrings`, English and German) with their arguments,
+never built sentences; the keys and words are the web's wherever the web has the same sentence, and a test compares
+them. All 87 tests of slice 1 (ported from the web's) pass; three were corrected by their authors to answer a session
+the server ended with the contract's `401 invalid_refresh_token`. Where the app differs from the web screens: the mail
+links open the web page (the app handles no link in this step); outdated consent texts ask for an update of the app
+instead of a reload (LEG-03); the onboarding shows the health disclaimer of LEG-04, which the web's onboarding lacks;
+the account gate sends the logs made without a connection when it opens the home screen (and the dashboard does too:
+the logbook makes the two one run).
+
+**The app side (slice 1): written, never compiled.** `ios/App/Sources` holds the SwiftUI views (thin: a root view that switches
+on `Route`, one view per screen model, the words of a `Phrase` looked up in the app's language), the Keychain
+`TokenStore` (after first unlock, this device only), the `UserDefaults` notes, the connection watch (`NWPathMonitor`
+→ the offline start tries again) and the logbook store. **The logbook is a JSON file per user, not SwiftData**
+(decided in this step): written whole and atomically by an actor after every change, so each call is one step, a
+failed write changes nothing, and `seq` is never given twice; the outbox of one user is small. On the first launch
+after an install (a marker in `UserDefaults` is missing) the app's Keychain item is removed before anything reads it,
+because the Keychain outlives a reinstall and `UserDefaults` (with the note "a logout is owed") does not; when it
+cannot be removed, the logout is noted as owed instead. Never before the first unlock: iOS may launch the app then,
+when `UserDefaults` can read as empty and the Keychain answers `errSecInteractionNotAllowed`; the marker does nothing
+while the protected data is unavailable and takes that answer as "cannot tell", so it never wipes or logs out a valid
+session.
+
+**The screens, slice 2 (the dashboard): built.** `DashboardModel` follows §6.2 "The
+dashboard: counting", "The check-in", "Nudges on the dashboard", "The progress" and "Logging out with logs waiting";
+its 74 tests are the web's (69, ported or adapted) and 5 of the app's own (`ios/README.md`, "Slice 2"). Where it differs
+from the web: the app's events (`AppEvent`: connection back, app in front) stand for `online` and `visibilitychange`;
+on `significantTimeChangeNotification` (the device's midnight, another zone) the dashboard asks for the server's day
+again, so a dashboard left open over midnight does not show the day before (the web's known limit), while "today",
+"yesterday" and the earlier days still come only from the server's date string; the product logged last is kept per
+account behind `LastProductStore` and forgotten at logout; the account gate keeps sending the logs of the offline
+start when it opens the home screen, and the dashboard sends them too (the logbook makes it one run). Two sentences are
+the app's own: `dashboard.notKept` (the device could not keep a log; the web speaks of a browser in private mode) and
+`dashboard.streakEndedOn` (the web's sentence names the day twice in English and once in German, which positional
+placeholders cannot carry). The catalog is written by `ios/tools/make_catalog.py`. `DashboardModel` is a port of the
+web's `useToday` onto the main actor (one sync at a time with one queued behind it, a stamp so that an older answer of
+the dashboard does not replace a newer day). Its SwiftUI view (`DashboardView`) is written and never compiled: sounds
+and haptics of the celebration are marked TODO hooks (no assets yet).
+
+**The second audit (9 December 2026): fixed.** What it found is fixed and tested: a sign-in called off by a newer
+login leaves the Keychain as it was; the note of an owed logout is cleared before a login counts as signed in; a
+listener that unsubscribed hears nothing more; an account (`GET /me`) or a plan (`PUT /me/plan`) that arrives after
+the session ended or changed is dropped (no account, nothing remembered as last signed in, no home screen); the
+password leaves `LoginModel` and `RegisterModel` once it is no longer needed (after success, and after a refusal that
+means it must be typed again); and the logbook's file store lives in the package. Apple-only, without tests: the
+install marker before the first unlock, the views' accessibility work (VoiceOver focus, announcements, a labelled
+busy indicator, "Done" above the number pad), "Log out" disabled while the plan is saved, loads that do not reset a
+form, words with a count looked up so that the catalog's plural forms apply, and a privacy manifest (no tracking, the
+app's own data types, `UserDefaults` and file timestamps with their reasons).
+
+**The screens, slice 3 (friends, duels, leagues): built.** `FriendsModel`, `DuelsModel` and `LeaguesModel` follow
+§6.2 "The friends screen", "The invite link", "The duels screen" and "The leagues screen" and the web's `useFriends`,
+`useDuels`, `useLeague`; their 132 tests (125 ported or adapted from the web's, 7 new) pass. **Privacy is kept in the
+models**: each turns an answer into what its screen shows at once and holds nothing else of another user, so no view
+can show it by mistake (the tests look at everything a model holds, by reflection): no time of anything, no longest
+streak and no start of a friendship; of a friend in a running duel only the counted days (no percentage, no smoke-free
+days, no check-ins); of a friend in a running league neither a rank nor a percentage, even when the server sent one.
+One change at a time per screen, and of overlapping loads or league questions only the newest answer is shown. The
+main menu is `Route.mainMenu` (a tab bar: Today, Friends, Duels, Leagues, More; "More" holds only "Log out" until the
+feed, the progress and the settings come); `AppModel.show(_:)` opens its screens for an account with a plan. The
+invite link (`https://<app>/invite#<code>`, or the app's own scheme `smokedetector://invite#<code>`) is handed to
+`AppModel.openLink(_:)`: the code is held in memory only and taken once by the friends screen; signed out the login
+says why, without a plan the onboarding comes first. Dates of a period are plain dates; the "answer until" of a
+challenge is said in the account's time zone, not the device's. Universal links need the server's
+`apple-app-site-association` and the app's Associated Domains entitlement: a deployment step, not done. The SwiftUI
+views of slice 3 are written and never compiled.
+
+**The third audit (the dashboard round and slice 3): fixed.** The logbook's storage: a file that cannot be READ is left
+alone and opening the logbook fails (its logs may be fine; the next open tries again), only a file that cannot be
+DECODED is moved aside, and the dashboard then says once that logs were lost (`dashboard.logsLost`); writes go through
+a temporary file of the store renamed over the file; `erase()` deletes the user's file, the files moved aside and
+leftover temporary files, and the logout and the account deletion erase (a failure is reported and stops nothing);
+settled ids leave `known`; what the app logs about its storage is a fixed line without a file name or an id. The
+dashboard: the earlier days are asked again after a failed request, dropped at once when the server's date changes,
+and only the two days before the server's today are ever open; an older dashboard answer replaces neither the day nor
+the progress; a closed dashboard asks nothing; a new day takes the celebration, "Undo" and the optimistic logs of the
+old day away; a failed undo can be tried again; a sync never takes a day for today before a dashboard answer said
+which date today is; a sync cut off after some batches settles the items the server took, so a reload counts none
+twice. The invite link: it belongs to the session it was opened in and is dropped when that session ends or changes
+owner (one opened signed out waits for the next login); a request from a LINK is asked first and sent only after the
+user's yes (a typed code is not asked); the same link delivered twice is one question and one request; a link that
+arrives while the friends screen is shown is answered then; statuses stay shown until the next action.
+
+**The screens, slice 4 (feed, progress, settings, "More", notifications): built.** `FeedModel` (one sentence per entry
+this version can tell, reactions one at a time with what the server stored, no time of anything kept),
+`ProgressModel` (the 17 badges with the day each was earned in the account's zone; a badge is new when this device
+has not shown it to the account and it was awarded in the last 14 days, the one place the device's clock is read;
+the health milestones only as the server says them), `SettingsModel` with seven parts each loaded and saved by itself
+(profile, plan, what friends see, notification settings, push on this device, the export, deleting the account),
+`MoreModel` and the pages behind "More" (`Route.parent`). Push on the device: the system's permission is asked on the
+button only; the owner of a registration (an account id in `UserDefaults`) is remembered right before
+`POST /devices {deviceId, platform: "ios", token}`; nobody inherits a registration (another account's or nobody's is
+ended at the start and in the settings without a request); the start renews the own registration in the background
+once, and a logout removes the device first (`POST /devices/remove`) and ends the registration. A renewal or a "turn
+on" still on its way when a logout, a deletion or the end of the session comes sends nothing and writes no owner after
+it (the push epoch is checked after every wait); a `POST /devices` already sent cannot be called back and may reach
+the server after the logout's remove (see "Known limits"). A tapped notification leads by its `type` alone
+(`PushTarget`). The export is kept in memory and
+handed to the share sheet, never written to a file. Deleting the account: on 204 the device erases the logbook,
+forgets what it keeps for the account and its push registration (no request: the server deleted the devices), and,
+while the session is still the account's, the login gets its word in the account's language and the session ends with
+`Session.end()` (no logout sent, none owed). The app side of slice 4 (the views, push with `UNUserNotificationCenter`
+and an app delegate, the `UserDefaults` stores) is written and never compiled; push needs the `aps-environment`
+entitlement, which only the paid Apple Developer Program can sign (noted in `project.yml`). No server is named in the
+code: the API root comes from the build setting `SMOKE_DETECTOR_API_BASE_URL` (`ios/README.md`).
+
+**The final audit (slice 4): fixed.** A logbook that cannot be opened is deleted all the same at a logout and after a
+deletion, by its files (`AppModel.eraseLogbookFiles`; `.eraseFailed` only when they stay). A session that ends by itself
+ends the device's push registration and forgets the owner, and keeps the logbook. A "turn on" never outlives a logout
+and never ends a later account's registration; it gives up after `PushSetup.timeLimit` (30 seconds), and the settings
+page waits no longer. At the start a registration of another account or of nobody is ended also for an account
+without a plan; the own one whose permission was taken back is ended and the device removed. The settings say "on"
+only when this run's registration succeeded, otherwise "off" with `settings.device.notRegistered`: unlike the web
+(§6.2, which keeps "on" and says so), because the app cannot show a registration it does not have. A tap on a
+notification before the account is known is opened once it is loaded (nothing at the offline start). After a sync
+that did not end cleanly the dashboard takes the count from the next dashboard answer and only the changes still in
+the outbox on top (`LogbookStore.pendingIds()`), independent of the outbox's order. A held invite is asked as soon as
+an open question or an action ends; the alert's own sequence (its binding clears the question, the link comes again,
+the button confirms) is one request: the same link asks nothing again until the friends screen is opened again.
+
+**Known limits (iOS), accepted for the pilot:**
+- After a session that ends by itself, the account's logbook and its per-account keys (the product logged last, the
+  badges shown) stay on the device until the next logout there: what waits must go out at the next sign-in, and
+  nobody can be asked without a token. The push registration is ended at once.
+- A deletion whose answer was lost (the server deleted the account, the app saw no 204) leaves the device's data of it
+  (logbook, keys) until the next logout on that device. Its system registration stays until another account starts on
+  the device (it is then somebody else's and ended, LEG-03); no push reaches it, because the server deleted the
+  account's devices.
+- A `POST /devices/remove` that fails at a logout is not repeated: the registration is ended on the device all the
+  same, and the server moves the row at the next registration of that device (by its `deviceId`). Likewise a
+  `POST /devices` already on its way when the logout comes may arrive after the remove; pushes to that token then fail
+  at APNs and the server drops it.
+- A log written in the instant between the logbook's erasure and the end of the session (a tap during the logout) can
+  be written into a fresh logbook of the account that is leaving; it is erased at the next logout there.
+- A link kept unanswered ("Do not send") asks nothing again until the friends screen is opened again.
+
+**What was checked where.** The package and its 705 tests build and run on Linux (Docker image `swift:6.1-noble`):
+three full runs in a row, all pass, no warnings. Not checked yet, because it needs a Mac: that the package builds for
+iOS and macOS and its tests pass there, `URLSessionTransport` against the real server, and everything in `ios/App`:
+the views and all their accessibility code (written, never run), the Keychain, the install marker before the first
+unlock, push, the share sheet, the string catalog and its plurals, the privacy manifest, the connection watch.
+`ios/README.md` ends with the checklist for the first build on a Mac, in the order to go through it. Not written yet:
+the background refresh.
 
 ---
 
