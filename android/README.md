@@ -497,3 +497,122 @@ now meets them (see "State of the core" for how). In short:
 - A login or confirmation whose answer is dropped throws `CancellationException` to its caller (as on iOS). The three
   tests in `SessionNativeTest.kt` about late and concurrent logins now expect it.
 
+
+## The screens, slice 2: the dashboard (tests written, model not built yet)
+
+**State:** declarations and tests written, the dashboard model is not built yet. New in `:screens`:
+`DashboardContract.kt` (the contract shapes of `GET /me/dashboard`, `GET /days`, `POST /days/{date}/check-in`,
+`GET /nudges`; `Day` is the core's), `DashboardModel.kt` (`DashboardModel`, its `DashboardState`, `Celebration`,
+`OpenDay`, `RejectionNote`, `ProgressView`, `DayEventType`, `DayAndMonth`, `LastProductStore`), and at the end of
+existing files, each in one block marked "slice 2": the keys in `Text.kt` (`StringKey`, `PluralKey`),
+`AppModel.dashboard(scope, triggers, lastProduct)`, a note in `Route.kt`, the app-only word in
+`tools/native-strings.json`. Tests in `screens/src/test/.../Dashboard*Test.kt`, `StreakHintTest.kt` and
+`testing/Dashboard.kt`. All of them fail with `NotImplementedError` ("not built yet") except `DashboardStringsTest`;
+whoever builds the model makes them pass without changing them.
+
+### Design
+
+- **`Route.Home` is the dashboard.** The UI makes it with `AppModel.dashboard(viewModelScope, triggers, lastProduct)`
+  when it shows `Route.Home`, calls `start()`, and `close()` when the screen goes (nothing is sent or asked after it).
+  Its logout is `AppModel.logOut`, its `plan_required` (of the dashboard or of a check-in) is
+  `AppModel.accountHasNoPlan`. Every request goes through `services.apiFor(me.id)`.
+- **The auto sync is the core's** (`startAutoSync` on `SyncTriggers`): it sends the outbox when the dashboard opens
+  (also the logs the offline start left for the account), when the connection comes back and when the app comes to
+  the front. Coming to the front also loads the dashboard and the nudges again (the web's `visibilitychange`).
+- **A day change while the app is open:** the UI calls `dayMayHaveChanged()` on `ACTION_DATE_CHANGED`,
+  `ACTION_TIME_CHANGED`, `ACTION_TIMEZONE_CHANGED` and on resume. The device's clock decides nothing: the dashboard is
+  asked again, and only a new date in the server's answer moves "today", "yesterday", the days asked for under "Still
+  open" and the nudges (dropped in the same change of the state). The web leaves this as a known limit ("a tab left
+  open over midnight shows the day before").
+- **Texts:** everything that changes is a key with its arguments (the count, what is left, waiting logs, the refused
+  logs, the nudges, the open days, the celebration's lines, the streaks, the question before logging out). A day is
+  the argument `DayAndMonth(date)`, which the UI writes as the web's `dayAndMonth` does: "30 November" (British order)
+  and "30. November", in UTC. Numbers that are not inside a sentence (XP, level, freezes, the XP bar) are the UI's to
+  format for the language ("12.500"); `progress_toNextLevelValue` takes them as formatted text, like the web.
+- **Celebration:** `Celebration.events` are the known events in the order of the answer, for the UI to play the sound
+  and the haptics of each (FR-GAME-06; simplified with reduced motion); `lines` are their words, plus the streak hint
+  at the end when it applies. An event this version does not know is left out of both.
+- **The product logged last** is kept per account behind `LastProductStore` (DataStore in `:app`); the app's
+  `AccountDeviceData.forget` must forget it too at a logout. Without one kept, the big button is the plan's product.
+- **The question before logging out** is a state (`logoutQuestion`), answered with `stayLoggedIn()` (also the back
+  button) or `logOutAnyway()`.
+
+Where the app does what the web does not (decided for this slice):
+
+- *"This browser does not let the app keep your logs. Is it in private mode?"* (`dashboard.noStorage`): a phone has no
+  private mode; when the logbook cannot be opened or written (storage broken or full) the app says
+  `dashboard_cannotKeepLogs`, "The app cannot keep your logs on this device right now. Is its storage full?" (app-only
+  key, German of its own).
+- *Another account in another tab:* a phone has no tabs; the guard is the same (`apiFor` refuses another user's token,
+  the logs wait for their account). The web's part "the tab becomes Bob's" is the login of this app, which `AppModel`
+  already follows.
+- *Numbers inside sentences:* the web writes `{{count, number}}` with grouping ("1,000 days"); Android's `%1$d` has
+  none. No count of the dashboard's sentences comes near 1,000 in practice (streak days, levels), so the web's words
+  are kept and no app-only key was added.
+
+### The tests, ported from the web
+
+| Web test file | Kotlin test file | Web tests | Ported | Adapted | Dropped | New |
+|---|---|---|---|---|---|---|
+| `web/src/app/dashboard.test.tsx` | `DashboardTest.kt` | 40 (two with 5 cases) | 28 | 12 | 0 | 0 |
+| `web/src/app/dashboard.audit.test.tsx` | `DashboardAuditTest.kt` | 11 (one with 2 cases) | 5 | 3 | 3 | 0 |
+| `web/src/app/streak-hint.test.tsx` | `StreakHintTest.kt` | 4 | 3 | 1 | 0 | 0 |
+| `web/src/app/nudges.test.tsx` (dashboard part, "who nudged the user") | `DashboardNudgesTest.kt` | 6 | 6 | 0 | 0 | 0 |
+| `web/src/app/social.audit.test.tsx` (dashboard part) | `DashboardNudgesTest.kt` | 2 | 1 | 1 | 0 | 0 |
+| — | `DashboardNativeTest.kt` | — | — | — | — | 5 |
+| — | `DashboardStringsTest.kt` | — | — | — | — | 2 |
+
+67 new tests, 76 runs. The rest of `nudges.test.tsx` (nudging a friend) and of `social.audit.test.tsx` (the feed)
+belong to later slices.
+
+Dropped, with the reason (all three are the UI's, in the hand checks below):
+
+- *audit:* "NFR-09: the count is read out when it changes, as a whole" (a live region; the model gives the count as one
+  text), "NFR-09: taking a log back leaves the focus on the big button", "NFR-09: the question before logging out keeps
+  the keyboard inside, and gives the focus back" (a dialog; that staying keeps the session is in `DashboardTest`).
+
+Adapted (same meaning, the native counterpart checked):
+
+- *dashboard:* "shows today's count…": the heading and the window title are the UI's static words. The `online` event
+  is `SyncTriggers.connectionBack` ("without a connection the log counts…", "a log whose sending failed is taken
+  back…", "…asks first, and staying keeps them"), `visibilitychange` is `cameToFront` ("coming back to the app loads
+  the day again"). "The app is opened the next time" is a closed dashboard and a new `AppModel` on the same device
+  ("another product…", "a log that could not be sent goes out…", "the explanation stays… over a restart", "Log out
+  anyway"). The modal question is `logoutQuestion` ("…asks first…", "Log out anyway"). "Done for today… shows what it
+  gives" also checks the order of `Celebration.events` (sound and haptics). "The list of products… can be closed":
+  `aria-expanded` is `productsOpen`. "In German": the words of `values-de` for the keys; "12.500" is the UI's.
+- *audit:* "Escape closes the list" is `closeProducts()` (the back button, or Escape on a keyboard). "Somebody else
+  signed in in another tab" is the session's token becoming another account's (see above). "A browser that keeps no
+  data" is a logbook that cannot be opened, with the app's words.
+- *streak hint:* "in the region that is read out" is the celebration's last line.
+- *social audit:* "coming back to the app asks for the nudges again": `cameToFront`. (The other one is ported as is,
+  and also requires that the old nudges go in the same change of the state as the new day.)
+
+New:
+
+- `DashboardNativeTest`: the offline start's logs are sent when the dashboard of the same account opens (moved here
+  from `OfflineStartTest`, where the logs only wait); `dayMayHaveChanged` with a new date of the server (its earlier
+  days, "yesterday" and nudges) and with the same date (the device's clock decides nothing); a closed dashboard sends
+  and asks nothing; the dashboard's own `409 plan_required` leads to the onboarding (the counterpart of the
+  `OnboardingTest` that calls `accountHasNoPlan` itself).
+- `DashboardStringsTest`: the app-only word in German of its own; the hint about an earlier open day names the day
+  twice in English and once in German, as the web does.
+
+### What only a person with a device can check for the dashboard
+
+- TalkBack: the count ("3 of 5") is one polite live region, read as a whole and the same node across changes; "N logs
+  waiting to be sent" and the refused logs are polite, never alerts; the celebration "Checked in" is a status that
+  reads its lines; "Still open", "Nudges" and "Your progress" are headed sections; the XP bar says "40 of 150 XP"; each
+  "Check in …" button names its day.
+- The focus: after a product is chosen from the list and after "Undo", on the big "+1" button; back on "Something
+  else" when the list is closed with the back button; the question "Log out anyway?" is a modal dialog (focus on "Stay
+  logged in", back closes it, the focus goes back to "Log out").
+- Celebrations: each event of a check-in plays its sound and haptics in order (FR-GAME-06), simplified with "remove
+  animations"; a log plays the subtle one; going over the limit plays nothing negative (FR-LOG-06).
+- Numbers and dates: XP "12,500" / "12.500", the day as "30 November" / "30. November" in both languages.
+- Font scaling up to 200 % and a narrow phone: the big "+1" and the count fit, the product list scrolls, buttons at
+  least 48 dp; the log buttons are disabled while a logout is under way.
+- A day change with the app open (set the clock past midnight, or wait for it): the dashboard asks the server, and
+  shows the new day only once the server's today is the new date; yesterday's nudges are gone.
+- Flight mode: logging counts at once and waits; turning it off sends without a tap; "Log out" with logs waiting asks
+  first.

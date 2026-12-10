@@ -109,6 +109,53 @@
     <string name="forgot_notConfirmed">Not confirmed your address yet? Then no mail comes for a new password: ask for the confirmation link instead.</string>
     <string name="forgot_askAgain">Ask again</string>
     <string name="forgot_backToLogin">Back to the login</string>
+    <string name="dashboard_title">Today</string>
+    <string name="dashboard_countTitle">Today’s count</string>
+    <string name="dashboard_count">%1$d of %2$d</string>
+    <string name="dashboard_atLimit">That is your limit for today.</string>
+    <string name="dashboard_over">Over your limit today. It happens: tomorrow is a new day.</string>
+    <string name="dashboard_smokeFree">Smoke-free so far today.</string>
+    <string name="dashboard_other">Something else</string>
+    <string name="dashboard_checkIn">Done for today</string>
+    <string name="dashboard_checkedIn">Checked in for today.</string>
+    <string name="dashboard_dayClosed">This day is already closed.</string>
+    <string name="dashboard_cannotCheckIn">This day cannot be checked in.</string>
+    <string name="dashboard_cannotKeepLogs">The app cannot keep your logs on this device right now. Is its storage full?</string>
+    <string name="dashboard_celebration">Checked in</string>
+    <string name="dashboard_openTitle">Still open</string>
+    <string name="dashboard_openYesterday">Yesterday: %1$d of %2$d</string>
+    <string name="dashboard_openDay">%1$s: %2$d of %3$d</string>
+    <string name="dashboard_checkInYesterday">Check in yesterday</string>
+    <string name="dashboard_checkInDay">Check in %1$s</string>
+    <string name="dashboard_streakEndedYesterday">Yesterday is not checked in yet, and that ended your check-in streak. Check in yesterday while it is open, and the streak goes on.</string>
+    <string name="dashboard_streakEndedDay">%1$s is not checked in yet, and that ended your check-in streak. Check in %1$s while it is open, and the streak goes on.</string>
+    <string name="dashboard_ok">OK</string>
+    <string name="dashboard_nudgesTitle">Nudges</string>
+    <string name="dashboard_nudgedBy">%1$s nudged you to check in.</string>
+    <string name="event_checked_in">Checked in.</string>
+    <string name="event_smoke_free_day">A smoke-free day!</string>
+    <string name="event_freeze_earned">You earned a streak freeze.</string>
+    <string name="event_freeze_used">A streak freeze saved your streak.</string>
+    <string name="event_streak_broken">Your streak starts again today.</string>
+    <string name="event_level_up">Level %1$d!</string>
+    <string name="rejection_day_finalized">A log was not counted: its day is already closed.</string>
+    <string name="rejection_in_future">A log was not counted: its time lies in the future. Is the clock of this device right?</string>
+    <string name="rejection_before_start">A log was not counted: it is from before your plan began.</string>
+    <string name="rejection_day_full">A log was not counted: that day is full.</string>
+    <string name="rejection_not_yours">A log was not counted. Please log it again.</string>
+    <string name="rejection_unknown">A log was not counted.</string>
+    <string name="progress_title">Your progress</string>
+    <string name="progress_checkInStreak">Check-in streak</string>
+    <string name="progress_underLimitStreak">Under-limit streak</string>
+    <string name="progress_freezes">Streak freezes</string>
+    <string name="progress_level">Level</string>
+    <string name="progress_xp">XP</string>
+    <string name="progress_toNextLevel">XP to the next level</string>
+    <string name="progress_toNextLevelValue">%1$s of %2$s XP</string>
+    <string name="progress_provisional">These numbers can still change until your last days are final.</string>
+    <string name="logout_question">Log out anyway?</string>
+    <string name="logout_anyway">Log out anyway</string>
+    <string name="logout_stay">Stay logged in</string>
     <plurals name="problem_rateLimited">
         <item quantity="one">Too many attempts. Try again in %1$d minute.</item>
         <item quantity="other">Too many attempts. Try again in %1$d minutes.</item>
@@ -116,5 +163,33 @@
     <plurals name="offline_logged">
         <item quantity="one">Logged in this visit: %1$d. It waits on this device.</item>
         <item quantity="other">Logged in this visit: %1$d. They wait on this device.</item>
+    </plurals>
+    <plurals name="dashboard_left">
+        <item quantity="one">%1$d left for today</item>
+        <item quantity="other">%1$d left for today</item>
+    </plurals>
+    <plurals name="dashboard_waiting">
+        <item quantity="one">%1$d log waiting to be sent</item>
+        <item quantity="other">%1$d logs waiting to be sent</item>
+    </plurals>
+    <plurals name="event_under_limit_day">
+        <item quantity="one">Under your limit: %1$d day in a row.</item>
+        <item quantity="other">Under your limit: %1$d days in a row.</item>
+    </plurals>
+    <plurals name="event_streak_extended">
+        <item quantity="one">Check-in streak: %1$d day.</item>
+        <item quantity="other">Check-in streak: %1$d days.</item>
+    </plurals>
+    <plurals name="event_streak_milestone">
+        <item quantity="one">%1$d day checked in. A milestone!</item>
+        <item quantity="other">%1$d days checked in. A milestone!</item>
+    </plurals>
+    <plurals name="progress_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <plurals name="logout_lost">
+        <item quantity="one">%1$d log could not be sent yet. If you log out now, it is lost.</item>
+        <item quantity="other">%1$d logs could not be sent yet. If you log out now, they are lost.</item>
     </plurals>
 </resources>
