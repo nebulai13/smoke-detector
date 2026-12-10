@@ -250,3 +250,19 @@ public enum TextKey: String, Hashable, Sendable, CaseIterable {
     /// The keys the web does not have: their words are the app's own.
     public static let appOnly: Set<TextKey> = [.onboardingDisclaimer, .registerOutdatedApp, .inboxThenLogIn, .forgotLinkOpensWeb]
 }
+
+extension ProductType {
+    /// The key of the product's name (`product.<type>`).
+    public var nameKey: TextKey {
+        switch self {
+        case .cigarette: .productCigarette
+        case .rolled: .productRolled
+        case .cigar: .productCigar
+        case .pipe: .productPipe
+        case .shisha: .productShisha
+        case .vape: .productVape
+        case .heatedTobacco: .productHeatedTobacco
+        case .other: .productOther
+        }
+    }
+}

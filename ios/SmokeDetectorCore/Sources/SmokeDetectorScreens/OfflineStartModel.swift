@@ -52,7 +52,7 @@ public final class OfflineStartModel {
 
     /// The words of the log button: `dashboard.log` with the name of the product.
     public var logButton: Phrase? {
-        Phrase(.dashboardLog, .key(Self.name(of: product)))
+        Phrase(.dashboardLog, .key(product.nameKey))
     }
 
     /// Whether "Undo" is offered.
@@ -109,19 +109,5 @@ public final class OfflineStartModel {
         }
         lastChange = task
         await task.value
-    }
-
-    /// The key of a product's name.
-    static func name(of product: ProductType) -> TextKey {
-        switch product {
-        case .cigarette: .productCigarette
-        case .rolled: .productRolled
-        case .cigar: .productCigar
-        case .pipe: .productPipe
-        case .shisha: .productShisha
-        case .vape: .productVape
-        case .heatedTobacco: .productHeatedTobacco
-        case .other: .productOther
-        }
     }
 }
