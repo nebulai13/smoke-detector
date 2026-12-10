@@ -302,6 +302,10 @@ public enum class StringKey(public val resName: String, public val web: String?,
     FriendsProblemBlockGone("friends_problem_blockGone", "friends.problem.blockGone", Arg.Text),
     /** "Share the link": the app hands the invite link to the system's share sheet (the web copies it). */
     FriendsShare("friends_share", null),
+    /** The question before a friend request from an invite link (FriendsQuestionKind.Invite); the web sends at once. */
+    FriendsConfirmInvite("friends_confirmInvite", null),
+    /** Its safe answer: the invite is dropped. */
+    FriendsInviteDismiss("friends_inviteDismiss", null),
     // The names of the badges and the time of each health milestone (a friend's card).
     BadgeFirstCheckIn("badges_name_first_check_in", "badges.name.first_check_in"),
     BadgeFirstSmokeFreeDay("badges_name_first_smoke_free_day", "badges.name.first_smoke_free_day"),

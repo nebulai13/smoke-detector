@@ -85,25 +85,35 @@ public sealed interface FriendsAction {
     public data class Nudge(val userId: String) : FriendsAction
 }
 
-/** What a question of the friends screen is about. */
-public enum class FriendsQuestionKind { Remove, Block, Renew }
+/**
+ * What a question of the friends screen is about. [Invite]: a friend request with the code of an invite link the app was
+ * opened with (decided for the native apps: any app or web page can fire the app's link, so a request from a link is
+ * never sent without the user's yes; a code the user typed or pasted and sent needs no question).
+ */
+public enum class FriendsQuestionKind { Remove, Block, Renew, Invite }
 
 /**
  * A question before a change (a modal dialog in the UI; the safe answer has the focus, the back button is the safe
- * answer, [FriendsModel.keep]). [userId] is the person it is about, `null` for [FriendsQuestionKind.Renew].
+ * answer, [FriendsModel.keep]). [userId] is the person it is about, `null` for [FriendsQuestionKind.Renew] and
+ * [FriendsQuestionKind.Invite]. [code] is the invite code a link brought ([FriendsQuestionKind.Invite] only, shown with
+ * the question), `null` otherwise.
  *
  * Remove: [title] [StringKey.FriendsRemoveQuestion], [text] [StringKey.FriendsRemoveText], [safe]
  * [StringKey.FriendsRemoveKeep], [act] [StringKey.FriendsRemove]. Block: [StringKey.FriendsBlockQuestion],
  * [StringKey.FriendsBlockText], [StringKey.FriendsBlockKeep], [StringKey.FriendsBlock]. Renew:
  * [StringKey.FriendsRenewQuestion], [StringKey.FriendsRenewText], [StringKey.FriendsRenewKeep], [StringKey.FriendsRenew].
+ * Invite: [StringKey.FriendsConfirmInvite] ("Send a friend request with this invite code?"), no [text], [safe]
+ * [StringKey.FriendsInviteDismiss], [act] [StringKey.FriendsSend]. [FriendsModel.confirm] sends it as "Send the request"
+ * with the field does; [FriendsModel.keep] drops the invite (nothing is sent, the field is left as it was).
  */
 public data class FriendsQuestion(
     val kind: FriendsQuestionKind,
     val userId: String?,
     val title: Text,
-    val text: Text,
+    val text: Text?,
     val safe: Text,
     val act: Text,
+    val code: String? = null,
 )
 
 /**
@@ -126,7 +136,7 @@ public data class FriendsQuestion(
  *   a 422 on `code`), [StringKey.FriendsCodeAmbiguous]. Set when sending was asked for; cleared when the field changes.
  * @property message an alert: a refusal in the app's words (`friends.problem.*`, [StringKey.SocialLimit]), the words of a
  *   problem, or [StringKey.FriendsLinkBroken].
- * @property status the live status after a change: [StringKey.FriendsRequestSent], [StringKey.FriendsNowFriends],
+ * @property status the notice (a live status the UI shows) after a change: [StringKey.FriendsRequestSent], [StringKey.FriendsNowFriends],
  *   [StringKey.FriendsDeclined], [StringKey.FriendsWithdrawn], [StringKey.FriendsRemoved], [StringKey.FriendsBlocked],
  *   [StringKey.FriendsUnblocked], [StringKey.FriendsRenewed].
  * @property question the question that is open, `null` when none is.
@@ -157,10 +167,15 @@ public data class FriendsState(
  * screen ([close] when it goes).
  *
  * **Loading.** [start] loads `GET /friends`, `GET /me/invite` and `GET /friends/blocked` together; only the newest load
- * is shown, and a load that was asked before a change does not replace what the change showed. Then it takes the
- * invite link that waits ([AppModel.heldInvite], once: a second friends screen finds none) and sends its code as
- * [sendCode] does; a broken one says [StringKey.FriendsLinkBroken] and sends nothing; a code that was not sent is put in
- * [FriendsState.code].
+ * is shown, and a load that was asked before a change does not replace what the change showed.
+ *
+ * **An invite link** ([AppModel.heldInvite]). Once the lists are loaded, and whenever a link arrives while the screen
+ * is shown (not only at the next visit), the model takes the invite (once: a second friends screen finds none) and asks
+ * first ([FriendsQuestionKind.Invite]); nothing is sent before [confirm]. A link that arrives again while its question is
+ * open (the same link delivered twice) opens no second question: one question, one request. [confirm] sends the code as
+ * [sendCode] does (the same statuses and refusals); a code that was not sent (no connection, a refusal) is put in
+ * [FriendsState.code], to be sent again. [keep] drops it. A broken link says [StringKey.FriendsLinkBroken], asks nothing
+ * and sends nothing.
  *
  * **One change at a time** (HLD §6.2): while [FriendsState.working] is set, every other action does nothing (it returns
  * a job that is done) and no question opens. A change clears [FriendsState.message] and [FriendsState.status] first.
@@ -184,7 +199,7 @@ public data class FriendsState(
  *   code stays.
  *
  * Every action returns the job that does it; the UI may ignore it. [start] ends when the lists are loaded (or failed)
- * and a waiting invite is answered; a change ends when its answer and the loads it asks for are done.
+ * and a waiting invite has opened its question (or said that the link is broken); a change ends when its answer and the loads it asks for are done.
  */
 public class FriendsModel internal constructor(
     private val services: Services,
@@ -234,6 +249,6 @@ public class FriendsModel internal constructor(
     /** The safe answer of the question (also the back button): it closes, nothing is sent. */
     public fun keep(): Unit = TODO("not built yet")
 
-    /** The other answer of the question: it closes, and the change is made. */
+    /** The other answer of the question: it closes, and the change is made (for an invite link: the request is sent). */
     public fun confirm(): Job = TODO("not built yet")
 }
