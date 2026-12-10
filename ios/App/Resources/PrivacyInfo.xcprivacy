@@ -5,7 +5,9 @@
   No tracking, no tracking domains, no third-party SDK (NFR-07: no analytics, no trackers). Nothing leaves the device
   through an SDK. The data types below are what the app itself sends to its own server (the EU, NFR-08), linked to the
   account, for the app's function only, as the consent texts (draft-2) describe: the e-mail address, the display
-  name, the account's id, and the smoking logs (health and fitness, GDPR Art. 9). To be checked against the privacy
+  name, the account's id, the smoking logs (health and fitness, GDPR Art. 9), and the device id (the installation's
+  own random id and the push token, sent with the account by `POST /devices` when notifications are turned on). To be
+  checked against the privacy
   policy when it exists (LEG-01) and against the App Store's privacy label.
   Required-reason APIs: UserDefaults (the app's own notes: CA92.1). No file-timestamp API is used (the logbook files
   are written and read whole; their dates are never read), so none is declared.
@@ -57,6 +59,18 @@
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeHealth</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeDeviceID</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
 			<true/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>
