@@ -1,0 +1,19 @@
+{
+  "_comment": "Words only the native app has (no key in web/src/i18n). Read by gen_strings.py.",
+  "placeholder": {
+    "en": "The app is being built.",
+    "de": "Die App wird gerade gebaut."
+  },
+  "onboarding_disclaimer": {
+    "en": "Smoke Detector is not a medical product and gives no medical advice. If you have questions about your health or about stopping, talk to a doctor.",
+    "de": "Smoke Detector ist kein Medizinprodukt und gibt keinen medizinischen Rat. Wenn du Fragen zu deiner Gesundheit oder zum Aufhören hast, sprich mit einer Ärztin oder einem Arzt."
+  },
+  "register_outdatedApp": {
+    "en": "This version of the app is out of date. Update the app to register.",
+    "de": "Diese Version der App ist nicht mehr aktuell. Aktualisiere die App, um dich zu registrieren."
+  },
+  "mail_opensInBrowser": {
+    "en": "The link opens the Smoke Detector website in your browser. When you are done there, come back and log in here.",
+    "de": "Der Link öffnet die Website von Smoke Detector in deinem Browser. Wenn du dort fertig bist, komm zurück und melde dich hier an."
+  }
+}
