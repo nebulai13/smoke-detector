@@ -595,24 +595,89 @@ describe('session', () => {
       expect(asked).toBe(1);
     });
 
-    it('NFR-05: the tries of one refresh end before the ten seconds do: a try that waits too long is given up', async () => {
-      // Each try has a short time limit of its own, so that three of them fit: here 20 ms instead of seconds.
+    it('NFR-05: a try that runs into the time limit is not asked again: a slow answer is not a lost one', async () => {
+      // An audit of 2026-12-10: tries with a short time limit of their own gave up on a slow network although the
+      // server answered after three seconds. Each given-up try had replaced the token on the server all the same,
+      // and ten seconds later the login was gone. So a try keeps the normal time limit, and only a connection that
+      // failed is tried again.
       let asked = 0;
       server.use(
         http.post(`${BASE}/auth/refresh`, async () => {
           asked += 1;
-          if (asked < 3) {
-            await new Promise((resolve) => setTimeout(resolve, 200));
-          }
+          await new Promise((resolve) => setTimeout(resolve, 300));
 
           return HttpResponse.json(SESSION);
         }),
       );
-      const session = createSession({ baseUrl: BASE, refreshTimeoutMs: 20 });
+      const session = createSession({ baseUrl: BASE, timeoutMs: 40 });
+
+      await expect(session.refresh()).rejects.toBeInstanceOf(NetworkError);
+
+      expect(asked).toBe(1);
+    });
+
+    it('NFR-05: a slow answer inside the normal time limit is simply taken', async () => {
+      let asked = 0;
+      server.use(
+        http.post(`${BASE}/auth/refresh`, async () => {
+          asked += 1;
+          await new Promise((resolve) => setTimeout(resolve, 150));
+
+          return HttpResponse.json(SESSION);
+        }),
+      );
+      const session = createSession({ baseUrl: BASE });
 
       await expect(session.refresh()).resolves.toBe(true);
 
-      expect(asked).toBe(3);
+      expect(asked).toBe(1);
+    });
+
+    it('NFR-05: once eight seconds have passed since the first try, nothing is asked again: the ten seconds may be over', async () => {
+      let clock = 1_000_000;
+      let asked = 0;
+      server.use(
+        http.post(`${BASE}/auth/refresh`, () => {
+          asked += 1;
+          // The connection fails, but late.
+          clock += 8_000;
+
+          return HttpResponse.error();
+        }),
+      );
+      const session = createSession({ baseUrl: BASE, now: () => clock });
+
+      await expect(session.refresh()).rejects.toBeInstanceOf(NetworkError);
+
+      expect(asked).toBe(1);
+    });
+
+    it('FR-ACC-05: a logout in another tab while the first refresh of this tab is on its way is not undone by its answer', async () => {
+      // Found by the same audit: at the start nobody is signed in yet, so the other tab's logout changed nothing
+      // this tab could see, and the answer on its way signed the user in again.
+      let release: () => void = () => undefined;
+      let asked = false;
+      server.use(
+        http.post(`${BASE}/auth/refresh`, async () => {
+          asked = true;
+          await new Promise<void>((resolve) => (release = resolve));
+
+          return HttpResponse.json(SESSION);
+        }),
+      );
+      const session = createSession({ baseUrl: BASE });
+      const restoring = session.restore();
+      await vi.waitFor(() => {
+        expect(asked).toBe(true);
+      });
+
+      localStorage.setItem(LOGOUT_OWED_KEY, '1');
+      window.dispatchEvent(new StorageEvent('storage', { key: LOGOUT_OWED_KEY, newValue: '1', storageArea: localStorage }));
+      release();
+
+      await expect(restoring).resolves.toBe('signedOut');
+      expect(session.status()).toBe('signedOut');
+      expect(session.accessToken()).toBeNull();
     });
 
     it('NFR-05: callers that ask at the same moment still share one refresh, with its tries', async () => {
