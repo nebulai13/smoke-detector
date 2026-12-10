@@ -1,15 +1,27 @@
 package org.smokedetector.screens
 
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.smokedetector.core.Services
+import org.smokedetector.core.api.ApiProblem
 import org.smokedetector.core.logging.ProductType
+import java.time.ZoneId
 
 // Slice 4: the settings screen (SRS FR-ACC-07, FR-ACC-09, FR-PLAN-01, FR-PLAN-03, FR-GAME-09, FR-SOC-01, FR-NOTIF-03;
 // HLD §4.11, §4.15, §6.2 "The settings screen"; the web's `app/useSettings.ts`, `screens/SettingsScreen.tsx`,
-// `screens/settings/*`, and `PlanSection.tsx` with `app/plan.ts` of the branch `dev/web-leftovers`). Declarations only:
-// not built yet.
+// `screens/settings/*`, and `PlanSection.tsx` with `app/plan.ts` of the branch `dev/web-leftovers`).
 //
 // Seven regions, each with a model of its own: each is saved by itself with its own button and its own lane (one
 // request at a time per region), and says what the server answered: nothing is shown as saved that the server did not
@@ -35,24 +47,91 @@ public data class OneDecimal(val value: Double)
  * ([privacy], [notifications], [push]); [profile] and [plan] are the account the app holds (no request). [close]
  * closes every region.
  */
-public class SettingsModel internal constructor() {
-    public val profile: ProfileModel get() = TODO("not built yet")
-    public val plan: PlanSettingsModel get() = TODO("not built yet")
-    public val privacy: PrivacyModel get() = TODO("not built yet")
-    public val notifications: NotificationSettingsModel get() = TODO("not built yet")
+public class SettingsModel internal constructor(
+    services: Services,
+    me: Me,
+    app: AppModel,
+    device: DeviceMemory,
+    pushDevice: PushDevice?,
+    deviceZone: DeviceZone,
+    scope: CoroutineScope,
+    appScope: CoroutineScope,
+) {
+    // Each region keeps its own state under its own monitor and runs its work in a child job of [scope]. A saved profile
+    // or plan goes to the app first ([AppModel.accountSaved], outside every region's lock), and then to the other region
+    // that shows the account ([ProfileModel.follow], [PlanSettingsModel.follow]). The deletion runs in the app's scope
+    // ([appScope]): an answer that arrives after the screen went still cleans the device and ends the session.
+    public val profile: ProfileModel = ProfileModel(services, me, deviceZone, scope) { saved -> if (app.accountSaved(saved)) plan.follow(saved) }
+    public val plan: PlanSettingsModel = PlanSettingsModel(services, me, scope) { saved -> if (app.accountSaved(saved)) profile.follow(saved) }
+    public val privacy: PrivacyModel = PrivacyModel(services, me, scope)
+    public val notifications: NotificationSettingsModel = NotificationSettingsModel(services, me, scope)
 
     /** Notifications on this device (FR-NOTIF-01), after [notifications]. */
-    public val push: NotificationsModel get() = TODO("not built yet")
-    public val data: DataExportModel get() = TODO("not built yet")
+    public val push: NotificationsModel = NotificationsModel(pushDevice, me, scope)
+    public val data: DataExportModel = DataExportModel(services, me, scope)
 
     /** Last. */
-    public val delete: DeleteAccountModel get() = TODO("not built yet")
+    public val delete: DeleteAccountModel = DeleteAccountModel(services, me, app, device, pushDevice, appScope)
+
+    private val job = SupervisorJob(scope.coroutineContext[Job])
+    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, _ -> })
+    private val lock = Any()
+    private var started = false
 
     /** Loads the regions that load something, each by itself. The job ends when each has answered. */
-    public fun start(): Job = TODO("not built yet")
+    public fun start(): Job {
+        if (synchronized(lock) { started.also { started = true } }) return doneJob()
+
+        return own.launch {
+            joinAll(launch { privacy.load() }, launch { notifications.load() }, launch { push.load() })
+        }
+    }
 
     /** The screen is gone: nothing more is sent or asked by any region, no answer changes a state. */
-    public fun close(): Unit = TODO("not built yet")
+    public fun close() {
+        job.cancel()
+        profile.close()
+        plan.close()
+        privacy.close()
+        notifications.close()
+        push.close()
+        data.close()
+    }
+}
+
+/**
+ * What every region of the settings shares: its state under one monitor, its work in a child job of the screen's scope
+ * that [close] cancels. Nothing but the state is changed under the monitor (no request, no store, no other model).
+ * [unexpected] is the state after something that is not a failure of a request went wrong in the region's work.
+ */
+internal class Region<S>(scope: CoroutineScope, initial: S, private val unexpected: (S) -> S) {
+    private val lock = Any()
+    private val job = SupervisorJob(scope.coroutineContext[Job])
+    val own: CoroutineScope = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, _ -> change(unexpected) })
+    private var alive = true
+    private val _state = MutableStateFlow(initial)
+
+    val state: StateFlow<S> = _state.asStateFlow()
+
+    /** Changes the state in one step, unless the region is gone. `false` when it is gone. */
+    fun change(update: (S) -> S): Boolean = synchronized(lock) {
+        if (!alive) return false
+        _state.value = update(_state.value)
+        true
+    }
+
+    /** Reads and changes in one step; [update] answers the new state with a result, or `null` to change nothing. */
+    fun <T> decide(update: (S) -> Pair<S, T?>?): T? = synchronized(lock) {
+        if (!alive) return null
+        val (next, result) = update(_state.value) ?: return null
+        _state.value = next
+        result
+    }
+
+    fun close() {
+        synchronized(lock) { alive = false }
+        job.cancel()
+    }
 }
 
 // --- Profile ---
@@ -110,21 +189,144 @@ public data class ProfileState(
  * it, and a changed zone is the account's from then on. After a failure the choice stays, and the next "Save profile"
  * sends it again; the app keeps the account it had.
  */
-public class ProfileModel internal constructor() {
-    public val state: StateFlow<ProfileState> get() = TODO("not built yet")
+public class ProfileModel internal constructor(
+    private val services: Services,
+    me: Me,
+    private val deviceZone: DeviceZone,
+    scope: CoroutineScope,
+    private val saved: (Me) -> Unit,
+) {
+    private val region = Region(scope, formOf(me, deviceZone.id())) { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) }
 
-    public fun typeName(text: String): Unit = TODO("not built yet")
+    // The account the form compares with (the app's, as this region last saw it). Read and written only inside the
+    // region's `change`/`decide` (its monitor), except the id, which never changes.
+    private var held: Me = me
+    private val userId = me.id
 
-    public fun chooseAvatar(avatar: String): Unit = TODO("not built yet")
+    public val state: StateFlow<ProfileState> = region.state
 
-    public fun chooseLanguage(language: Language): Unit = TODO("not built yet")
+    public fun typeName(text: String) {
+        change { it.copy(displayName = text, nameError = null) }
+    }
 
-    public fun chooseZone(zone: String): Unit = TODO("not built yet")
+    public fun chooseAvatar(avatar: String) {
+        change { it.copy(avatar = avatar) }
+    }
+
+    public fun chooseLanguage(language: Language) {
+        change { it.copy(language = language) }
+    }
+
+    public fun chooseZone(zone: String) {
+        val device = deviceZone.id()
+        change { withZone(it, zone, device) }
+    }
 
     /** "Use this device's time zone": chooses [DeviceZone.id] (the UI moves the focus to the zone's field). */
-    public fun useDeviceZone(): Unit = TODO("not built yet")
+    public fun useDeviceZone() {
+        val device = deviceZone.id()
+        change { withZone(it, device, device) }
+    }
 
-    public fun save(): Job = TODO("not built yet")
+    public fun save(): Job {
+        val request = decide { now ->
+            if (now.working) return@decide null
+            if (now.displayName.trim().isEmpty()) {
+                return@decide now.copy(nameError = words(StringKey.SettingsProfileNameRequired), status = null, message = null) to null
+            }
+            val body = changesOf(now, held)
+            if (body.isEmpty()) {
+                return@decide now.copy(status = words(StringKey.SettingsProfileUnchanged), message = null) to null
+            }
+            now.copy(working = true, status = null, message = null) to body
+        } ?: return doneJob()
+
+        return region.own.launch {
+            val answer = attempt { services.apiFor(userId).patch("/me", request).decodeAs(Me.serializer()) }
+            if (answer == null) {
+                change { it.copy(working = false) }
+                return@launch
+            }
+            answer.fold(
+                onSuccess = { me ->
+                    val device = deviceZone.id()
+                    val shown = change {
+                        held = me
+                        formOf(me, device).copy(status = words(StringKey.SettingsProfileSaved))
+                    }
+                    // The app takes the account (outside the region's lock), and the plan follows it.
+                    if (shown) saved(me)
+                },
+                onFailure = { error ->
+                    val explained = explain(error, setOf("displayName", "timeZone"))
+                    change {
+                        it.copy(
+                            working = false,
+                            nameError = fieldOf(error, "displayName") ?: it.nameError,
+                            zoneError = fieldOf(error, "timeZone") ?: it.zoneError,
+                            message = explained.message,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    /** The account the app holds changed elsewhere in the screen (a saved plan): what the form compares with. */
+    internal fun follow(me: Me) {
+        change {
+            held = me
+            it
+        }
+    }
+
+    internal fun close() = region.close()
+
+    private fun change(update: (ProfileState) -> ProfileState): Boolean = region.change(update)
+
+    private fun <T> decide(update: (ProfileState) -> Pair<ProfileState, T?>?): T? = region.decide(update)
+
+    private companion object {
+        val AVATARS: List<String> = (1..12).map { "avatar-" + it.toString().padStart(2, '0') }
+
+        fun formOf(me: Me, device: String): ProfileState = ProfileState(
+            displayName = me.displayName,
+            avatar = me.avatar,
+            avatars = AVATARS,
+            language = me.locale,
+            timeZone = me.timeZone,
+            zones = zonesWith(me.timeZone, device),
+            deviceZoneOffer = offerOf(me.timeZone, device),
+            email = me.email,
+        )
+
+        fun withZone(state: ProfileState, zone: String, device: String): ProfileState =
+            state.copy(timeZone = zone, zoneError = null, deviceZoneOffer = offerOf(zone, device), zones = if (zone in state.zones) state.zones else (state.zones + zone).sorted())
+
+        fun offerOf(zone: String, device: String): Text? = if (device.isNotEmpty() && device != zone) words(StringKey.SettingsProfileUseDeviceZone, device) else null
+
+        /** The zones this device knows, sorted, with the account's and the device's own added when they are not among them. */
+        fun zonesWith(own: String, device: String): List<String> =
+            (ZoneId.getAvailableZoneIds() + own + device).filter { it.isNotEmpty() }.toSortedSet().toList()
+
+        /** Only the members that differ from the account the app holds; the name exactly as typed. */
+        fun changesOf(form: ProfileState, held: Me): JsonObject = buildJsonObject {
+            if (form.displayName != held.displayName) put("displayName", form.displayName)
+            if (form.avatar != held.avatar) put("avatar", form.avatar)
+            if (form.language != held.locale) put("locale", contractJson.encodeToJsonElement(Language.serializer(), form.language))
+            if (form.timeZone != held.timeZone) put("timeZone", form.timeZone)
+        }
+
+        /** The words of the server's refusal of [field], `null` when it said nothing about it. */
+        fun fieldOf(error: Throwable, field: String): Text? {
+            val refused = (error as? ApiProblem)?.takeIf { it.status == 422 }?.errors?.firstOrNull { it.field == field } ?: return null
+
+            return when (field) {
+                "timeZone" -> words(if (refused.code == "invalid_value") StringKey.FieldTimeZoneInvalidValue else StringKey.FieldOther)
+                else -> fieldWords(field, refused.code)
+            }
+        }
+    }
 }
 
 // --- Your plan ---
@@ -180,18 +382,146 @@ public data class PlanSettingsState(
  * device changed), the form shows the new plan's choice instead of what it showed before, so that saving cannot undo
  * the other change without a word.
  */
-public class PlanSettingsModel internal constructor() {
-    public val state: StateFlow<PlanSettingsState> get() = TODO("not built yet")
+public class PlanSettingsModel internal constructor(
+    private val services: Services,
+    me: Me,
+    scope: CoroutineScope,
+    private val saved: (Me) -> Unit,
+) {
+    private val region = Region(scope, formOf(me.plan)) { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) }
 
-    public fun chooseGoal(goal: GoalMode): Unit = TODO("not built yet")
+    // The account whose plan the form shows (the app's, as this region last saw it). Read and written only inside the
+    // region's `change`/`decide` (its monitor), except the id, which never changes.
+    private var held: Me = me
+    private val userId = me.id
 
-    public fun typeTarget(text: String): Unit = TODO("not built yet")
+    public val state: StateFlow<PlanSettingsState> = region.state
 
-    public fun choosePace(pace: TaperSpeed): Unit = TODO("not built yet")
+    public fun chooseGoal(goal: GoalMode) {
+        change { it.copy(goalMode = goal, askTarget = goal == GoalMode.Reduce, targetError = null) }
+    }
 
-    public fun chooseProduct(product: ProductType): Unit = TODO("not built yet")
+    public fun typeTarget(text: String) {
+        change { it.copy(target = text, targetError = null) }
+    }
 
-    public fun save(): Job = TODO("not built yet")
+    public fun choosePace(pace: TaperSpeed) {
+        change { it.copy(taperSpeed = pace) }
+    }
+
+    public fun chooseProduct(product: ProductType) {
+        change { it.copy(product = product) }
+    }
+
+    public fun save(): Job {
+        val request = decide { now ->
+            if (now.working) return@decide null
+            val plan = held.plan ?: return@decide now.copy(message = words(StringKey.ProblemUnexpected), status = null) to null
+            when (val checked = checkChange(now, plan)) {
+                is Checked.Refused -> now.copy(targetError = checked.words, status = null, message = null) to null
+                is Checked.Unchanged -> now.copy(status = words(StringKey.SettingsPlanUnchanged), message = null) to null
+                is Checked.Request -> now.copy(working = true, status = null, message = null) to checked.body
+            }
+        } ?: return doneJob()
+
+        return region.own.launch {
+            val answer = attempt { services.apiFor(userId).put("/me/plan", request).decodeAs(Me.serializer()) }
+            if (answer == null) {
+                change { it.copy(working = false) }
+                return@launch
+            }
+            answer.fold(
+                onSuccess = { me ->
+                    val shown = change {
+                        held = me
+                        formOf(me.plan).copy(status = words(StringKey.SettingsPlanSaved))
+                    }
+                    if (shown) saved(me)
+                },
+                onFailure = { error ->
+                    val explained = explain(error, setOf("target"))
+                    change { it.copy(working = false, targetError = explained.fields["target"] ?: it.targetError, message = explained.message) }
+                },
+            )
+        }
+    }
+
+    /**
+     * The account the app holds changed elsewhere in the screen (a saved profile whose answer carries the plan): a plan
+     * that is not the one the form was made from replaces the form's choice, so that saving cannot undo it.
+     */
+    internal fun follow(me: Me) {
+        change { now ->
+            val before = held.plan
+            held = me
+            if (me.plan == before) now else formOf(me.plan).copy(status = now.status, message = now.message, working = now.working)
+        }
+    }
+
+    internal fun close() = region.close()
+
+    private fun change(update: (PlanSettingsState) -> PlanSettingsState): Boolean = region.change(update)
+
+    private fun <T> decide(update: (PlanSettingsState) -> Pair<PlanSettingsState, T?>?): T? = region.decide(update)
+
+    private sealed interface Checked {
+        class Refused(val words: Text) : Checked
+
+        data object Unchanged : Checked
+
+        class Request(val body: JsonObject) : Checked
+    }
+
+    private companion object {
+        fun formOf(plan: CurrentPlan?): PlanSettingsState {
+            if (plan == null) return PlanSettingsState()
+
+            return PlanSettingsState(
+                goalMode = plan.goalMode,
+                askTarget = plan.goalMode == GoalMode.Reduce,
+                target = if (plan.goalMode == GoalMode.Reduce) plan.target.toString() else "",
+                taperSpeed = plan.taperSpeed,
+                product = plan.defaultProduct,
+                baseline = words(StringKey.SettingsPlanBaseline, OneDecimal(plan.baseline)),
+                limit = words(StringKey.SettingsPlanLimit, plan.dailyLimit),
+                pending = plan.pendingFrom?.let { words(StringKey.SettingsPlanPending, DayMonthAndYear(it)) },
+            )
+        }
+
+        /**
+         * The web's `checkPlanChange`: the target must be a whole number of at least 1, and below the current baseline
+         * only when the goal or the target changes (compared as a number: " 04 " is the target 4 kept). The same choice
+         * as the plan sends nothing.
+         */
+        fun checkChange(form: PlanSettingsState, plan: CurrentPlan): Checked {
+            val typed = wholeNumber(form.target)
+            val kept = form.goalMode == plan.goalMode && (form.goalMode == GoalMode.Quit || typed == plan.target.toLong())
+            val target: Long = if (form.goalMode == GoalMode.Quit) {
+                0L
+            } else {
+                when {
+                    form.target.isBlank() -> return Checked.Refused(words(StringKey.FieldTargetRequired))
+                    typed == null -> return Checked.Refused(words(StringKey.FieldTargetWrongType))
+                    typed < 1 -> return Checked.Refused(words(StringKey.FieldTargetTooLow))
+                    !kept && typed >= plan.baseline -> return Checked.Refused(words(StringKey.FieldTargetMustBeBelowBaseline))
+                    else -> typed
+                }
+            }
+            if (form.goalMode == plan.goalMode && target == plan.target.toLong() && form.taperSpeed == plan.taperSpeed && form.product == plan.defaultProduct) {
+                return Checked.Unchanged
+            }
+            val body = buildJsonObject {
+                put("goalMode", contractJson.encodeToJsonElement(GoalMode.serializer(), form.goalMode))
+                put("target", target.toInt())
+                put("taperSpeed", contractJson.encodeToJsonElement(TaperSpeed.serializer(), form.taperSpeed))
+                put("defaultProduct", contractJson.encodeToJsonElement(ProductType.serializer(), form.product))
+                // As the plan has it: a request that leaves it out takes it away. Never `startingBaseline`.
+                plan.lastSessionBefore?.let { put("lastSessionBefore", it) }
+            }
+
+            return Checked.Request(body)
+        }
+    }
 }
 
 // --- What friends see ---
@@ -240,17 +570,102 @@ public data class PrivacyState(
  * "Save" ([save]) sends both members with `PUT /me/settings` exactly as chosen (a client that does not know the switch
  * must not turn it off by leaving it out), and shows what the server answered. Without a choice it sends nothing.
  */
-public class PrivacyModel internal constructor() {
-    public val state: StateFlow<PrivacyState> get() = TODO("not built yet")
+public class PrivacyModel internal constructor(
+    private val services: Services,
+    me: Me,
+    scope: CoroutineScope,
+) {
+    private val region = Region(scope, PrivacyState()) { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) }
+    private val userId = me.id
 
-    public fun chooseSharing(sharing: MilestoneSharing): Unit = TODO("not built yet")
+    public val state: StateFlow<PrivacyState> = region.state
 
-    public fun showInFeed(on: Boolean): Unit = TODO("not built yet")
+    public fun chooseSharing(sharing: MilestoneSharing) {
+        region.change { now ->
+            now.copy(
+                sharing = sharing,
+                unknownNote = null,
+                message = now.message.takeUnless { it == words(StringKey.SettingsPrivacyChoose) },
+            )
+        }
+    }
 
-    public fun save(): Job = TODO("not built yet")
+    public fun showInFeed(on: Boolean) {
+        region.change { it.copy(showInFeed = on) }
+    }
 
-    public fun retry(): Job = TODO("not built yet")
+    public fun save(): Job {
+        val body = region.decide { now ->
+            if (!now.loaded || now.working) return@decide null
+            val sharing = now.sharing ?: return@decide now.copy(message = words(StringKey.SettingsPrivacyChoose), reason = null, status = null) to null
+            // Both members, exactly as chosen: a client that leaves the switch out must not turn it off.
+            val body = buildJsonObject {
+                put("milestoneSharing", sharing.wire)
+                put("showInFriendsFeed", now.showInFeed)
+            }
+            now.copy(working = true, status = null) to body
+        } ?: return doneJob()
+
+        return region.own.launch {
+            val answer = attempt { services.apiFor(userId).put("/me/settings", body).decodeAs(PrivacySettings.serializer()) }
+            if (answer == null) {
+                region.change { it.copy(working = false) }
+                return@launch
+            }
+            answer.fold(
+                onSuccess = { saved ->
+                    region.change { formOf(saved).copy(status = words(StringKey.SettingsPrivacySaved)) }
+                },
+                onFailure = { error ->
+                    // Not saved: what was set before still counts; the choice stays for the next try.
+                    region.change { it.copy(working = false, status = null, message = words(StringKey.SettingsNotSaved), reason = reasonOf(error)) }
+                },
+            )
+        }
+    }
+
+    public fun retry(): Job {
+        if (region.decide { now -> if (now.working) null else now.copy(working = true) to true } == null) return doneJob()
+
+        return region.own.launch { load() }
+    }
+
+    /** `GET /me/settings`. A failure shows no form (no defaults that saving would store as the user's). */
+    internal suspend fun load() {
+        val answer = attempt { services.apiFor(userId).get("/me/settings").decodeAs(PrivacySettings.serializer()) }
+        if (answer == null) {
+            region.change { it.copy(working = false) }
+            return
+        }
+        answer.fold(
+            onSuccess = { loaded -> region.change { formOf(loaded) } },
+            onFailure = { error -> region.change { PrivacyState(loadError = reasonOf(error)) } },
+        )
+    }
+
+    internal fun close() = region.close()
+
+    private companion object {
+        fun formOf(settings: PrivacySettings): PrivacyState {
+            // A stored value this version does not know is never replaced by a guess.
+            val sharing = MilestoneSharing.entries.firstOrNull { it.wire == settings.milestoneSharing }
+
+            return PrivacyState(
+                loaded = true,
+                sharing = sharing,
+                unknownNote = if (sharing == null) words(StringKey.SettingsPrivacyUnknown) else null,
+                showInFeed = settings.showInFriendsFeed,
+            )
+        }
+    }
 }
+
+/** `Settings` of the contract (`GET`/`PUT /me/settings`), as the server wrote it. */
+@Serializable
+private class PrivacySettings(val milestoneSharing: String, val showInFriendsFeed: Boolean)
+
+/** The words of a failure for a region's alert. */
+private fun reasonOf(error: Throwable): Text = explain(error).message ?: words(StringKey.ProblemUnexpected)
 
 // --- Notifications (the settings of the account) ---
 
@@ -299,21 +714,160 @@ public data class NotificationSettingsState(
 )
 
 /** "Save" ([save]) sends every member with `PUT /me/notification-settings` (it replaces all), and shows the answer. */
-public class NotificationSettingsModel internal constructor() {
-    public val state: StateFlow<NotificationSettingsState> get() = TODO("not built yet")
+public class NotificationSettingsModel internal constructor(
+    private val services: Services,
+    me: Me,
+    scope: CoroutineScope,
+) {
+    private val region = Region(scope, NotificationSettingsState()) { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) }
+    private val userId = me.id
 
-    public fun turn(kind: NotificationKind, on: Boolean): Unit = TODO("not built yet")
+    public val state: StateFlow<NotificationSettingsState> = region.state
 
-    public fun chooseReminderTime(time: String): Unit = TODO("not built yet")
+    public fun turn(kind: NotificationKind, on: Boolean) {
+        region.change { it.copy(on = it.on + (kind to on)) }
+    }
 
-    public fun chooseQuietFrom(time: String): Unit = TODO("not built yet")
+    public fun chooseReminderTime(time: String) {
+        region.change { withTimes(it.copy(reminderTime = time, fieldErrors = it.fieldErrors - "reminderTime")) }
+    }
 
-    public fun chooseQuietUntil(time: String): Unit = TODO("not built yet")
+    public fun chooseQuietFrom(time: String) {
+        region.change { withTimes(it.copy(quietFrom = time, fieldErrors = it.fieldErrors - "quietHours.from")) }
+    }
 
-    public fun save(): Job = TODO("not built yet")
+    public fun chooseQuietUntil(time: String) {
+        region.change { withTimes(it.copy(quietUntil = time, fieldErrors = it.fieldErrors - "quietHours.until")) }
+    }
 
-    public fun retry(): Job = TODO("not built yet")
+    public fun save(): Job {
+        val body = region.decide { now ->
+            if (!now.loaded || now.working) return@decide null
+            now.copy(working = true, status = null) to bodyOf(now)
+        } ?: return doneJob()
+
+        return region.own.launch {
+            val answer = attempt { services.apiFor(userId).put("/me/notification-settings", body).decodeAs(NotificationSettings.serializer()) }
+            if (answer == null) {
+                region.change { it.copy(working = false) }
+                return@launch
+            }
+            answer.fold(
+                onSuccess = { saved -> region.change { formOf(saved).copy(status = words(StringKey.SettingsNotificationsSaved)) } },
+                onFailure = { error ->
+                    val explained = explain(error, TIME_FIELDS)
+                    region.change {
+                        it.copy(
+                            working = false,
+                            status = null,
+                            fieldErrors = timeErrorsOf(error),
+                            message = words(StringKey.SettingsNotSaved),
+                            reason = explained.message ?: words(StringKey.ProblemUnexpected),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    public fun retry(): Job {
+        if (region.decide { now -> if (now.working) null else now.copy(working = true) to true } == null) return doneJob()
+
+        return region.own.launch { load() }
+    }
+
+    /** `GET /me/notification-settings`. A failure shows no form. */
+    internal suspend fun load() {
+        val answer = attempt { services.apiFor(userId).get("/me/notification-settings").decodeAs(NotificationSettings.serializer()) }
+        if (answer == null) {
+            region.change { it.copy(working = false) }
+            return
+        }
+        answer.fold(
+            onSuccess = { loaded -> region.change { formOf(loaded) } },
+            onFailure = { error -> region.change { NotificationSettingsState(loadError = reasonOf(error)) } },
+        )
+    }
+
+    internal fun close() = region.close()
+
+    private companion object {
+        val TIME_FIELDS = setOf("reminderTime", "quietHours.from", "quietHours.until")
+
+        /** The 96 quarter hours of the contract's steps. */
+        val QUARTER_HOURS: List<String> = (0 until 96).map { String.format(java.util.Locale.ROOT, "%02d:%02d", it / 4, it % 4 * 15) }
+
+        fun formOf(settings: NotificationSettings): NotificationSettingsState = withTimes(
+            NotificationSettingsState(
+                loaded = true,
+                on = linkedMapOf(
+                    NotificationKind.CheckInReminder to settings.checkInReminder,
+                    NotificationKind.StreakAtRisk to settings.streakAtRisk,
+                    NotificationKind.Duels to settings.duels,
+                    NotificationKind.Leagues to settings.leagues,
+                    NotificationKind.Reactions to settings.reactions,
+                    NotificationKind.Nudges to settings.nudges,
+                    NotificationKind.Badges to settings.badges,
+                ),
+                reminderTime = settings.reminderTime,
+                quietFrom = settings.quietHours.from,
+                quietUntil = settings.quietHours.until,
+            ),
+        )
+
+        /** The times offered (a time set elsewhere that is no quarter hour added as it is), and the note on quiet hours. */
+        fun withTimes(state: NotificationSettingsState): NotificationSettingsState {
+            val extra = listOf(state.reminderTime, state.quietFrom, state.quietUntil).filter { it.isNotEmpty() && it !in QUARTER_HOURS }
+
+            return state.copy(
+                times = if (extra.isEmpty()) QUARTER_HOURS else (QUARTER_HOURS + extra).toSortedSet().toList(),
+                noQuietHours = if (state.quietFrom.isNotEmpty() && state.quietFrom == state.quietUntil) words(StringKey.SettingsNotificationsNoQuietHours) else null,
+            )
+        }
+
+        /** Every member: `PUT` replaces them all. */
+        fun bodyOf(state: NotificationSettingsState): JsonObject = buildJsonObject {
+            for (kind in NotificationKind.entries) put(kind.wire, state.on[kind] ?: true)
+            put("reminderTime", state.reminderTime)
+            putJsonObject("quietHours") {
+                put("from", state.quietFrom)
+                put("until", state.quietUntil)
+            }
+        }
+
+        fun timeErrorsOf(error: Throwable): Map<String, Text> {
+            val errors = (error as? ApiProblem)?.takeIf { it.status == 422 }?.errors.orEmpty()
+            val shown = LinkedHashMap<String, Text>()
+            for (refused in errors) {
+                val key = when (refused.field) {
+                    "reminderTime" -> if (refused.code == "invalid_format") StringKey.FieldReminderTimeInvalidFormat else StringKey.FieldOther
+                    "quietHours.from", "quietHours.until" -> if (refused.code == "invalid_format") StringKey.FieldQuietTimeInvalidFormat else StringKey.FieldOther
+                    else -> continue
+                }
+                shown.putIfAbsent(refused.field, words(key))
+            }
+
+            return shown
+        }
+    }
 }
+
+/** `NotificationSettings` of the contract, as the server wrote it. */
+@Serializable
+private class NotificationSettings(
+    val checkInReminder: Boolean,
+    val reminderTime: String,
+    val streakAtRisk: Boolean,
+    val duels: Boolean,
+    val leagues: Boolean,
+    val reactions: Boolean,
+    val nudges: Boolean,
+    val badges: Boolean,
+    val quietHours: QuietHours,
+)
+
+@Serializable
+private class QuietHours(val from: String, val until: String)
 
 // --- Your data ---
 
@@ -362,17 +916,68 @@ public class DataExportModel internal constructor(
     private val me: Me,
     private val scope: CoroutineScope,
 ) {
-    public val state: StateFlow<DataState> get() = TODO("not built yet")
+    // The bytes live in the state only (one copy), from the answer until they are handed over or the region goes.
+    private val lock = Any()
+    private val job = SupervisorJob(scope.coroutineContext[Job])
+    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, _ -> change { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) } })
+    private var alive = true
+    private val _state = MutableStateFlow(DataState())
+
+    public val state: StateFlow<DataState> = _state.asStateFlow()
 
     /** "Download my data". */
-    public fun download(): Job = TODO("not built yet")
+    public fun download(): Job {
+        synchronized(lock) {
+            val now = _state.value
+            if (!alive || now.working) return doneJob()
+            _state.value = DataState(working = true)
+        }
+
+        return own.launch {
+            val answer = attempt { services.apiFor(me.id).get("/me/export") ?: throw ApiProblem(200, "unexpected_response", "Unexpected response") }
+            if (answer == null) {
+                change { it.copy(working = false) }
+                return@launch
+            }
+            answer.fold(
+                onSuccess = { document -> change { DataState(export = ExportFile(document.toString().toByteArray(Charsets.UTF_8))) } },
+                onFailure = { error -> change { DataState(message = exportProblem(error)) } },
+            )
+        }
+    }
 
     /** The UI handed [DataState.export] to the share sheet (or wrote it where the user chose): it is dropped here. */
-    public fun handedOver(): Unit = TODO("not built yet")
+    public fun handedOver() {
+        change { if (it.export == null) it else DataState(status = words(StringKey.SettingsDataHandedOver)) }
+    }
 
     /** The UI could not hand it over (the cache is full): it is dropped, and the alert says something unexpected. */
-    public fun handOverFailed(): Unit = TODO("not built yet")
+    public fun handOverFailed() {
+        change { if (it.export == null) it else DataState(message = words(StringKey.ProblemUnexpected)) }
+    }
 
     /** The region is gone: an export not handed over yet is dropped, an answer still on its way is thrown away. */
-    public fun close(): Unit = TODO("not built yet")
+    public fun close() {
+        synchronized(lock) {
+            alive = false
+            _state.value = _state.value.copy(export = null, working = false)
+        }
+        job.cancel()
+    }
+
+    private fun change(update: (DataState) -> DataState) = synchronized(lock) {
+        if (alive) _state.value = update(_state.value)
+    }
+
+    private companion object {
+        /** The limit is 5 exports an hour: the wait the server asks for, in minutes. */
+        fun exportProblem(error: Throwable): Text {
+            if (error is ApiProblem && (error.status == 429 || error.type == "rate_limited")) {
+                val wait = error.retryAfterSeconds
+                if (wait != null) return Text.Plural(PluralKey.SettingsDataLimit, minutesToWait(wait))
+            }
+
+            return reasonOf(error)
+        }
+    }
 }
