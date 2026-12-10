@@ -1890,7 +1890,7 @@ SoundManager / Haptics / Celebration overlay ← driven by server "events" in re
 | API client | `openapi-typescript` + `openapi-fetch` | `swift-openapi-generator` | `openapi-generator` (kotlin + ktor/okhttp) |
 | Local store / outbox | IndexedDB (via `idb`) + Service Worker | SwiftData | Room |
 | Background sync | on focus / online event | BGAppRefreshTask + foreground | WorkManager |
-| Token storage | access in memory, refresh in httpOnly cookie | Keychain | EncryptedSharedPreferences / DataStore+Tink |
+| Token storage | access in memory, refresh in httpOnly cookie | Keychain | AES-GCM under an Android Keystore key (§6.4) |
 | Push | Web Push (VAPID) via Service Worker | APNs | FCM |
 | i18n | i18next | String Catalogs | `strings.xml` (de/en) |
 | Tests | Vitest, Testing Library, MSW, Playwright | Swift Testing / XCTest, XCUITest | JUnit 5, Turbine, Compose UI tests, Robolectric |
