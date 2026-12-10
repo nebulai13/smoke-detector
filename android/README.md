@@ -667,9 +667,8 @@ What is built, and the decisions the tests do not pin down:
   changed; the profile form follows the fields it has not edited. The export is the server's bytes unchanged
   (`Api.downloadExport`), saved through the system's "save as" picker; a cancelled picker keeps it ready, without a
   second download and without a word (the model cannot tell a cancel from a failed write). The first load of friends
-  and duels never stays "Loading". The saved export's sentence still says "handed over as a file"
-  (`settings_data_handedOver` in `tools/native-strings.json`, not to be changed here): "Your data was saved." would fit
-  the picker better.
+  and duels never stays "Loading". The saved export's sentence says "Your data was saved as a file."
+  (`settings_data_handedOver` in `tools/native-strings.json`).
 
 - **Third audit (built):** closing the dashboard (a switch of tab) is no logout: a +1 or a product write still running
   is finished and kept (the work starts even when the model is closed first, its writes run `NonCancellable`), and only
@@ -1183,7 +1182,7 @@ Where the app does what the web does not (decided for this slice):
   `handOverFailed()` or `close()`; `handOverFailed()` keeps them (final audit, J6: a cancelled picker can be tried again
   without a second download). The UI saves them through the system's "save as" picker (`ACTION_CREATE_DOCUMENT`) to the
   document the user chose (decided in the final audit; the share sheet from a cache file was dropped). The bytes are the
-  server's, unchanged (`Api.downloadExport`). After it: "Your data was handed over as a file." (`settings_data_handedOver`,
+  server's, unchanged (`Api.downloadExport`). After it: "Your data was saved as a file." (`settings_data_handedOver`,
   app-only). The core reads `GET /me/export` up to 16 MiB (`MAX_EXPORT_BYTES`, with its own test
   `ExportSizeTest`); every other answer keeps 1 MiB (`MAX_ANSWER_BYTES`). A larger export fails as "unexpected"; a
   streamed download would be a further change of `:core`.
