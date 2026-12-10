@@ -85,7 +85,7 @@ final class StartTests: XCTestCase {
         XCTAssertEqual(app.route, .home)
 
         // The refresh token was revoked on another device: the next renewal fails.
-        phone.transport.on("POST", "/auth/refresh") { _ in Reply.problem(401, "unauthorized") }
+        phone.transport.on("POST", "/auth/refresh") { _ in Reply.problem(401, "invalid_refresh_token") }
         _ = try? await app.services.session.refresh()
 
         await waitForRoute(app, .login)

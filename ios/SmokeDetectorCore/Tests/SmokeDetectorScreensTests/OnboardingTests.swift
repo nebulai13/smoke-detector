@@ -63,7 +63,7 @@ final class OnboardingTests: XCTestCase {
     func test_FR_PLAN_01_nobody_who_is_signed_out_sees_the_onboarding() async {
         let phone = Phone()
         phone.givenNoConnection()
-        phone.transport.on("POST", "/auth/refresh") { _ in Reply.problem(401, "unauthorized") }
+        phone.transport.on("POST", "/auth/refresh") { _ in Reply.problem(401, "invalid_refresh_token") }
         let app = phone.app()
         await app.start()
 

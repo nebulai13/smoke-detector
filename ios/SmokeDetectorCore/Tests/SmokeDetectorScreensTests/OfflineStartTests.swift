@@ -173,7 +173,7 @@ final class OfflineStartTests: XCTestCase {
         await model.log()
         XCTAssertEqual(model.status, Phrase(.offlineLogged, .number(1)))
 
-        phone.transport.on("POST", "/auth/refresh") { _ in Reply.problem(401, "unauthorized") }
+        phone.transport.on("POST", "/auth/refresh") { _ in Reply.problem(401, "invalid_refresh_token") }
         await app.tryAgain()
 
         await waitForRoute(app, .login)
