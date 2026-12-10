@@ -168,6 +168,21 @@ public protocol LogbookStore: Sendable {
     /// `true` once (the first call) when the store started empty because what it kept could not be decoded (A5: the
     /// logs that waited are lost, and the user is told); `false` otherwise and after that.
     func takeLossNotice() async -> Bool
+
+    /// The ids that have an entry in the outbox now (a log or a deletion), read without changing anything. Throws
+    /// `PendingIdsUnknown` from a store that cannot tell (the default).
+    func pendingIds() async throws -> Set<String>
+}
+
+/// What a `LogbookStore` that does not tell its pending ids throws (the default of `pendingIds()`).
+public struct PendingIdsUnknown: Error, Equatable, Sendable {
+    public init() {}
+}
+
+extension LogbookStore {
+    public func pendingIds() async throws -> Set<String> {
+        throw PendingIdsUnknown()
+    }
 }
 
 /// A `LogbookStore` in memory: for the tests, and for previews of the app. Lost when the process ends. An actor, so
@@ -261,6 +276,10 @@ public actor InMemoryLogbookStore: LogbookStore {
     /// Always `false`: nothing in memory is ever unreadable.
     public func takeLossNotice() async -> Bool {
         false
+    }
+
+    public func pendingIds() async throws -> Set<String> {
+        Set(outbox.map(\.item.id))
     }
 }
 
@@ -401,6 +420,11 @@ public final class Logbook: Sendable {
     /// The store's `takeLossNotice()` (A5): `true` once when logs that waited on the device were lost.
     public func takeLossNotice() async -> Bool {
         await store.takeLossNotice()
+    }
+
+    /// The ids with an entry in the outbox now (`LogbookStore.pendingIds()`): which logs the server may not have yet.
+    public func pendingIds() async throws -> Set<String> {
+        try await store.pendingIds()
     }
 
     // MARK: - Inside

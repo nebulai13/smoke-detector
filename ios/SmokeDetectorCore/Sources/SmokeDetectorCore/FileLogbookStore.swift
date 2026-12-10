@@ -252,6 +252,10 @@ public actor FileLogbookStore: LogbookStore {
         return lost
     }
 
+    public func pendingIds() async throws -> Set<String> {
+        Set(contents.outbox.map(\.item.id))
+    }
+
     private static func eraseFiles(named name: String, in directory: URL) throws {
         let names: [String]
         do {
