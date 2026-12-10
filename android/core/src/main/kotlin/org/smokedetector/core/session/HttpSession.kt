@@ -359,11 +359,19 @@ internal class HttpSession(
         }
     }
 
-    /** The logout is done (or given up): the refresh token leaves the device and the note is cleared. Holding [storage]. */
+    /**
+     * The logout is done (or given up): the refresh token leaves the device and the note is cleared. Holding [storage].
+     * When the token cannot be removed, the note stays set: a token left behind with no note would sign the user in
+     * again at the next start; with the note, the next start delivers the logout once more (the server answers 204 for a
+     * token it no longer knows) and tries to remove the token again.
+     */
     private suspend fun forgetRefreshTokenLocked() {
         synchronized(lock) { heldRefreshToken = null }
-        attempt("Removing the refresh token") { tokenStore.clear() }
-        attempt("Clearing the note of an owed logout") { deviceFlags.setLogoutOwed(false) }
+        if (attempt("Removing the refresh token") { tokenStore.clear() }) {
+            attempt("Clearing the note of an owed logout") { deviceFlags.setLogoutOwed(false) }
+        } else {
+            logger.log("The refresh token could not be removed; the logout stays noted as owed.")
+        }
     }
 
     private suspend fun signIn(path: String, body: JsonObject) {
