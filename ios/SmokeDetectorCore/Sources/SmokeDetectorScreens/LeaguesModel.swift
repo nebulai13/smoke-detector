@@ -6,7 +6,7 @@ import SmokeDetectorCore
 /// `web/src/app/useLeague.ts`, `periods.ts`, `dates.ts`, `web/src/screens/LeaguesScreen.tsx`,
 /// `web/src/screens/leagues/*`). The screen of `Route.leagues`. The view makes it when `AppModel.route` is `.leagues`,
 /// for `app.account`, and calls `open()` once. The tests in `LeaguesTests` and `LeaguesAuditTests` say exactly what it
-/// must do. NOT BUILT YET: the bodies below are placeholders.
+/// must do.
 ///
 /// Everything goes through `app.services.api(for: accountId)`. No id is in a URL: `type` and `period` are query
 /// parameters, in this order (`GET /leagues?type=week&period=current`).
@@ -70,43 +70,190 @@ public final class LeaguesModel {
     /// "The current one" is offered.
     public private(set) var canGoCurrent = false
 
+    /// The number of the newest question: only its answer is shown.
+    @ObservationIgnored private var newestQuestion = 0
+    /// The period asked for last (`current` or a key), for "Try again".
+    @ObservationIgnored private var askedPeriod = "current"
+    /// The type and the first day of the league shown, for "The one before".
+    @ObservationIgnored private var shown: (type: LeagueType, startsOn: String)?
+
     /// `nil` when no account is loaded.
     public init?(app: AppModel) {
-        // NOT BUILT YET
+        guard let account = app.account else {
+            return nil
+        }
         self.app = app
-        accountId = ""
+        accountId = account.id
     }
 
     /// The toggles, in order.
     public var kinds: [LeagueKind] {
-        [] // NOT BUILT YET
+        LeagueKind.allCases
     }
 
     // MARK: - Actions
 
     /// Asks for the current week.
     public func open() async {
-        // NOT BUILT YET
+        await ask(.week, period: "current")
     }
 
     /// A toggle: the current period of a type, or the XP of the week.
     public func choose(_ kind: LeagueKind) async {
-        // NOT BUILT YET
+        await ask(kind, period: "current")
     }
 
     /// "The one before".
     public func before() async {
-        // NOT BUILT YET
+        guard canGoBefore, let shown, let key = LeaguePeriod.before(shown.type, startsOn: shown.startsOn) else {
+            return
+        }
+        await ask(kind, period: key)
     }
 
     /// "The current one".
     public func current() async {
-        // NOT BUILT YET
+        await ask(kind, period: "current")
     }
 
     /// "Try again": the same question again.
     public func tryAgain() async {
-        // NOT BUILT YET
+        await ask(kind, period: askedPeriod)
+    }
+
+    // MARK: - Inside
+
+    private var api: API {
+        app.services.api(for: accountId)
+    }
+
+    /// Asks one question; nothing of the league before stays while it is on its way, and only the answer to the
+    /// newest question is shown.
+    private func ask(_ kind: LeagueKind, period: String) async {
+        newestQuestion += 1
+        let number = newestQuestion
+        self.kind = kind
+        askedPeriod = period
+        loading = true
+        loadProblem = nil
+        announcement = nil
+        note = nil
+        award = nil
+        rows = []
+        alone = false
+        shown = nil
+        canGoBefore = false
+        canGoCurrent = period != "current"
+        defer {
+            if number == newestQuestion {
+                loading = false
+            }
+        }
+        do {
+            if let type = kind.type {
+                let endpoint = Endpoint(.get, "/leagues", query: [QueryItem("type", type.rawValue), QueryItem("period", period)], as: League.self)
+                let league = try await api.send(endpoint)
+                guard number == newestQuestion else {
+                    return
+                }
+                show(league, type: type, period: period)
+            } else {
+                let league = try await api.send(Endpoint(.get, "/leagues/xp", as: XpLeague.self))
+                guard number == newestQuestion else {
+                    return
+                }
+                show(league)
+            }
+        } catch {
+            guard number == newestQuestion else {
+                return
+            }
+            switch (error as? APIProblem)?.type {
+            case "league_not_found":
+                // No failure: there is no league for the user in this period.
+                announcement = Phrase(.leaguesNotFound)
+            case "plan_required":
+                loadProblem = Phrase(.leaguesProblemPlanRequired)
+            default:
+                loadProblem = Problems.explain(error).message ?? Phrase(.problemUnexpected)
+            }
+        }
+    }
+
+    private func show(_ league: League, type: LeagueType, period: String) {
+        announcement = dates(league.startsOn, league.endsOn)
+        note = league.final ? nil : Phrase(period == "current" ? .leaguesRunning : .leaguesOverNotFinal)
+        if league.final, let won = league.award {
+            let rank = OrdinalWords.format(won.rank, language: app.language)
+            award = won.xp > 0
+                ? Phrase(.leaguesAward, .text(rank), .number(won.participants), .number(won.xp))
+                : Phrase(.leaguesAwardNoXp, .text(rank), .number(won.participants))
+        }
+        // Turned into what the screen shows at once: of a friend in a running league no rank and no percentage is
+        // kept, even when the server sent one (FR-COMP-08).
+        rows = league.entries.map { row(of: $0, final: league.final) }
+        alone = league.entries.count == 1 && league.entries[0].you
+        shown = (type, league.startsOn)
+        canGoBefore = true
+    }
+
+    private func show(_ league: XpLeague) {
+        announcement = dates(league.startsOn, league.endsOn)
+        note = Phrase(.leaguesXpNote)
+        rows = league.entries.map { entry in
+            StandingRow(
+                userId: entry.user.userId,
+                name: entry.you ? nil : entry.user.displayName,
+                you: entry.you,
+                rank: Phrase(.leaguesRank, .number(entry.rank)),
+                facts: [],
+                result: Phrase(.leaguesXp, .number(entry.xp))
+            )
+        }
+        alone = league.entries.count == 1 && league.entries[0].you
+    }
+
+    private func row(of entry: LeagueEntry, final: Bool) -> StandingRow {
+        // While the league runs, only the user's own entry has a rank and a percentage.
+        let open = final || entry.you
+        let rank = open ? entry.rank.map { Phrase(.leaguesRank, .number($0)) } : nil
+        let percent = open ? entry.reductionPercent.map(Self.reduction) : nil
+        var facts: [Phrase] = []
+        if let counted = entry.countedDays {
+            if let smokeFree = entry.smokeFreeDays {
+                facts.append(Phrase(.leaguesSmokeFree, .number(smokeFree)))
+            }
+            if let checkIns = entry.checkIns {
+                facts.append(Phrase(.leaguesCheckIns, .number(checkIns)))
+            }
+            facts.append(Phrase(.leaguesCounted, .number(counted)))
+        }
+        let result: Phrase
+        if final {
+            // A final league is made of stored results: without one there is no rank.
+            result = entry.rank == nil ? Phrase(.leaguesNoDayCounted) : (percent ?? Phrase(.leaguesTooFewDays))
+        } else if entry.you {
+            result = percent ?? Phrase(.leaguesNoDayYet)
+        } else {
+            switch entry.standing {
+            case "ahead": result = Phrase(.leaguesAhead)
+            case "level": result = Phrase(.leaguesLevel)
+            case "behind": result = Phrase(.leaguesBehind)
+            default: result = Phrase(entry.countedDays == nil ? .leaguesNoDayYet : .leaguesNotCompared)
+            }
+        }
+        return StandingRow(userId: entry.user.userId, name: entry.you ? nil : entry.user.displayName, you: entry.you, rank: rank, facts: facts, result: result)
+    }
+
+    private func dates(_ startsOn: String, _ endsOn: String) -> Phrase? {
+        LocalDate.periodEnds(startsOn: startsOn, endsOn: endsOn, language: app.language).map {
+            Phrase(.leaguesDates, .text($0.from), .text($0.to))
+        }
+    }
+
+    /// "50 % less", "8 % more": never a minus sign.
+    private static func reduction(_ percent: Int) -> Phrase {
+        percent < 0 ? Phrase(.leaguesMore, .number(-percent)) : Phrase(.leaguesLess, .number(percent))
     }
 }
 
@@ -120,7 +267,24 @@ public enum LeagueKind: Hashable, Sendable, CaseIterable {
 
     /// `leagues.week` … `leagues.xpOfWeek`.
     public var labelKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        switch self {
+        case .week: .leaguesWeek
+        case .month: .leaguesMonth
+        case .quarter: .leaguesQuarter
+        case .halfYear: .leaguesHalfYear
+        case .xp: .leaguesXpOfWeek
+        }
+    }
+
+    /// The `type` of a league of periods; `nil` for the XP of the week.
+    var type: LeagueType? {
+        switch self {
+        case .week: .week
+        case .month: .month
+        case .quarter: .quarter
+        case .halfYear: .halfYear
+        case .xp: nil
+        }
     }
 }
 
@@ -154,7 +318,25 @@ public enum LeaguePeriod {
     /// The key of the period before the one that starts on `startsOn`: the period of the day before it
     /// (`before(.week, startsOn: "2027-01-04")` is `"2026-W53"`). `nil` when `startsOn` is no date.
     public static func before(_ type: LeagueType, startsOn: String) -> String? {
-        nil // NOT BUILT YET
+        guard let dayBefore = LocalDate.adding(-1, to: startsOn), let (year, month, day) = LocalDate.parts(dayBefore) else {
+            return nil
+        }
+        switch type {
+        case .week:
+            // The ISO week of the day before: the week of its Thursday, in the year of that Thursday.
+            let days = LocalDate.daysFromCivil(year, month, day)
+            let weekday = ((days % 7) + 7 + 3) % 7 + 1 // Monday 1 … Sunday 7 (1970-01-01 was a Thursday)
+            let thursday = days - (weekday - 1) + 3
+            let (isoYear, _, _) = LocalDate.civil(fromDays: thursday)
+            let week = (thursday - LocalDate.daysFromCivil(isoYear, 1, 1)) / 7 + 1
+            return "\(LocalDate.padded(isoYear, 4))-W\(LocalDate.padded(week, 2))"
+        case .month:
+            return "\(LocalDate.padded(year, 4))-\(LocalDate.padded(month, 2))"
+        case .quarter:
+            return "\(LocalDate.padded(year, 4))-Q\((month - 1) / 3 + 1)"
+        case .halfYear:
+            return "\(LocalDate.padded(year, 4))-H\(month <= 6 ? 1 : 2)"
+        }
     }
 }
 
@@ -164,6 +346,21 @@ public enum LeaguePeriod {
 /// web's ordinal keys are not in the catalog.
 public enum OrdinalWords {
     public static func format(_ rank: Int, language: Language) -> String {
-        "" // NOT BUILT YET
+        switch language {
+        case .de:
+            return "\(rank)."
+        case .en:
+            // The CLDR ordinal rules of English: one (1, 21, 31, … not 11), two (2, 22, … not 12), few (3, 23, … not 13).
+            let lastTwo = rank.magnitude % 100
+            let last = rank.magnitude % 10
+            let suffix: String
+            switch (last, lastTwo) {
+            case (1, let tens) where tens != 11: suffix = "st"
+            case (2, let tens) where tens != 12: suffix = "nd"
+            case (3, let tens) where tens != 13: suffix = "rd"
+            default: suffix = "th"
+            }
+            return "\(rank)\(suffix)"
+        }
     }
 }
