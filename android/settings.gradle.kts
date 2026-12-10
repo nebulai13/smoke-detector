@@ -16,4 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "smoke-detector"
 
-include(":core", ":app")
+include(":core", ":screens", ":app")
