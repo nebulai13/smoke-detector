@@ -3086,7 +3086,16 @@ the end of `LogbookTest.kt`):
 - **Storage that fails** never signs the user out: a rotated token that cannot be written is kept in memory and written
   later; a store that cannot be read means "cannot tell". A login whose token cannot be stored fails. `logOut` and `end`
   never throw.
-- **Late answers are dropped:** a login answer after a logout, `end` or a newer login signs nobody in.
+- **Late answers are dropped:** a login answer after a logout, `end` or a newer login signs nobody in, and its caller
+  gets a `CancellationException` (as on iOS, so that a screen does not carry on as if signed in).
+- **Second audit (tests written, code to follow):** an owed logout delivered at the start never presents the token of a
+  login adopted in between; a login over an owed logout clears the note before it writes its token, and fails when the
+  note cannot be cleared; a listener that throws breaks nothing; https only, except plain http to `localhost`,
+  `127.0.0.1` and `10.0.2.2`; a logout that can neither read the token nor note itself removes the token; a rotated token
+  the store could not take is written before the next API request; a logbook store keeps an epoch that `clear` raises,
+  so a sync of another logbook writes nothing into a cleared store; a rejection of an item removed or corrected
+  meanwhile is not kept; an answer over 1 MiB is `unexpected_response`; a request that failed on a stale pooled
+  connection goes out on a fresh one.
 - **Owed logout:** sent with the token it was owed for; only 204 delivers it; 400 and 422 give it up; anything else keeps
   it owed. Only 401 `invalid_refresh_token` removes the stored token after a refresh.
 - **The session answer is checked** against the contract (`Bearer`, `expiresIn` at least 1, tokens not empty).
