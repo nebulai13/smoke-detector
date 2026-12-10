@@ -168,6 +168,11 @@ public final class DashboardModel {
     /// How many items waited when `open()` began, before anything was sent or asked: taken over by the next run of the
     /// sync as items that waited before it (see `runSync()`).
     @ObservationIgnored private var waitedAtOpen = 0
+    /// The keys of `unsettled` in the order they were written to the outbox (the order the server gets them in): a
+    /// sync that sent some batches and not all settles the first of them (B9).
+    @ObservationIgnored private var writtenOrder: [String] = []
+    /// The last request for the earlier days failed: the next reload asks again (B1).
+    @ObservationIgnored private var earlierFailed = false
 
     /// How often one sync goes round again while the outbox empties.
     private static let maxRounds = 10
@@ -282,6 +287,11 @@ public final class DashboardModel {
         // its sync empty the outbox after the dashboard was answered but before this visit's sync looks, that sync
         // must still know that logs waited, and ask for the dashboard again (the answer may not count them).
         waitedAtOpen = (try? await logbook().pending()) ?? 0
+        // Logs that waited on this device and could not be read are lost: said once (A5). (The app's log line about it
+        // is written where the store moved the file aside: `LogbookFiles`.)
+        if let book = try? logbook(), await book.takeLossNotice() {
+            storageNotice = Phrase(.dashboardLogsLost)
+        }
         async let dashboard: Void = loadDashboard()
         async let nudged: Void = loadNudges()
         async let refused: Void = loadRejections()
@@ -308,6 +318,7 @@ public final class DashboardModel {
             async let dashboard: Void = loadDashboard()
             async let nudged: Void = loadNudges()
             _ = await (sent, dashboard, nudged)
+            await askEarlierAgainIfItFailed()
         case .enteredBackground:
             return
         }
@@ -332,6 +343,15 @@ public final class DashboardModel {
         let since = stamp
         await quietSync()
         await loadDashboard(since: since)
+        await askEarlierAgainIfItFailed()
+    }
+
+    /// The earlier days are asked again at a reload when their last request failed (B1).
+    private func askEarlierAgainIfItFailed() async {
+        guard alive, earlierFailed, let date = earlierFor else {
+            return
+        }
+        await loadEarlier(for: date)
     }
 
     /// The big "+1".
@@ -369,20 +389,28 @@ public final class DashboardModel {
             unsettled[undoKey!] = (-last.count, false)
         }
         recount()
+        let wasUnsettled = undoKey == nil
         do {
             let book = try logbook()
             try await book.remove(id: last.id)
             if let undoKey {
                 unsettled[undoKey]?.written = true
+                writtenOrder.append(undoKey)
             }
             let waiting = try await book.pending()
             if alive {
                 pending = waiting
             }
         } catch {
+            // Nothing was removed: the log is counted as before, and "Undo" can be tried again (B7).
             if let undoKey {
                 unsettled[undoKey] = nil
             }
+            if wasUnsettled {
+                unsettled[last.key] = (last.count, true)
+            }
+            lastLog = last
+            canUndo = true
             recount()
             message = Phrase(.problemUnexpected)
             return
@@ -435,6 +463,9 @@ public final class DashboardModel {
         progress = result.progress
         if server?.date == result.day.date {
             await takeDay(result.day)
+        } else {
+            // Newer progress than any dashboard answer asked before: such an answer replaces nothing (B2).
+            stamp += 1
         }
         earlier = earlier.map { $0.date == result.day.date ? result.day : $0 }
         recount()
@@ -490,7 +521,9 @@ public final class DashboardModel {
         } else {
             today = nil
         }
-        openDays = earlier.filter { $0.status == .provisional && !$0.checkedIn && $0.date != server?.date }
+        // Only the two days before the server's today can be open (B1), whatever an answer held.
+        let window = Set([-1, -2].compactMap { offset in server.flatMap { LocalDate.adding(offset, to: $0.date) } })
+        openDays = earlier.filter { $0.status == .provisional && !$0.checkedIn && window.contains($0.date) }
         // A nudge is about today's check-in: once the day shown is checked in there is nothing to nudge about, and
         // nothing is shown while the dashboard could not be loaded.
         nudgedBy = (today == nil || today?.checkedIn == true || loadProblem != nil) ? [] : nudgeAnswer
@@ -508,9 +541,18 @@ public final class DashboardModel {
         let before = earlierFor
         earlierFor = day.date
         if before != nil {
-            // A nudge belongs to the day it was asked for: none rather than yesterday's.
+            // A new day: what belonged to the day before goes at once. A nudge belongs to the day it was asked for
+            // (none rather than yesterday's); the earlier days of the old date (B1); the celebration of the old day
+            // (B5); "Undo" and the optimistic logs of the old day, which the server counts for that day (B10).
             nudgeAnswer = []
             nudgesAsked += 1
+            earlier = []
+            earlierFailed = false
+            celebration = nil
+            lastLog = nil
+            canUndo = false
+            unsettled = [:]
+            writtenOrder = []
             recount()
             async let asked: Void = loadNudges()
             async let days: Void = loadEarlier(for: day.date)
@@ -522,6 +564,10 @@ public final class DashboardModel {
 
     /// `since`: the stamp from which a day taken meanwhile is newer than this answer (default: when it is asked).
     private func loadDashboard(since: Int? = nil) async {
+        // A closed dashboard asks nothing any more (B3).
+        guard alive else {
+            return
+        }
         let at = since ?? stamp
         do {
             let dashboard = try await api.send(Endpoint(.get, "/me/dashboard", as: Dashboard.self))
@@ -530,8 +576,9 @@ public final class DashboardModel {
             }
             loadedOnce = true
             loadProblem = nil
-            progress = dashboard.progress
             if stamp == at {
+                // Neither the day nor the progress of an answer asked before a newer one was taken over (B2).
+                progress = dashboard.progress
                 await takeDay(dashboard.today)
             } else {
                 recount()
@@ -553,6 +600,9 @@ public final class DashboardModel {
 
     /// Who nudged the user today. Silent on failure: a nudge is a hint, and the dashboard works without it.
     private func loadNudges() async {
+        guard alive else {
+            return
+        }
         nudgesAsked += 1
         let number = nudgesAsked
         guard let answer = try? await api.send(Endpoint(.get, "/nudges", as: NudgeList.self)) else {
@@ -569,11 +619,18 @@ public final class DashboardModel {
         guard let from = LocalDate.adding(-2, to: date), let to = LocalDate.adding(-1, to: date) else {
             return
         }
+        guard alive else {
+            return
+        }
         let endpoint = Endpoint(.get, "/days", query: [QueryItem("from", from), QueryItem("to", to)], as: DayList.self)
         guard let list = try? await api.send(endpoint) else {
+            if earlierFor == date {
+                earlierFailed = true
+            }
             return
         }
         if alive, earlierFor == date {
+            earlierFailed = false
             earlier = list.days
             recount()
         }
@@ -621,6 +678,7 @@ public final class DashboardModel {
             return
         }
         unsettled[key]?.written = true
+        writtenOrder.append(key)
         if alive {
             lastLog = (key, entry.id, entry.count)
             canUndo = true
@@ -666,12 +724,17 @@ public final class DashboardModel {
         let book = try logbook()
         // Items that wait now and are gone afterwards without this run sending them were sent by somebody else (the
         // account gate, a visit before): the server's day changed all the same.
-        let before = max(try await book.pending(), waitedAtOpen)
+        let pendingAtStart = try await book.pending()
+        let before = max(pendingAtStart, waitedAtOpen)
         waitedAtOpen = 0
+        // Items ahead of this visit's own in the outbox (written before it, by another visit or the offline start): the
+        // server gets them first.
+        let foreign = max(0, pendingAtStart - unsettled.values.filter(\.written).count)
         var day: Day?
         var sent = false
         var refused = false
         var settled = false
+        var doneInAll = 0
         do {
             var round = 1
             while true {
@@ -681,12 +744,13 @@ public final class DashboardModel {
                 }
                 let outcome = try await book.sync()
                 let done = outcome.accepted + outcome.rejected.count
+                doneInAll += done
                 sent = sent || done > 0
                 refused = refused || !outcome.rejected.isEmpty
+                // Only a day whose date is the server's today, as a dashboard answer said it: never a guess. Before the
+                // first answer of the dashboard nothing of a sync is taken for today (B8).
                 if let date = server?.date {
                     day = outcome.days.first { $0.date == date } ?? day
-                } else {
-                    day = outcome.days.last ?? day
                 }
                 // Written before the outbox is counted: if it is empty then, these are all in the server's count.
                 let written = unsettled.filter(\.value.written).map(\.key)
@@ -704,6 +768,7 @@ public final class DashboardModel {
                     for key in written {
                         unsettled[key] = nil
                     }
+                    writtenOrder.removeAll { unsettled[$0] == nil }
                 }
                 break
             }
@@ -717,7 +782,25 @@ public final class DashboardModel {
         }
         await refreshRejections(book)
         recount()
-        guard alive, settled else {
+        guard alive else {
+            return
+        }
+        guard settled else {
+            // Some batches went and others did not (B9): the first of this visit's own items the server took are in its
+            // count now, and must not be counted on top of it again.
+            let ownDone = doneInAll - foreign
+            if ownDone > 0 {
+                let order = writtenOrder.filter { unsettled[$0]?.written == true }
+                for key in order.prefix(ownDone) {
+                    unsettled[key] = nil
+                }
+                writtenOrder.removeAll { unsettled[$0] == nil }
+                if let day, !refused {
+                    await takeDay(day)
+                } else {
+                    recount()
+                }
+            }
             return
         }
         if let day, !refused {
@@ -797,7 +880,7 @@ public final class DashboardModel {
         }
     }
 
-    // MARK: - slice 4: what the audit of the dashboard round found (NOT BUILT YET)
+    // MARK: - slice 4: what the audit of the dashboard round found
     //
     // The tests in `DashboardThirdAuditTests` and `LogoutErasureTests` say exactly what changes:
     // - B1: the earlier days are asked again at the next reload (`handle(.becameActive)`, `tryAgain()`) when their last
@@ -817,7 +900,7 @@ public final class DashboardModel {
 
     /// "OK" at `storageNotice`.
     public func dismissStorageNotice() {
-        // NOT BUILT YET
+        storageNotice = nil
     }
 
     private static func words(of event: DayEventType, value: Int) -> Phrase {
