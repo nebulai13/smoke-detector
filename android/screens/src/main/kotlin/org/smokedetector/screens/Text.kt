@@ -639,7 +639,7 @@ public enum class StringKey(public val resName: String, public val web: String?,
     PushTurnOff("push_turnOff", null),
     PushNotAnswered("push_notAnswered", null),
     PushNotRegistered("push_notRegistered", null),
-    // The web downloads the export; the app hands it to the share sheet.
+    // The web downloads the export; the app saves it where the user picks (the system's "save as" picker).
     SettingsDataHandedOver("settings_data_handedOver", null),
     // The web says "Load the page again to find out"; an app cannot.
     SettingsDeleteNoAnswer("settings_delete_noAnswer", null),
