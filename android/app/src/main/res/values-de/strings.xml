@@ -109,6 +109,53 @@
     <string name="forgot_notConfirmed">Deine Adresse ist noch nicht bestätigt? Dann kommt keine Mail für ein neues Passwort: Fordere stattdessen den Bestätigungslink an.</string>
     <string name="forgot_askAgain">Nochmal anfordern</string>
     <string name="forgot_backToLogin">Zurück zur Anmeldung</string>
+    <string name="dashboard_title">Heute</string>
+    <string name="dashboard_countTitle">Heutiger Stand</string>
+    <string name="dashboard_count">%1$d von %2$d</string>
+    <string name="dashboard_atLimit">Das ist dein Limit für heute.</string>
+    <string name="dashboard_over">Heute über deinem Limit. Kommt vor: Morgen ist ein neuer Tag.</string>
+    <string name="dashboard_smokeFree">Bisher rauchfrei heute.</string>
+    <string name="dashboard_other">Etwas anderes</string>
+    <string name="dashboard_checkIn">Fertig für heute</string>
+    <string name="dashboard_checkedIn">Für heute eingecheckt.</string>
+    <string name="dashboard_dayClosed">Dieser Tag ist schon abgeschlossen.</string>
+    <string name="dashboard_cannotCheckIn">Für diesen Tag ist kein Check-in möglich.</string>
+    <string name="dashboard_cannotKeepLogs">Die App kann deine Einträge auf diesem Gerät gerade nicht speichern. Ist der Speicher voll?</string>
+    <string name="dashboard_celebration">Eingecheckt</string>
+    <string name="dashboard_openTitle">Noch offen</string>
+    <string name="dashboard_openYesterday">Gestern: %1$d von %2$d</string>
+    <string name="dashboard_openDay">%1$s: %2$d von %3$d</string>
+    <string name="dashboard_checkInYesterday">Check-in für gestern</string>
+    <string name="dashboard_checkInDay">Check-in für %1$s</string>
+    <string name="dashboard_streakEndedYesterday">Für gestern fehlt noch der Check-in, und das hat deine Check-in-Serie beendet. Hol ihn nach, solange der Tag offen ist, dann läuft die Serie weiter.</string>
+    <string name="dashboard_streakEndedDay">Für den %1$s fehlt noch der Check-in, und das hat deine Check-in-Serie beendet. Hol ihn nach, solange der Tag offen ist, dann läuft die Serie weiter.</string>
+    <string name="dashboard_ok">OK</string>
+    <string name="dashboard_nudgesTitle">Anstupser</string>
+    <string name="dashboard_nudgedBy">%1$s hat dich angestupst: Zeit für den Check-in.</string>
+    <string name="event_checked_in">Eingecheckt.</string>
+    <string name="event_smoke_free_day">Ein rauchfreier Tag!</string>
+    <string name="event_freeze_earned">Du hast einen Serienschutz verdient.</string>
+    <string name="event_freeze_used">Ein Serienschutz hat deine Serie gerettet.</string>
+    <string name="event_streak_broken">Deine Serie startet heute neu.</string>
+    <string name="event_level_up">Level %1$d!</string>
+    <string name="rejection_day_finalized">Ein Eintrag wurde nicht gezählt: Sein Tag ist schon abgeschlossen.</string>
+    <string name="rejection_in_future">Ein Eintrag wurde nicht gezählt: Seine Zeit liegt in der Zukunft. Geht die Uhr dieses Geräts richtig?</string>
+    <string name="rejection_before_start">Ein Eintrag wurde nicht gezählt: Er ist von vor dem Start deines Plans.</string>
+    <string name="rejection_day_full">Ein Eintrag wurde nicht gezählt: Dieser Tag ist voll.</string>
+    <string name="rejection_not_yours">Ein Eintrag wurde nicht gezählt. Trag ihn bitte nochmal ein.</string>
+    <string name="rejection_unknown">Ein Eintrag wurde nicht gezählt.</string>
+    <string name="progress_title">Dein Fortschritt</string>
+    <string name="progress_checkInStreak">Check-in-Serie</string>
+    <string name="progress_underLimitStreak">Unter-Limit-Serie</string>
+    <string name="progress_freezes">Serienschutz</string>
+    <string name="progress_level">Level</string>
+    <string name="progress_xp">XP</string>
+    <string name="progress_toNextLevel">XP bis zum nächsten Level</string>
+    <string name="progress_toNextLevelValue">%1$s von %2$s XP</string>
+    <string name="progress_provisional">Diese Zahlen können sich noch ändern, bis deine letzten Tage feststehen.</string>
+    <string name="logout_question">Trotzdem abmelden?</string>
+    <string name="logout_anyway">Trotzdem abmelden</string>
+    <string name="logout_stay">Angemeldet bleiben</string>
     <plurals name="problem_rateLimited">
         <item quantity="one">Zu viele Versuche. Versuch es in %1$d Minute nochmal.</item>
         <item quantity="other">Zu viele Versuche. Versuch es in %1$d Minuten nochmal.</item>
@@ -116,5 +163,33 @@
     <plurals name="offline_logged">
         <item quantity="one">In diesem Besuch eingetragen: %1$d. Der Eintrag wartet auf diesem Gerät.</item>
         <item quantity="other">In diesem Besuch eingetragen: %1$d. Die Einträge warten auf diesem Gerät.</item>
+    </plurals>
+    <plurals name="dashboard_left">
+        <item quantity="one">Noch %1$d für heute</item>
+        <item quantity="other">Noch %1$d für heute</item>
+    </plurals>
+    <plurals name="dashboard_waiting">
+        <item quantity="one">%1$d Eintrag wartet aufs Senden</item>
+        <item quantity="other">%1$d Einträge warten aufs Senden</item>
+    </plurals>
+    <plurals name="event_under_limit_day">
+        <item quantity="one">Unter deinem Limit: %1$d Tag in Folge.</item>
+        <item quantity="other">Unter deinem Limit: %1$d Tage in Folge.</item>
+    </plurals>
+    <plurals name="event_streak_extended">
+        <item quantity="one">Check-in-Serie: %1$d Tag.</item>
+        <item quantity="other">Check-in-Serie: %1$d Tage.</item>
+    </plurals>
+    <plurals name="event_streak_milestone">
+        <item quantity="one">%1$d Tag eingecheckt. Ein Meilenstein!</item>
+        <item quantity="other">%1$d Tage eingecheckt. Ein Meilenstein!</item>
+    </plurals>
+    <plurals name="progress_days">
+        <item quantity="one">%1$d Tag</item>
+        <item quantity="other">%1$d Tage</item>
+    </plurals>
+    <plurals name="logout_lost">
+        <item quantity="one">%1$d Eintrag konnte noch nicht gesendet werden. Wenn du dich jetzt abmeldest, ist er weg.</item>
+        <item quantity="other">%1$d Einträge konnten noch nicht gesendet werden. Wenn du dich jetzt abmeldest, sind sie weg.</item>
     </plurals>
 </resources>

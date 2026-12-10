@@ -153,6 +153,65 @@ public enum class StringKey(public val resName: String, public val web: String?,
     ForgotNotConfirmed("forgot_notConfirmed", "forgot.notConfirmed"),
     ForgotAskAgain("forgot_askAgain", "forgot.askAgain"),
     ForgotBackToLogin("forgot_backToLogin", "forgot.backToLogin"),
+
+    // slice 2: the dashboard (DashboardModel). An argument written `DayAndMonth` in a comment is a [DayAndMonth].
+    DashboardTitle("dashboard_title", "dashboard.title"),
+    DashboardCountTitle("dashboard_countTitle", "dashboard.countTitle"),
+    DashboardCount("dashboard_count", "dashboard.count", Arg.Number, Arg.Number),
+    DashboardAtLimit("dashboard_atLimit", "dashboard.atLimit"),
+    DashboardOver("dashboard_over", "dashboard.over"),
+    DashboardSmokeFree("dashboard_smokeFree", "dashboard.smokeFree"),
+    DashboardOther("dashboard_other", "dashboard.other"),
+    DashboardCheckIn("dashboard_checkIn", "dashboard.checkIn"),
+    DashboardCheckedIn("dashboard_checkedIn", "dashboard.checkedIn"),
+    DashboardDayClosed("dashboard_dayClosed", "dashboard.dayClosed"),
+    DashboardCannotCheckIn("dashboard_cannotCheckIn", "dashboard.cannotCheckIn"),
+    /** The web says "This browser does not let the app keep your logs. Is it in private mode?": a phone has no such mode. */
+    DashboardCannotKeepLogs("dashboard_cannotKeepLogs", null),
+    DashboardCelebration("dashboard_celebration", "dashboard.celebration"),
+    DashboardOpenTitle("dashboard_openTitle", "dashboard.openTitle"),
+    DashboardOpenYesterday("dashboard_openYesterday", "dashboard.openYesterday", Arg.Number, Arg.Number),
+    /** `DayAndMonth`, smoked, limit. */
+    DashboardOpenDay("dashboard_openDay", "dashboard.openDay", Arg.Text, Arg.Number, Arg.Number),
+    DashboardCheckInYesterday("dashboard_checkInYesterday", "dashboard.checkInYesterday"),
+    /** `DayAndMonth`. */
+    DashboardCheckInDay("dashboard_checkInDay", "dashboard.checkInDay", Arg.Text),
+    DashboardStreakEndedYesterday("dashboard_streakEndedYesterday", "dashboard.streakEndedYesterday"),
+    /** `DayAndMonth` (said twice in English, once in German). */
+    DashboardStreakEndedDay("dashboard_streakEndedDay", "dashboard.streakEndedDay", Arg.Text),
+    DashboardOk("dashboard_ok", "dashboard.ok"),
+    DashboardNudgesTitle("dashboard_nudgesTitle", "dashboard.nudgesTitle"),
+    /** The friend's display name. */
+    DashboardNudgedBy("dashboard_nudgedBy", "dashboard.nudgedBy", Arg.Text),
+
+    EventCheckedIn("event_checked_in", "event.checked_in"),
+    EventSmokeFreeDay("event_smoke_free_day", "event.smoke_free_day"),
+    EventFreezeEarned("event_freeze_earned", "event.freeze_earned"),
+    EventFreezeUsed("event_freeze_used", "event.freeze_used"),
+    EventStreakBroken("event_streak_broken", "event.streak_broken"),
+    EventLevelUp("event_level_up", "event.level_up", Arg.Number),
+
+    RejectionDayFinalized("rejection_day_finalized", "rejection.day_finalized"),
+    RejectionInFuture("rejection_in_future", "rejection.in_future"),
+    RejectionBeforeStart("rejection_before_start", "rejection.before_start"),
+    RejectionDayFull("rejection_day_full", "rejection.day_full"),
+    RejectionNotYours("rejection_not_yours", "rejection.not_yours"),
+    RejectionUnknown("rejection_unknown", "rejection.unknown"),
+
+    ProgressTitle("progress_title", "progress.title"),
+    ProgressCheckInStreak("progress_checkInStreak", "progress.checkInStreak"),
+    ProgressUnderLimitStreak("progress_underLimitStreak", "progress.underLimitStreak"),
+    ProgressFreezes("progress_freezes", "progress.freezes"),
+    ProgressLevel("progress_level", "progress.level"),
+    ProgressXp("progress_xp", "progress.xp"),
+    ProgressToNextLevel("progress_toNextLevel", "progress.toNextLevel"),
+    /** XP into the level, XP for the next one: numbers the UI has formatted for its language ("12,500" / "12.500"). */
+    ProgressToNextLevelValue("progress_toNextLevelValue", "progress.toNextLevelValue", Arg.Text, Arg.Text),
+    ProgressProvisional("progress_provisional", "progress.provisional"),
+
+    LogoutQuestion("logout_question", "logout.question"),
+    LogoutAnyway("logout_anyway", "logout.anyway"),
+    LogoutStay("logout_stay", "logout.stay"),
 }
 
 /**
@@ -162,4 +221,13 @@ public enum class StringKey(public val resName: String, public val web: String?,
 public enum class PluralKey(public val resName: String, public val web: String?, public vararg val args: Arg) {
     ProblemRateLimited("problem_rateLimited", "problem.rateLimited", Arg.Number),
     OfflineLogged("offline_logged", "offline.logged", Arg.Number),
+
+    // slice 2: the dashboard (DashboardModel).
+    DashboardLeft("dashboard_left", "dashboard.left", Arg.Number),
+    DashboardWaiting("dashboard_waiting", "dashboard.waiting", Arg.Number),
+    EventUnderLimitDay("event_under_limit_day", "event.under_limit_day", Arg.Number),
+    EventStreakExtended("event_streak_extended", "event.streak_extended", Arg.Number),
+    EventStreakMilestone("event_streak_milestone", "event.streak_milestone", Arg.Number),
+    ProgressDays("progress_days", "progress.days", Arg.Number),
+    LogoutLost("logout_lost", "logout.lost", Arg.Number),
 }
