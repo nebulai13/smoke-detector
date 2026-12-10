@@ -72,7 +72,7 @@ class SmokeDetectorApp : Application() {
     lateinit var lastProduct: LastProductStore
         private set
 
-    /** The logbook of each account (one store per account and process); "More" asks it before a logout. */
+    /** The logbook of each account (one store per account and process). */
     lateinit var logbooks: RoomLogbooks
         private set
 
