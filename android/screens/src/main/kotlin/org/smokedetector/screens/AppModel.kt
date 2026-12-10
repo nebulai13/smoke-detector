@@ -61,12 +61,24 @@ public class AppModel(
     //   session (status(), userId(), generation(), …) while it holds [lock]: it reads the session first, then takes the
     //   lock only for the change, and re-validates there with [sessionEvents] (raised by the listeners under this lock):
     //   when it changed since the session was read, the values read are stale and the change is not made.
+    // - The held invite and the login note ([heldInvite], [loginNote]) are decided under [lock] and published after it
+    //   is released ([locked]; [publishInvite], [flushInvite]): a collector that runs in the publishing thread and calls
+    //   back into this model, or into the session, from another thread finds neither lock held. The session's listeners
+    //   do not publish them at all (they run under the session's lock): they leave it to [scope] ([publishInviteLater]).
     // - Starting, trying again and loading the account after a login take turns on [settling] (a Mutex), so that two of
     //   them never load the account at once. [handledGeneration] is the session generation the last one dealt with: a
     //   login raises it, so the listener's load after a login runs, and the one that the start's own restore set off
     //   finds nothing left to do.
     private val lock = Any()
     private val settling = Mutex()
+
+    /** [lock] for [block]; once it is released, the held invite and the login note as decided are published. */
+    private inline fun <T> locked(block: () -> T): T =
+        try {
+            synchronized(lock, block)
+        } finally {
+            flushInvite()
+        }
     private var handledGeneration: Long? = null
     private var stack: List<Route> = listOf(Route.Loading)
     private var offlineFor: String? = null
@@ -94,10 +106,11 @@ public class AppModel(
 
     /** Restores the session and loads the account. Called once, when the process starts. */
     public fun start(): Job {
-        val first = synchronized(lock) { !started.also { started = true } }
+        val first = locked { !started.also { started = true } }
         if (first) {
             services.session.onChange(::sessionChanged)
             services.session.onUserChange { userId ->
+                // Under the session's lock: the change is decided here, published later (see the lock order above).
                 synchronized(lock) {
                     sessionEvents += 1
                     // The held invite belongs to the account it was opened for (or to whoever signs in next, when it
@@ -107,6 +120,7 @@ public class AppModel(
                         publishInvite()
                     }
                 }
+                publishInviteLater()
             }
             // Listening before anything is asked: "the connection is back" right after the start is not missed.
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -130,13 +144,13 @@ public class AppModel(
      * The account turned out to have no plan (a `409 plan_required` of the dashboard, which a later slice reports here):
      * it is marked as without one, and the app goes to [Route.Onboarding].
      */
-    public fun accountHasNoPlan(): Unit = synchronized(lock) {
+    public fun accountHasNoPlan(): Unit = locked {
         val me = _account.value ?: return
         setAccount(me.copy(onboardingComplete = false, plan = null))
         show(listOf(Route.Onboarding))
     }
 
-    override fun open(route: Route): Unit = synchronized(lock) {
+    override fun open(route: Route): Unit = locked {
         val me = _account.value
         val guest = route == Route.Login || route == Route.Register || route == Route.ForgotPassword
         when {
@@ -152,7 +166,7 @@ public class AppModel(
         }
     }
 
-    override fun back(): Boolean = synchronized(lock) {
+    override fun back(): Boolean = locked {
         if (stack.size <= 1) return false
         show(stack.dropLast(1))
         true
@@ -165,7 +179,7 @@ public class AppModel(
         val session = services.session
         val status = session.status()
         val owner = session.userId()
-        synchronized(lock) {
+        locked {
             if (sessionEvents != seen) return
             if (_account.value?.id != me.id || status != SessionStatus.SignedIn || (owner != null && owner != me.id)) return
             planSavedLocked(me)
@@ -177,7 +191,7 @@ public class AppModel(
         show(entryStack(me))
     }
 
-    override fun logOut(): Job = synchronized(lock) {
+    override fun logOut(): Job = locked {
         // A second tap while the logout runs joins it: nothing is sent twice.
         loggingOut?.takeIf { it.isActive } ?: scope.launch { logOutNow() }.also { loggingOut = it }
     }
@@ -185,7 +199,7 @@ public class AppModel(
     private suspend fun logOutNow() {
         val userId = _account.value?.id ?: services.session.userId()
         // slice 4: this device's push registration goes first, while the token is still good (never under the lock).
-        val pushDevice = synchronized(lock) { push }
+        val pushDevice = locked { push }
         if (userId != null && pushDevice != null) pushDevice.loggingOut(userId)
         if (userId != null) {
             // A logbook that cannot be emptied does not stop the logout.
@@ -204,14 +218,14 @@ public class AppModel(
         }
         forgetLastAccount()
         services.session.logOut()
-        synchronized(lock) { toSignedOut() }
+        locked { toSignedOut() }
     }
 
     // --- the start and the account gate ---
 
     /** One start or retry: restores the session when it is not known yet, then loads the account. */
     private suspend fun settle() = settling.withLock {
-        val fromOffline = synchronized(lock) {
+        val fromOffline = locked {
             when (val now = _route.value) {
                 is Route.OfflineStart -> {
                     showOnly(now.copy(retrying = true, stillOffline = false))
@@ -237,7 +251,7 @@ public class AppModel(
             }
             if (status == SessionStatus.SignedOut) {
                 forgetLastAccount()
-                synchronized(lock) { toSignedOut() }
+                locked { toSignedOut() }
                 handledGeneration = session.generation()
                 return@withLock
             }
@@ -265,7 +279,7 @@ public class AppModel(
         if (!remember(me.id, generation)) return
         // Read before the lock; a sign-out after this read raises sessionEvents under the lock, which the check sees.
         val still = stillThe(generation)
-        synchronized(lock) {
+        locked {
             if (!still || sessionEvents != seen) return
             _offlineStart.value = null
             offlineFor = null
@@ -311,7 +325,7 @@ public class AppModel(
         // a forgetting that failed leaves no gap for a later start (decided after the offer above, which it must not
         // change).
         if (owner != null && remembered == null && services.session.status() == SessionStatus.SignedIn) remember(owner, generation)
-        synchronized(lock) {
+        locked {
             // The session changed while the remembered account was read (a refused renewal, a logout, another login):
             // what that change showed stands (the login for a signed-out device), never the offline start or
             // "cannot start" for a device nobody is signed in on.
@@ -340,6 +354,7 @@ public class AppModel(
                     if (!guest) toSignedOut()
                     !guest
                 }
+                publishInviteLater()
                 if (wasSignedIn) scope.launch { forgetLastAccount() }
             }
             SessionStatus.SignedIn -> {
@@ -361,7 +376,7 @@ public class AppModel(
                 // Already dealt with (the start's own restore, or a renewal of the same session).
                 if (services.session.generation() == handledGeneration) return@withLock false
                 if (services.session.status() != SessionStatus.SignedIn) return@withLock false
-                synchronized(lock) { showOnly(Route.Loading) }
+                locked { showOnly(Route.Loading) }
                 loadAccount(fromOffline = false)
                 true
             }
@@ -370,7 +385,7 @@ public class AppModel(
         }
     }
 
-    private fun events(): Long = synchronized(lock) { sessionEvents }
+    private fun events(): Long = locked { sessionEvents }
 
     private suspend fun readLastAccount(): String? = try {
         device.lastAccount.read()
@@ -465,9 +480,10 @@ public class AppModel(
     // --- slice 3: the main menu, friends, duels, leagues and the invite link ---
     //
     // The invite that waits ([invite]) and the account it belongs to ([inviteOwner]: the account loaded when the link was
-    // opened, or the one that signs in next when nobody was) change under [lock], like the route. The friends model
-    // takes it through [takeInvite] (this lock, never the model's: a model never holds its own lock while it calls
-    // here, and this model never calls a screen model).
+    // opened, or the one that signs in next when nobody was) change under [lock], like the route; [heldInvite] and
+    // [loginNote] are published after it is released (see the lock order at the top). The friends model takes it through
+    // [takeInvite] (this lock, never the model's: a model never holds its own lock while it calls here, and this model
+    // never calls a screen model).
 
     private var invite: HeldInvite? = null
     private var inviteOwner: String? = null
@@ -487,7 +503,7 @@ public class AppModel(
      * (the stack is `[Home, that screen]`, so the back button leads to "Today" and from there out of the app). The
      * guards hold: signed out it leads to the login, without a plan to the onboarding.
      */
-    public fun openMain(tab: MainTab): Unit = synchronized(lock) {
+    public fun openMain(tab: MainTab): Unit = locked {
         val me = _account.value
         when {
             me == null -> show(listOf(Route.Login))
@@ -522,32 +538,34 @@ public class AppModel(
 
     /**
      * The app was opened with an invite link (FR-FRND-01; HLD §6.2 "The invite link"). Receiving the link is the app
-     * module's job (an App Link `https://<app>/invite`, `Intent.ACTION_VIEW`, also while the app runs); it hands over the
-     * whole link as it came, e.g. `https://app.example.org/invite#K7M2QX9RTB`. The code is the part after `#` (spaces and
+     * module's job: the custom scheme the app declares, `smokedetector://invite#<code>` (`Intent.ACTION_VIEW`, also while
+     * the app runs; an https App Link would need the host's `assetlinks.json`, a deployment item). It hands over the
+     * whole link as it came, e.g. `smokedetector://invite#K7M2QX9RTB`. The code is the part after `#` (spaces and
      * dashes left out, capitals), held in memory only ([heldInvite]; a link without a code that can be sent is held as
      * broken, `code` null), never on the device's storage and never sent anywhere but in the body of
      * `POST /friends/requests`. A newer link replaces one that waits.
      *
      * Signed in with a plan: [Route.Friends] at once (above "Today"), whose model asks whether to send it (a request from
-     * a link is never sent without the user's yes, [FriendsQuestionKind.Invite]). Signed out: [Route.Login],
-     * which says why ([loginNote]); after the login the app opens at [Route.Friends] instead of [Route.Home]. Without a
+     * a link is never sent without the user's yes, [FriendsQuestionKind.Invite]; while that question is open another link
+     * is taken and dropped, see [FriendsModel]). Signed out: the screen shown stays (the login, the registration or
+     * "forgot password"); the login says why ([loginNote]) when it is shown; after the login the app opens at
+     * [Route.Friends] instead of [Route.Home]. The same link again changes nothing. Without a
      * plan: the onboarding first, then [Route.Friends]. A link opened while the app is starting waits for the start.
      * The held invite belongs to whoever signs in next: a logout, a session that ends, or another account signing in
      * drops it (no request ever goes out as somebody the link was not opened for).
      */
     public fun inviteLinkOpened(link: String) {
         val code = codeOfLink(link)
-        synchronized(lock) {
+        locked {
             val me = _account.value
             invite = HeldInvite(code)
             inviteOwner = me?.id
             publishInvite()
             when {
-                // Signed out: the login says why. Starting (loading, the offline start, "cannot start"): the start decides,
-                // and the invite waits for the account it loads.
-                me == null -> if (_route.value == Route.Login || _route.value == Route.Register || _route.value == Route.ForgotPassword) {
-                    show(listOf(Route.Login))
-                }
+                // Signed out: the screen stays as it is (the registration or "forgot password" being filled in is not
+                // thrown away); the login says why once it is shown ([loginNote]). Starting (loading, the offline start,
+                // "cannot start"): the start decides, and the invite waits for the account it loads.
+                me == null -> Unit
                 !me.onboardingComplete -> show(listOf(Route.Onboarding))
                 else -> show(listOf(Route.Home, Route.Friends))
             }
@@ -567,7 +585,7 @@ public class AppModel(
         _account.value?.takeIf { it.onboardingComplete } ?: throw IllegalStateException("No account with a plan is loaded.")
 
     /** The friends screen of [userId] takes the invite that waits for that account, once. */
-    private fun takeInvite(userId: String): HeldInvite? = synchronized(lock) {
+    private fun takeInvite(userId: String): HeldInvite? = locked {
         val held = invite ?: return null
         if (inviteOwner != userId || _account.value?.id != userId) return null
         dropInvite()
@@ -581,10 +599,45 @@ public class AppModel(
         inviteOwner = null
     }
 
-    /** Holding [lock]. */
+    /** Holding [lock]: decides what [heldInvite] and [loginNote] say; [flushInvite] publishes it once [lock] is released. */
     private fun publishInvite() {
-        _heldInvite.value = invite
-        _loginNote.value = if (invite != null && _account.value == null) words(StringKey.LoginInvite) else null
+        val next = InviteShown(invite, if (invite != null && _account.value == null) words(StringKey.LoginInvite) else null)
+        if (next != shownInvite.get()) shownInvite.set(next)
+    }
+
+    /** What [heldInvite] and [loginNote] are to say, as decided last under [lock]. */
+    private data class InviteShown(val held: HeldInvite?, val note: Text?)
+
+    private val shownInvite = java.util.concurrent.atomic.AtomicReference(InviteShown(null, null))
+    private val publishing = java.util.concurrent.atomic.AtomicInteger()
+
+    /**
+     * Publishes what was decided last, never holding [lock] (nor any other lock of this model). One thread publishes at a
+     * time and always the newest decision, so the two flows never go back to an older one; a thread that finds another
+     * one publishing leaves its decision to it and returns at once (it never waits: a collector that runs in the
+     * publishing thread and calls back here, from that thread or another, cannot block it).
+     */
+    private fun flushInvite() {
+        if (publishing.getAndIncrement() != 0) return
+        var missed = 1
+        while (true) {
+            try {
+                val latest = shownInvite.get()
+                _heldInvite.value = latest.held
+                _loginNote.value = latest.note
+            } catch (e: Throwable) {
+                publishing.set(0)
+                throw e
+            }
+            missed = publishing.addAndGet(-missed)
+            if (missed == 0) return
+        }
+    }
+
+    /** From a session's listener (under the session's lock): what was decided is published in [scope], not here. */
+    private fun publishInviteLater() {
+        val latest = shownInvite.get()
+        if (_heldInvite.value != latest.held || _loginNote.value != latest.note) scope.launch { flushInvite() }
     }
 
     // --- slice 4: "More", the feed, the progress, the settings, notifications on this device, the deleted account ---
@@ -637,7 +690,7 @@ public class AppModel(
      */
     public fun settings(scope: CoroutineScope, deviceZone: DeviceZone): SettingsModel {
         val me = accountWithPlan()
-        val pushDevice = synchronized(lock) { push }
+        val pushDevice = locked { push }
 
         return SettingsModel(services, me, this, device, pushDevice, deviceZone, scope, this.scope)
     }
@@ -650,7 +703,7 @@ public class AppModel(
      * registration again once an account is loaded is part of the job of the [start] or [tryAgain] that loaded it (the
      * route is settled before: the UI does not wait for it), so that a test can tell when it is over.
      */
-    public fun usePush(push: PushDevice): Unit = synchronized(lock) { this.push = push }
+    public fun usePush(push: PushDevice): Unit = locked { this.push = push }
 
     /**
      * A notification was tapped (:app, from the intent of the notification): opens the screen of [type]
@@ -683,7 +736,7 @@ public class AppModel(
         val session = services.session
         val status = session.status()
         val owner = session.userId()
-        synchronized(lock) {
+        locked {
             if (sessionEvents != seen) return false
             if (_account.value?.id != me.id || status != SessionStatus.SignedIn || (owner != null && owner != me.id)) return false
             setAccount(me)
@@ -703,7 +756,7 @@ public class AppModel(
         val owner = session.userId()
         if (owner != null && owner != me.id) return
         session.end()
-        synchronized(lock) {
+        locked {
             // Somebody signed in in the meantime: the word is not theirs.
             if (_account.value == null) _deletedNote.value = TextIn(words(StringKey.SettingsDeleteDone), me.locale)
         }
@@ -714,7 +767,7 @@ public class AppModel(
      * Only while that account is still the session's; never under the lock.
      */
     private suspend fun pushForAccount() {
-        val (pushDevice, me) = synchronized(lock) { push to _account.value }
+        val (pushDevice, me) = locked { push to _account.value }
         if (pushDevice == null || me == null) return
         val session = services.session
         if (session.status() != SessionStatus.SignedIn || session.userId() != me.id) return
