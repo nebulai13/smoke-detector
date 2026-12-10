@@ -35,6 +35,7 @@ import org.smokedetector.screens.DeviceMemory
 import org.smokedetector.screens.LastAccountStore
 import org.smokedetector.screens.LastProductStore
 import org.smokedetector.screens.PushDevice
+import org.smokedetector.screens.ScreensLog
 import org.smokedetector.screens.ShownBadgesStore
 import java.io.File
 
@@ -90,6 +91,9 @@ class SmokeDetectorApp : Application() {
         super.onCreate()
         // Diagnostics only in a debug build; the core never hands a token or a password to the logger.
         val logger = if (BuildConfig.DEBUG) CoreLogger { android.util.Log.i("SmokeDetector", it) } else CoreLogger.NONE
+        // The screen models report what they caught (the class name only) to the same logger, set once, before any
+        // model exists.
+        ScreensLog.logger = logger
         services = createServices(
             BuildConfig.API_BASE_URL,
             KeystoreTokenStore(File(noBackupFilesDir, "refresh-token"), logger),
