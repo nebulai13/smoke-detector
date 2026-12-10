@@ -26,7 +26,7 @@ import org.smokedetector.screens.testing.sessionAnswer
 import org.smokedetector.screens.testing.signedIn
 import org.smokedetector.screens.testing.tokenFor
 
-// Sending the waiting logs while the app is closed (FR-LOG-02, NFR-03, NFR-06; HLD §5.1): what the app's WorkManager
+// Sending the waiting logs while the app is closed (FR-LOG-02, NFR-03, FR-ACC-04; HLD §5.1): what the app's WorkManager
 // worker runs (`syncInBackground`), on the JVM with the fake server. No web test is its source (the web's background
 // sync is the service worker's, which has no session of its own): these are new. The rule: the waiting logs of the
 // account last signed in go out if and only if the stored session is that account's; nothing is shown, logged or
@@ -90,7 +90,7 @@ class BackgroundSyncTest {
     }
 
     @Test
-    fun `NFR-06 a stored session of another account sends nothing of the remembered account`() = screensTest {
+    fun `FR-LOG-02 a stored session of another account sends nothing of the remembered account`() = screensTest {
         givenLogsWaiting(2, owner = member().id)
 
         assertEquals(BackgroundSyncResult.Done, run())
@@ -112,7 +112,7 @@ class BackgroundSyncTest {
     }
 
     @Test
-    fun `NFR-06 a session the server ended sends nothing, and the device is left for the next start`() = screensTest {
+    fun `FR-LOG-02 a session the server ended sends nothing, and the device is left for the next start`() = screensTest {
         givenLogsWaiting(2)
         server.on("POST", "/auth/refresh") { problem(401, "invalid_refresh_token") }
 
@@ -125,7 +125,7 @@ class BackgroundSyncTest {
     }
 
     @Test
-    fun `NFR-06 a logout still owed is delivered, and nothing is sent after it`() = screensTest {
+    fun `FR-ACC-04 a logout still owed is delivered, and nothing is sent after it`() = screensTest {
         givenLogsWaiting(2)
         flags.owed = true
         server.on("POST", "/auth/logout") { noContent() }
@@ -182,7 +182,7 @@ class BackgroundSyncTest {
     }
 
     @Test
-    fun `NFR-03 an account last signed in that cannot be read counts as none`() = screensTest {
+    fun `FR-LOG-02 an account last signed in that cannot be read counts as none`() = screensTest {
         givenLogsWaiting(1)
 
         assertEquals(BackgroundSyncResult.Done, syncInBackground(services, LastAccountStoreThatFails(), logbooks))
