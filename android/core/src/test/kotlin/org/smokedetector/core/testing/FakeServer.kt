@@ -46,11 +46,14 @@ class FakeServer : AutoCloseable {
                 return handler(received)
             }
         }
-        server.start()
+        server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
     }
 
-    /** The API root of this server: `http://127.0.0.1:<port>/api/v1`. */
-    val base: String = server.url(API_ROOT).toString().trimEnd('/')
+    /**
+     * The API root of this server: `http://127.0.0.1:<port>/api/v1`. Written out, not taken from `server.url()`, whose
+     * host name is whatever the machine calls 127.0.0.1: the core takes plain http for the loopback address only.
+     */
+    val base: String = "http://127.0.0.1:${server.port}$API_ROOT"
 
     /**
      * Answers `METHOD path` (relative to the API root, `{name}` for a path parameter) with [handler], in place of the

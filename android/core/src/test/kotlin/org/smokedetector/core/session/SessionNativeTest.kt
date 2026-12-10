@@ -1,5 +1,6 @@
 package org.smokedetector.core.session
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
@@ -323,7 +324,10 @@ class SessionNativeTest {
         withContext(Dispatchers.IO) { secondAsked.await() }
         session.logOut()
         second.open()
-        lateLogin.await().orNotBuilt()
+        val dropped = lateLogin.await().orNotBuilt()
+
+        // As on iOS: the caller of a dropped login gets a CancellationException, not a normal return.
+        assertTrue(dropped is CancellationException, "the dropped login ended with $dropped")
 
         assertEquals(SessionStatus.SignedOut, session.status())
         assertNull(session.accessToken())
@@ -352,7 +356,9 @@ class SessionNativeTest {
             withContext(Dispatchers.IO) { asked.await() }
             session.end()
             release.open()
-            late.await().orNotBuilt()
+            val dropped = late.await().orNotBuilt()
+
+            assertTrue(dropped is CancellationException, "$path: the dropped answer ended with $dropped")
 
             assertNotEquals(SessionStatus.SignedIn, session.status(), path)
             assertNull(session.accessToken(), path)
@@ -380,9 +386,11 @@ class SessionNativeTest {
             eventually { arrived.contains("last@example.org") }
             if (lastAnswersFirst) {
                 gates.getValue("last@example.org").open()
-                last.await().orNotBuilt()
+                assertNull(last.await().orNotBuilt())
                 gates.getValue("first@example.org").open()
-                first.await().orNotBuilt()
+                // The answer of the first login arrives after the last was adopted: dropped, and its caller is told so.
+                val dropped = first.await().orNotBuilt()
+                assertTrue(dropped is CancellationException, "the dropped first login ended with $dropped")
             } else {
                 gates.getValue("first@example.org").open()
                 first.await().orNotBuilt()

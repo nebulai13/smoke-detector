@@ -32,6 +32,8 @@ public interface Services {
 /**
  * Makes the services of the app: one per process. The session and every API share one HTTP client (one connection
  * pool), built with the rules of the core (no redirect, no cookie, no cache, no silent retry).
+ *
+ * [baseUrl] follows the rule of [createSession]: https only, except plain http to the loopback and the emulator's host.
  */
 public fun createServices(
     baseUrl: String,

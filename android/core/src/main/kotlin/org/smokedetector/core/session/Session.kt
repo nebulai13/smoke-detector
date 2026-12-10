@@ -116,8 +116,14 @@ public interface Session {
      * [TokenStore]. An answer without a refresh token is no session (`unexpected_response`). Replaces a logout that was
      * still owed: the note is cleared. Throws the problem of the server, or `NetworkError`, or the failure of a
      * [TokenStore] that refused the token (then nobody is signed in). An answer that arrives too late (after [logOut],
-     * [end] or the answer of a login started later) is dropped: the call returns without signing anybody in, and
-     * [status] tells what holds.
+     * [end] or the answer of a login started later) is dropped: it signs nobody in, and the call throws
+     * [kotlinx.coroutines.CancellationException], as the iOS client does, so that a screen does not carry on as if
+     * signed in.
+     *
+     * Over a logout that is still owed: the note is cleared **before** the new refresh token is written. When the note
+     * cannot be cleared (the flags throw), the login fails with that error, nobody is signed in, the new token is not
+     * stored and the old one stays for the owed logout: a note that stays set would make every later start or refresh
+     * log the new login out. (Should writing the token fail after the note was cleared, the note is set again.)
      */
     public suspend fun logIn(request: LogInRequest)
 
@@ -168,17 +174,32 @@ public interface Session {
      */
     public fun generation(): Long
 
-    /** Called when the status changes, and only then. Returns the function that unsubscribes. */
+    /**
+     * Called when the status changes, and only then. Returns the function that unsubscribes. A listener that throws
+     * breaks nothing: the change is complete, the other listeners are called, the call that caused it carries on and
+     * does not see the exception; it goes to the [CoreLogger] by its class name only.
+     */
     public fun onChange(listener: (SessionStatus) -> Unit): () -> Unit
 
-    /** Called when [userId] changes (also to and from `null`). Returns the function that unsubscribes. */
+    /** Called when [userId] changes (also to and from `null`). Returns the function that unsubscribes. Throws like [onChange]. */
     public fun onUserChange(listener: (String?) -> Unit): () -> Unit
+
+    /**
+     * Writes a rotated refresh token the [TokenStore] could not take before (held in memory since, see the class), and
+     * does nothing otherwise. Never throws. Called by every [org.smokedetector.core.api.Api] request before it is sent,
+     * so that the token reaches the store at the next request of the app, not only at the next refresh (up to 15
+     * minutes later, or never when the app is closed before).
+     */
+    public suspend fun writeHeldToken() {}
 }
 
 /**
  * Makes the session. Starts `Unknown`, with nothing in memory.
  *
  * @param baseUrl the API root, e.g. `https://smoke-detector.witch13.org/api/v1`.
+ *   Only `https://`, except plain `http://` to `localhost`, `127.0.0.1` and `10.0.2.2` (the emulator's host), each
+ *   with or without a port; anything else (also `http://localhost.evil.example`) throws [IllegalArgumentException]
+ *   when the object is made.
  * @param tokenStore where the refresh token is kept between starts of the app.
  * @param deviceFlags where a logout that is still owed is noted.
  * @param timeoutMs how long a request may wait for its answer; then it fails as `NetworkError`.

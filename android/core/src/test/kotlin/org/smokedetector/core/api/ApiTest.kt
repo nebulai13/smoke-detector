@@ -427,4 +427,60 @@ class ApiTest {
 
         failure<NetworkError> { api.get("/me") }
     }
+
+    // Second audit of the Android core, findings 9 and 10.
+
+    @Test
+    fun `NFR-05 an answer larger than 1 MiB is not read, it is an unexpected response`() = realTime {
+        val big = "{\"padding\":\"" + "a".repeat((MAX_ANSWER_BYTES + 16).toInt()) + "\"}"
+        server.on("GET", "/me") { json(big) }
+        val api = signedIn().api
+
+        val failure = failure<ApiProblem> { api.get("/me") }
+
+        assertEquals("unexpected_response", failure.type)
+    }
+
+    // A pooled connection the server closed while it was idle: the next request finds it closed when it reads, and the
+    // server has seen no byte of it (MockWebServer records no request). Such a request is no repeat and may go out on a
+    // fresh connection. (SendOnce today stops every second try after a failure on a connection.)
+    @Test
+    fun `NFR-03 a request that failed on a stale pooled connection goes out on a fresh one`() = realTime {
+        val asked = AtomicInteger()
+        server.on("GET", "/me") {
+            asked.incrementAndGet()
+            // The server closes the connection after this answer: it stays in the client's pool, dead.
+            json(ME).setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_END)
+        }
+        val api = signedIn().api
+        api.get("/me")
+        kotlinx.coroutines.delay(200)
+
+        val me = api.get("/me")
+
+        assertEquals("Anna", me!!.jsonObject["displayName"]!!.jsonPrimitive.content)
+        assertEquals(2, asked.get())
+    }
+
+    // What OkHttp still repeats on its own, by design of SendOnce: a request the server answered with 408 (Request
+    // Timeout) or with 503 and `Retry-After: 0` is sent once more, at most once: that answer says the first was not
+    // acted on. For a refresh that is safe: the repeat presents the same token, and its answer is adopted.
+    @Test
+    fun `NFR-06 a refresh OkHttp repeats after 408 or after 503 with Retry-After 0 ends signed in with the right token`() = realTime {
+        for (first in listOf(problem(408, "request_timeout"), problem(503, "service_unavailable", headers = mapOf("Retry-After" to "0")))) {
+            val presented = CopyOnWriteArrayList<String?>()
+            val store = MemoryTokenStore("refresh-1")
+            server.on("POST", "/auth/refresh") {
+                presented += it.refreshTokenSent()
+                if (presented.size == 1) first else sessionAnswer("access-2", "refresh-2")
+            }
+            val session = createSession(server.base, store, MemoryDeviceFlags())
+
+            assertEquals(SessionStatus.SignedIn, session.restore())
+
+            assertEquals(listOf<String?>("refresh-1", "refresh-1"), presented)
+            assertEquals("access-2", session.accessToken())
+            assertEquals("refresh-2", store.token)
+        }
+    }
 }

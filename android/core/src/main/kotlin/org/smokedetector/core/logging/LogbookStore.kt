@@ -63,8 +63,19 @@ public interface LogbookTransaction {
 
     public suspend fun deleteRejection(id: String)
 
-    /** Empties outbox, sent ids and rejections. */
+    /**
+     * Empties outbox, sent ids and rejections, and raises the [epoch] in the same transaction.
+     */
     public suspend fun clear()
+
+    /**
+     * How many times this store was cleared. Two logbooks over one store each know only their own clears, so a sync
+     * reads the epoch in the transaction that takes its batch and writes the answer back only in a transaction that
+     * still sees the same epoch: a [clear] through another logbook while the batch was in the air then keeps every
+     * result of that answer out of the cleared store (no rejection, nothing marked sent, nothing deleted). A store must
+     * keep the epoch for as long as it keeps its data (Room: a column of its own, never reset).
+     */
+    public suspend fun epoch(): Long
 }
 
 /**
@@ -139,6 +150,8 @@ public class InMemoryLogbookStore : LogbookStore {
         override suspend fun deleteRejection(id: String) {
             state.rejections.remove(id)
         }
+
+        override suspend fun epoch(): Long = TODO("not built yet")
 
         override suspend fun clear() {
             state.outbox.clear()
