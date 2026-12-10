@@ -197,7 +197,7 @@ public interface Session {
 /**
  * Makes the session. Starts `Unknown`, with nothing in memory.
  *
- * @param baseUrl the API root, e.g. `https://smoke-detector.witch13.org/api/v1`.
+ * @param baseUrl the API root, e.g. `https://api.example.org/api/v1`.
  *   Only `https://`, except plain `http://` to `localhost`, `127.0.0.1` and `10.0.2.2` (the emulator's host), each
  *   with or without a port; anything else (also `http://localhost.evil.example`) throws [IllegalArgumentException]
  *   when the object is made.

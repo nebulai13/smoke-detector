@@ -76,7 +76,7 @@ public interface Api {
 /**
  * Makes the API.
  *
- * @param baseUrl the API root, e.g. `https://smoke-detector.witch13.org/api/v1` (a trailing slash is ignored). A
+ * @param baseUrl the API root, e.g. `https://api.example.org/api/v1` (a trailing slash is ignored). A
  *   native app has no origin to default to, so it is required.
  *   Only `https://`, except plain `http://` to `localhost`, `127.0.0.1` and `10.0.2.2` (the emulator's host), each
  *   with or without a port; anything else (also `http://localhost.evil.example`) throws [IllegalArgumentException]

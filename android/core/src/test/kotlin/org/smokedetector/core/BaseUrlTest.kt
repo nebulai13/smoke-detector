@@ -18,8 +18,8 @@ class BaseUrlTest {
     @ParameterizedTest(name = "NFR-05 {0} is taken")
     @ValueSource(
         strings = [
-            "https://smoke-detector.witch13.org/api/v1",
-            "https://smoke-detector.witch13.org/api/v1/",
+            "https://api.example.org/api/v1",
+            "https://api.example.org/api/v1/",
             "http://localhost/api/v1",
             "http://localhost:8080/api/v1",
             "http://127.0.0.1/api/v1",
@@ -36,20 +36,20 @@ class BaseUrlTest {
     @ParameterizedTest(name = "NFR-05 {0} is refused")
     @ValueSource(
         strings = [
-            "http://smoke-detector.witch13.org/api/v1",
+            "http://api.example.org/api/v1",
             "http://localhost.evil.example/api/v1",
             "http://127.0.0.1.evil.example/api/v1",
             "http://10.0.2.2.evil.example/api/v1",
             "http://evil.example/localhost",
             "http://user@evil.example/api/v1",
             "http://10.0.2.3/api/v1",
-            "ftp://smoke-detector.witch13.org/api/v1",
-            "smoke-detector.witch13.org/api/v1",
+            "ftp://api.example.org/api/v1",
+            "api.example.org/api/v1",
             "",
         ],
     )
     fun `NFR-05 a base URL that is not https is refused when the object is made`(baseUrl: String) {
-        val valid = session("https://smoke-detector.witch13.org/api/v1")
+        val valid = session("https://api.example.org/api/v1")
 
         assertThrows(IllegalArgumentException::class.java) { session(baseUrl) }
         assertThrows(IllegalArgumentException::class.java) { createApi(baseUrl, valid) }
