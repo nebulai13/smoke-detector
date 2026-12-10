@@ -1,10 +1,10 @@
 # Smoke Detector — Android client
 
 Step 10 of the build plan (`docs/HLD.md` §10), first part: the core without screens (`docs/HLD.md` §6.4). **Built:**
-`:core` is implemented. Its suite has 158 test runs: 135 pass, and 23 fail on purpose, the tests of the second audit
-(see "Second audit" below) that the code does not meet yet. The Android parts (token storage, Room, WorkManager, screens) come next.
-**In progress:** the screens, slice 1 (the start and the account screens): the module `:screens` with its declarations
-and tests, the models not built yet (see "The screens" below).
+`:core` is implemented, with the rules of the second audit: all 158 of its test runs pass. **Built:** the screens of
+slice 1 (the start and the account screens) in `:screens`: all 90 of its test runs pass. **Built, untested:** the
+Android app in `:app` (Compose UI, Keystore token store, Room logbook; see "The app" below), which compiles and passes
+Lint; no test of the Android classes is written yet, and nothing has run on a device. No FCM and no WorkManager yet.
 
 ## Modules
 
@@ -12,7 +12,7 @@ and tests, the models not built yet (see "The screens" below).
 |---|---|
 | `:core` | Plain Kotlin/JVM, no Android classes: API access (`api/`), session and token storage interfaces (`session/`), logbook, its store and the auto sync (`logging/`), `Services.kt`. Tests in `core/src/test` (JUnit 5, MockWebServer, kotlinx-coroutines-test). |
 | `:screens` | Plain Kotlin/JVM on `:core`: what each screen does (screen models, their state, the texts as resource keys, navigation as a `Route`, the device storage of the screens as interfaces). Slice 1: declarations and tests only, see "The screens" below. |
-| `:app` | The Android app (Jetpack Compose, minSdk 26, application id `org.smokedetector.app`). For now one placeholder screen; `res/values{,-de}/strings.xml` are generated (`tools/gen_strings.py`). |
+| `:app` | The Android app (Jetpack Compose, minSdk 26, application id `org.smokedetector.app`): the screens of slice 1 over `:screens`, the device storage (Keystore, SharedPreferences, Room), the connectivity watch. `res/values{,-de}/strings.xml` are generated (`tools/gen_strings.py`). See "The app". |
 
 ```
 android/
@@ -26,12 +26,16 @@ android/
 │   ├── api/ApiTest.kt, session/SessionTest.kt, logging/LogbookTest.kt, logging/AutoSyncTest.kt, AccountGuardTest.kt
 ├── screens/src/main/kotlin/org/smokedetector/screens/
 │   ├── Text.kt, Route.kt, Account.kt, DeviceMemory.kt
-│   └── AppModel.kt, LoginModel.kt, RegisterModel.kt, ForgotPasswordModel.kt, OnboardingModel.kt, OfflineStartModel.kt
+│   └── AppModel.kt, LoginModel.kt, RegisterModel.kt, ForgotPasswordModel.kt, OnboardingModel.kt, OfflineStartModel.kt,
+│       Problems.kt (the words for a failure)
 ├── screens/src/test/kotlin/org/smokedetector/screens/
 │   ├── testing/    FakeServer.kt, Support.kt (copied from the core's), Screens.kt (the device and its fakes), Strings.kt
 │   └── StartTest, LoginTest, RegisterTest, ConsentsTest, ForgotPasswordTest, OnboardingTest, OfflineStartTest, ScreensStringsTest
 ├── tools/          gen_strings.py, native-strings.json (strings.xml from the web words)
-└── app/            MainActivity.kt, strings.xml (en, de)
+└── app/src/main/java/org/smokedetector/app/
+    ├── SmokeDetectorApp.kt (the process: services, AppModel, auto sync), MainActivity.kt, ConnectivityWatch.kt
+    ├── storage/    KeystoreTokenStore.kt, PrefsDeviceStorage.kt, RoomLogbookStore.kt
+    └── ui/         Theme.kt, Components.kt, Words.kt, ViewModels.kt, Screens.kt
 ```
 
 ## Toolchain (what builds on the development machine)
@@ -190,9 +194,9 @@ cannot fire early.
 
 ## The screens (step 10, slice 1: the start and the account screens)
 
-**State:** declarations and tests written, the screen models are not built yet. `./gradlew :screens:test` runs 90
-tests: the 13 checks of the string resources pass, the 77 tests of the screen models fail with `NotImplementedError`
-("not built yet"). Whoever builds the models makes these tests pass without changing them.
+**State:** built. `./gradlew :screens:test` runs 90 tests (the 13 checks of the string resources and the 77 tests of the
+screen models), and all pass. How the models are built and the decisions the tests do not pin down: "State of the
+screens" below.
 
 ### Design
 
@@ -215,7 +219,7 @@ tests: the 13 checks of the string resources pass, the 77 tests of the screen mo
   per account at a logout). The tests use ones in memory.
 - **The Compose UI in `:app` stays thin:** Android `ViewModel` wrappers own a model each (on `viewModelScope`), the
   composables collect the state and call the actions. Applying the account's language (per-app locale), focus,
-  TalkBack announcements and the keyboard types are the UI's (list below). Not written yet.
+  TalkBack announcements and the keyboard types are the UI's (list below). Written, see "The app".
 - **The words are the web's.** `tools/gen_strings.py` writes `app/src/main/res/values{,-de}/strings.xml` from
   `web/src/i18n/en.ts` and `de.ts` for every key of `Text.kt` (`{{x}}` becomes `%1$s` or `%1$d`, `_one`/`_other`
   become `<plurals>`), and takes the few words only the app has from `tools/native-strings.json`. Run it after a change
@@ -313,6 +317,72 @@ Adapted (same meaning, the native counterpart checked):
 - The system back button: from the registration and from "forgot password" back to the login, from the login out of
   the app; never back into a screen of a signed-out account.
 
+## The app (`:app`)
+
+**State:** built; compiles (`:app:assembleDebug`) and passes Lint (`:app:lintDebug`, 0 errors). No test of the Android
+classes yet (the test author writes them in a later step); nothing has run on a device or an emulator.
+
+The Compose side is thin: one Android `ViewModel` per screen model (on `viewModelScope`), a root that shows the screen
+of `AppModel.route` and nothing else, and the system back button asks `AppModel.back()` (the app closes when it answers
+`false`; this turns the predictive-back animation off). The ViewModels of the screen shown live in a store of their own
+that is emptied when another screen is shown, so a login opened again after a logout starts empty (no old password in
+memory); a rotation keeps them. The `Application` holds the one `Services`, the one `AppModel` (started once) and the
+device storage, on a scope that lives as long as the process (`SupervisorJob` + `Dispatchers.Default`).
+
+- **Words:** every text comes from `strings.xml` through the keys of `Text.kt` (`ui/Words.kt` maps each key to its
+  resource with a `when` the compiler checks; plurals too). Signed in, the app speaks the account's language
+  (`AppModel.language`) through a configuration of its own for the composition: no appcompat, no restart, every Android
+  version; the app bundle is not split by language (otherwise a German account on an English phone could miss its
+  words). System dialogs and the keyboard keep the phone's language.
+- **Colours:** `docs/BRAND.md`, light and dark, used as the web uses them: filled buttons and links `--air-deep` in
+  light mode (white on `--air` is only 3.3:1), a problem marked neutral grey, never red.
+- **Accessibility:** each screen's title is a heading and its pane title; fields carry their label, hint and error;
+  alerts and status lines are live regions; choices are radio groups and the consents are checkbox rows (the whole row
+  ticks); buttons are at least 48 dp; password fields are hidden, with the password keyboard and autofill hints
+  (`ContentType`: e-mail and username, password, new password).
+- **Storage, and why:**
+  - The refresh token: AES-256-GCM under a key in the Android Keystore (the Keystore chooses the IV), the IV and the
+    ciphertext in one small file in `noBackupFilesDir`, written all or nothing (`AtomicFile`). EncryptedSharedPreferences
+    is deprecated, and DataStore is not needed for one value that is always replaced whole. A failure of the Keystore or
+    of the file is an `IOException` without the device's message, so the core says "cannot tell". A token whose key is
+    gone (Keystore reset, phone restored from an image) can never be read again: the file is removed and the app starts
+    signed out.
+  - The note of an owed logout, the account last signed in and the per-account data: SharedPreferences on
+    `Dispatchers.IO`, with `commit()` so that a failed write is an error (Lint's `UseKtx` warning is left for that
+    reason).
+  - The logbook: Room, one database per account (`logbookStoreName(userId)`; the id is checked to look like an id before
+    it names a file). A transaction is all or nothing (`withTransaction`) and one at a time per store (a `Mutex`, so the
+    reads are in it too); the last seq and the epoch are in a table of their own that `clear` never empties, and `clear`
+    raises the epoch in the same transaction; one store and one sync lock per account and process (`RoomLogbooks`).
+    Schema version 1, no migrations yet.
+  - No backup and no device transfer of any of it: `allowBackup="false"`, `fullBackupContent="false"`, and data
+    extraction rules that exclude everything. A new phone means logging in again; logs not sent yet stay on the old one.
+- **Network:** https only, `usesCleartextTraffic` off. A debug build may talk plain http to 10.0.2.2, localhost and
+  127.0.0.1 (a debug-only network security config; `-Psmokedetector.apiBaseUrl=http://10.0.2.2:8080/api/v1`). "The
+  connection is back" is the default network becoming validated after it was not (a captive portal does not count).
+- **Sync:** `startAutoSync` runs while the home screen is shown with a loaded account: at once, when the connection is
+  back and when the app comes to the front (`ProcessLifecycleOwner`); it stops on every change of route or account.
+- **Libraries added** (versions in `gradle/libs.versions.toml`): Room 2.8.5 with KSP 2.3.15 (the logbook), lifecycle
+  2.10.0 (`viewmodel-compose`, `runtime-compose`, `process`). No DataStore, no appcompat, no security-crypto.
+- **Lint warnings left (5):** `UseKtx` (see above), `MissingApplicationIcon` (no icon yet), `OldTargetApi` and
+  `GradleDependency` (compileSdk 37 is not installed here), `PluralsCandidate` on the generated
+  `login_lockedForEverybody` (making it a plural needs `Text.kt` and `gen_strings.py`).
+- **Not yet:** WorkManager (nothing is sent while the app is closed), FCM, the dashboard (the home screen is a
+  placeholder with "Log out"), an app icon, a show/hide toggle for passwords and a spoken label for the "+1" button (no
+  string keys for them yet).
+
+### What I expect to misbehave on a device (unverified)
+
+- The Keystore: after a key loss, and on devices whose Keystore fails now and then (some older Samsungs): "cannot tell"
+  at the start.
+- Autofill with a password manager (it varies by maker and Android version); TalkBack's reading of headings, errors,
+  live regions, radio and checkbox rows.
+- Networks that are never validated (some company Wi-Fi): "the connection is back" may come late or never, and the
+  offline start then needs "Try again".
+- The first start: "came to the front" fires too, so one extra sync.
+- Dates and numbers formatted outside Compose stay in the phone's language; edge-to-edge and the keyboard padding on
+  Android 15 and later; a rotation while a request is busy.
+
 ## State of the core
 
 What is built, and the decisions the tests do not pin down:
@@ -324,9 +394,20 @@ What is built, and the decisions the tests do not pin down:
 - **No silent repeat:** OkHttp's `retryOnConnectionFailure` stays **on**, because switched off it also stops OkHttp
   from trying the next address of a host whose connection cannot be made, and after one lost answer OkHttp marks the
   address that worked as failed (found by the lost-refresh tests: the retry went to `::1` and was refused). Instead a
-  network interceptor (`SendOnce`) fails any second attempt of a request that already went out on a connection, with a
-  `ProtocolException`, the one failure OkHttp never repeats. What OkHttp still repeats once: a 408 and a 503 with
-  `Retry-After: 0`, where the server's own answer says it did not act on the first.
+  network interceptor (`SendOnce`) decides, and its KDoc lists exactly what goes out twice:
+  - **Sent again:** an attempt whose connection could not be made (the interceptor is not even reached); an attempt on
+    a pooled HTTP/1 connection the server had closed while it sat idle, found before the request is written by a read
+    with a limit of 1 ms that sees the end of the stream (OkHttp's own check looks at the socket only after 10 s of
+    idleness); on HTTP/2, an attempt OkHttp reports as never started on the server (`ConnectionShutdownException`,
+    `REFUSED_STREAM`); and once after a 408 or a 503 with `Retry-After: 0`, where the server's answer says it did not
+    act on the first.
+  - **Never sent again:** anything else that failed after it went out on a connection, also on a pooled connection the
+    server closes only after it read the request (MockWebServer's `DISCONNECT_AFTER_REQUEST`), and an answer that broke
+    off. The second attempt fails with a `ProtocolException`, the one failure OkHttp never repeats.
+- **Base URL:** `https://`, or plain `http://` to `localhost`, `127.0.0.1` or `10.0.2.2` with or without a port, without
+  a user in the URL; checked when the session, the API or the services are made.
+- **Answers over 1 MiB** (`MAX_ANSWER_BYTES`) are not read: at most that much plus one byte is read before the call
+  fails as `unexpected_response`.
 - **Session** (`session/HttpSession.kt`): the state in memory is guarded by a monitor (the getters are not `suspend`,
   a logout forgets the token before anything is awaited); the token store and the flags are written only under one
   `Mutex`, each write after checking that its session still counts (the generation, or the ticket of a login: of two
@@ -334,22 +415,42 @@ What is built, and the decisions the tests do not pin down:
   runs in a scope of the session (`SupervisorJob` + `Dispatchers.IO`), not in its caller: once sent, its rotated token
   must be stored even when the caller is gone. A logout is noted as owed **before** it is sent, so an app killed in the
   middle still delivers it; when the note cannot be written and the logout was not delivered, the refresh token is
-  removed instead. A login answer that arrives too late signs nobody in. (Changed by the second audit: its caller now
-gets a `CancellationException`, as on iOS; the code does not do that yet.)
+  removed instead (also when its token cannot even be read). A login answer that arrives too late signs nobody in, and
+  its caller gets a `CancellationException`, as on iOS. Over an owed logout, a login clears the note **before** it
+  writes its token (a note that cannot be cleared makes the login fail; a token that cannot be written sets the note
+  again). At the start, the owed logout reads its token and checks the generation in one step under the storage lock,
+  so a login adopted in between is left alone. A listener that throws is logged by its class name and breaks nothing.
+  `writeHeldToken()` writes a rotated token the store could not take; every API request calls it first.
 - **Logbook** (`logging/StoreLogbook.kt`): `LogbookStore` got a `syncLock` (a `Mutex`): two logbooks over one store
   object take turns on it, so the app must keep one store object per user and process. A sync runs in a scope of the
   logbook, shared by overlapping callers. `InMemoryLogbookStore` works on a copy per transaction, so a transaction that
-  throws changes nothing (as Room's would); its seq never goes back, also not after `clear`.
+  throws changes nothing (as Room's would); its seq never goes back, also not after `clear`. The store keeps an epoch
+  that `clear` raises: a sync reads it with its batch and writes the answer back only while the epoch is unchanged, so
+  a `clear` through another logbook keeps that answer out. A refusal of an item removed or corrected while its batch was
+  in the air is not kept (the user deleted it or sees the new version).
 - **Auto sync**: one job, a child of the given scope; the collectors subscribe before `startAutoSync` returns; each sync
   is a child of the collector that started it.
-- **Two tests that cannot pass as written:** `AutoSyncTest` *NFR-03 syncs when it starts, when the connection comes
-  back and when the app comes to the front* and *NFR-03 a sync that fails is reported and does not stop the next one*.
-  They start the auto sync in `runTest`'s `backgroundScope` and then wait with `advanceUntilIdle()`, which in
-  kotlinx-coroutines-test 1.11 stops as soon as no *foreground* task is queued: a sync that a trigger starts is
-  background work and never runs (the first sync is counted only because the helper calls `runCurrent()`). Passing them
-  would need the auto sync to run on `Dispatchers.Unconfined` instead of the dispatcher of its scope, which would call
-  `onError` on whatever thread finished the sync. Proposed fix in the tests: `runCurrent()` after each emit (or start
-  in a foreground child scope of the test).
+- **The auto sync tests** were rewritten by their author (they run what is due after each trigger) and pass.
+
+## State of the screens
+
+- **One `Problems.kt`** ports the web's `problems.ts`: the words for a failure by status, type and field code, never the
+  server's text. Anything that is not a failure of a request (the device storage) is "something unexpected".
+- **`AppModel`:** its state (route, account, language, offline start, the back stack) changes under a plain monitor,
+  because the session calls its listener synchronously; the start, the retries and the load of the account after a
+  login take turns on a `Mutex`. The session generation the last of them dealt with is remembered, so the listener's
+  load after a login runs, and the one the start's own restore sets off finds nothing to do. A session that ends while
+  a screen of an account is shown leads to the login at once (in the listener); on the guest screens it changes nothing
+  (so the back stack of login, registration and "forgot password" survives). The back stack holds the guest screens
+  only; opening a screen that is in the stack already goes back to it.
+- **Retrying:** a session already signed in is not restored again (after `GET /me` failed, "Try again" only loads the
+  account). From the offline start, any failure other than no connection is "cannot start".
+- **Actions:** each model sets a flag before it launches the work, so a second tap while the answer is on its way sends
+  nothing. A login whose answer is dropped (the core's `CancellationException`) is taken as "nothing happened" unless the
+  screen's scope itself was cancelled.
+- **Unsure, decided here:** addresses and display names are sent trimmed, passwords as typed; a consent version the
+  server does not name at all counts as "outdated"; "offer the confirmation link" stays on for the rest of the visit
+  once a login was refused; after the registration's 202 the address shown is the trimmed one.
 
 ## What to check on a real device
 
@@ -357,22 +458,24 @@ The JVM tests cannot see these; check them on a phone (an emulator is not enough
 the Android parts are built:
 
 - The refresh token survives a restart of the app and of the phone, and is gone after logout, after the account was
-  deleted, and after "clear storage" of the app. It is not in a backup (`allowBackup="false"`) and not readable without
-  root (EncryptedSharedPreferences or DataStore with Tink, keys in the Android Keystore).
+  deleted, and after "clear storage" of the app. It is not in a backup or a device transfer (`allowBackup="false"`, data
+  extraction rules) and not readable without root (AES-GCM under a key in the Android Keystore,
+  `noBackupFilesDir/refresh-token`).
 - A locked or reset Keystore (screen lock removed, phone restored) makes the token store fail: the app must say "cannot
   tell" and offer a new login, never lose logs.
 - Flight mode while logging, then back online: the outbox goes out once, nothing twice (check the day count on the
-  server), also when the app was killed in between and the sync ran in WorkManager.
+  server), also when the app was killed in between (WorkManager is not built yet: the outbox goes out at the next visit
+  of the home screen).
 - A refresh while the connection drops (lift, train): the user stays signed in afterwards.
 - A captive portal Wi-Fi (hotel, train): logging works offline, a logout there stays owed and is delivered later.
 - Logcat shows no token, no refresh token and no password at any log level (`adb logcat | grep -i -E 'token|password'`).
 - Two accounts on one phone, one after the other: the second never sees or sends the first one's pending logs.
 
-## Second audit (tests written, code not changed yet)
+## Second audit (built)
 
 Two audits of the built core (Sonnet and Copilot) found behaviour that is wrong or untested. The tests are in
-`SessionSecondAuditTest.kt`, `BaseUrlTest.kt`, and at the end of `ApiTest.kt` and `LogbookTest.kt`; they fail until
-the code is changed (23 runs). In short:
+`SessionSecondAuditTest.kt`, `BaseUrlTest.kt`, and at the end of `ApiTest.kt` and `LogbookTest.kt` (23 runs); the code
+now meets them (see "State of the core" for how). In short:
 
 - At the start, a login adopted between the check of an owed logout and the reading of its token is left alone: its
   token never goes to `/auth/logout`.

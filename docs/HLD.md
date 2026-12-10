@@ -3038,34 +3038,35 @@ light and of dark mode, one per colour scheme.
   gets the new version at its next navigation or reload).
 - Artwork for the icons (see above), and an `apple-touch-icon`.
 
-### 6.4 Android client: the core (first part of step 10)
+### 6.4 Android client: the core, the screens of slice 1, the app (step 10)
 
-**Built** (the core; the Android parts come next). The first part of step 10 is the same as for the web (§6.1): the
-core without screens, test first. 128 of the 130 test runs pass; two tests of the auto sync cannot pass as written
-(they wait with `advanceUntilIdle()` for work in `runTest`'s `backgroundScope`, which it does not run) and go back to
-their owner. How to build and test, the versions, which web tests were ported, changed or dropped, and the decisions of
-the implementation (transport, locks, scopes): `android/README.md`.
+**Built.** The core (`:core`, all 158 test runs pass, with the rules of the second audit), the screens of slice 1 (the
+start and the account screens, `:screens`, all 90 test runs pass) and the Android app over them (`:app`: compiles and
+passes Lint; no tests of its own yet, never run on a device). How to build and test, the versions, which web tests were
+ported, changed or dropped, and the decisions of the implementation (transport, locks, scopes, storage):
+`android/README.md`.
 
-The Gradle project `android/` has two modules:
+The Gradle project `android/` has three modules:
 
 | Module | What it is |
 |---|---|
 | `:core` | Plain Kotlin on the JVM, no Android classes, so its tests run in seconds: the API access, the session, the logbook with its outbox, the auto sync, and `createServices` (session, API, the API of one account). OkHttp, kotlinx.serialization, coroutines. Tested with JUnit 5 against a fake server (MockWebServer) that answers as `api/openapi.yaml` says |
-| `:app` | The Android app (Compose, minSdk 26, `org.smokedetector.app`). For now one empty screen. Room, WorkManager, the token storage and FCM come here later |
+| `:screens` | Plain Kotlin on the JVM over `:core`: one screen model per screen (an immutable state in a `StateFlow`, actions that return their `Job`), texts as resource keys (`Text`), navigation as a value (`Route`), the device storage of the screens as interfaces. Tested on the JVM against the same fake server |
+| `:app` | The Android app (Compose, minSdk 26, `org.smokedetector.app`): thin Compose screens over the screen models, the device storage (Keystore, SharedPreferences, Room), the connectivity watch. WorkManager and FCM come later |
 
 The core follows the web core (§6.1) rule for rule. Where a native app differs:
 
 - **The refresh token is no cookie.** The app logs in with `refreshIn: body`, gets the refresh token in the answer and
   sends it in the body of `/auth/refresh` and `/auth/logout` (`RefreshTokenRequest`), as the contract says for native
-  apps. It is kept behind an interface `TokenStore` (on Android: EncryptedSharedPreferences or DataStore with Tink,
-  NFR-06). It is written after every login, confirmation and refresh (a refresh always replaces it), and removed after a
+  apps. It is kept behind an interface `TokenStore` (on Android: AES-GCM under an Android Keystore key, see "The app"
+  below; NFR-06). It is written after every login, confirmation and refresh (a refresh always replaces it), and removed after a
   logout the server took, after `end()` and after a refused renewal. It is never logged. Without a stored refresh token
   the app starts signed out and asks nothing. The access token stays in memory only.
 - **A logout that is owed keeps the refresh token.** The logout has to present it, so it stays stored until the server
   took the logout, and is used for nothing else in between. The note itself is in an interface `DeviceFlags` (the
   web's `localStorage` flag).
 - **The logbook store is an interface** (`LogbookStore`) instead of IndexedDB: one in memory for the tests, Room in
-  `:app` later. One store per user (`logbookStoreName(userId)`). Two logbooks over the same store (the app in front and
+  `:app`. One store per user (`logbookStoreName(userId)`). Two logbooks over the same store (the app in front and
   a background worker) take turns when they sync, as the web's tabs do.
 - **Log ids are UUIDv7**, made on the device (the web uses v4).
 - **The auto sync** gets its moments from the app (connection back, app in front) as two flows; WorkManager's periodic
@@ -3088,14 +3089,14 @@ the end of `LogbookTest.kt`):
   never throw.
 - **Late answers are dropped:** a login answer after a logout, `end` or a newer login signs nobody in, and its caller
   gets a `CancellationException` (as on iOS, so that a screen does not carry on as if signed in).
-- **Second audit (tests written, code to follow):** an owed logout delivered at the start never presents the token of a
+- **Second audit (built):** an owed logout delivered at the start never presents the token of a
   login adopted in between; a login over an owed logout clears the note before it writes its token, and fails when the
   note cannot be cleared; a listener that throws breaks nothing; https only, except plain http to `localhost`,
   `127.0.0.1` and `10.0.2.2`; a logout that can neither read the token nor note itself removes the token; a rotated token
   the store could not take is written before the next API request; a logbook store keeps an epoch that `clear` raises,
   so a sync of another logbook writes nothing into a cleared store; a rejection of an item removed or corrected
-  meanwhile is not kept; an answer over 1 MiB is `unexpected_response`; a request that failed on a stale pooled
-  connection goes out on a fresh one.
+  meanwhile is not kept; an answer over 1 MiB is `unexpected_response` (at most 1 MiB and one byte is read); a request
+  that failed on a stale pooled connection goes out on a fresh one.
 - **Owed logout:** sent with the token it was owed for; only 204 delivers it; 400 and 422 give it up; anything else keeps
   it owed. Only 401 `invalid_refresh_token` removes the stored token after a refresh.
 - **The session answer is checked** against the contract (`Bearer`, `expiresIn` at least 1, tokens not empty).
@@ -3106,16 +3107,58 @@ the end of `LogbookTest.kt`):
 - Nothing prints a token or a password, including `toString()` of the request types.
 
 How the transport keeps "no silent repeat" without losing the fallback to another address of the host: OkHttp's
-`retryOnConnectionFailure` stays on, and a network interceptor fails any second attempt of a request that already went
-out on a connection (OkHttp still repeats once after a 408 or a 503 with `Retry-After: 0`, where the server says it did
-not act). A logout is noted as owed before it is sent. `LogbookStore` has a `syncLock`: one store object per user and
-process.
+`retryOnConnectionFailure` stays on, and a network interceptor decides what may go out twice. Sent again: an attempt
+whose connection could not be made; an attempt on a pooled HTTP/1 connection that a read of 1 ms finds closed by the
+server before anything is written (OkHttp's own check looks only after 10 s of idleness); on HTTP/2, an attempt OkHttp
+reports as never started on the server (connection shut down, `REFUSED_STREAM`); once after a 408 or a 503 with
+`Retry-After: 0`. Never sent again: anything else that failed after it went out on a connection, also on a connection
+the server closes after it read the request. A logout is noted as owed before it is sent. `LogbookStore` has a
+`syncLock` and an epoch: one store object per user and process.
 
-Not verified yet, because it needs a device (`android/README.md` "What to check on a real device"): the token store
-on the Keystore (survives restarts, gone after logout and "clear storage", fails as "cannot tell" when the Keystore is
-reset), the outbox through flight mode, process death and WorkManager, a refresh while the connection drops, a captive
-portal, Logcat free of tokens, and two accounts one after the other on one phone. OkHttp on Android (as opposed to the
-JVM of the tests) and the fallback from IPv6 to IPv4 on a real network are unverified as well.
+**The screens (`:screens`, slice 1).** The web's shell and account gate are one model, `AppModel` (one per process):
+it restores the session, loads `GET /me`, leads to the login, the onboarding or the home screen, follows the session's
+listener, holds the account and its language, offers the offline start, keeps the back stack of the guest screens and
+the guards of the web's routes, and logs out (the web's `logOutHere`). Its state changes under a monitor (the session
+calls its listener synchronously); the start, the retries and the load of the account after a login take turns on a
+`Mutex`, and the session generation the last of them dealt with is remembered so that nothing loads twice. The login,
+registration, "forgot password", onboarding and offline-start models follow the web screens (`problems.ts` is
+`Problems.kt`: the words by status, type and field code, never the server's text). Where the app does what the web does
+not (decided for slice 1): consent texts out of date say "update the app"; mail links open the web page; the account's
+language only while an account is loaded, the device's otherwise.
+
+**The app (`:app`).** Compose over the screen models: one Android `ViewModel` per screen model (their store is emptied
+when another screen is shown, so no old password stays in memory), the root shows the screen of `AppModel.route`, the
+back button asks `AppModel.back()`. One `Services` and one `AppModel` per process, in the `Application`. Texts are
+resolved from `strings.xml` by key (a `when` the compiler checks); the account's language is applied with a
+configuration of the composition (no appcompat, the bundle not split by language). Colours of `docs/BRAND.md` as the web
+uses them (actions on `--air-deep` in light mode for contrast; problems neutral, never red). TalkBack: headings and pane
+titles, fields with label, hint and error, live regions, radio groups, checkbox rows; password fields hidden with
+autofill hints.
+
+Storage on the device, and why:
+
+- **Refresh token:** AES-256-GCM under a key in the Android Keystore, the IV and the ciphertext in one file in
+  `noBackupFilesDir`, written all or nothing. EncryptedSharedPreferences is deprecated; DataStore is not needed for one
+  value that is always replaced whole. A Keystore or file failure is "cannot tell" for the core (thrown without the
+  device's message); a token whose key is gone (Keystore reset) is removed, and the user logs in again.
+- **Owed logout, last account, per-account data:** SharedPreferences with `commit()`, so that a failed write is an error.
+- **Logbook:** Room, one database per account (`logbookStoreName`). The `LogbookStore` guarantees hold: a transaction all
+  or nothing and one at a time per store, the seq and the epoch in a table `clear` never empties, one store and one sync
+  lock per account and process.
+- **No backup and no device transfer** of any of it (`allowBackup="false"`, data extraction rules): a refresh token must
+  never reach another device, and a restored logbook could send logs twice or under another account.
+- **https only;** plain http to 10.0.2.2, localhost and 127.0.0.1 in debug builds only (a debug network security config).
+
+Sync: `startAutoSync` while the home screen is shown with a loaded account, triggered by the default network becoming
+validated (a captive portal does not count) and by the app coming to the front. **Not built yet:** WorkManager (nothing
+is sent while the app is closed), FCM, the dashboard (slice 2), an app icon.
+
+**What only a device can show** (`android/README.md` "What to check on a real device" and the lists of the screens and
+of the app): the token store on the Keystore (restarts, "clear storage", a reset Keystore, devices whose Keystore fails
+now and then); Room under process death; the outbox through flight mode; a refresh while the connection drops; captive
+portals and networks that are never validated; autofill with a password manager; TalkBack, focus and font scaling; the
+switch of language with the account; edge-to-edge and the keyboard on Android 15 and later; Logcat free of tokens; two
+accounts one after the other on one phone; OkHttp on Android and the fallback from IPv6 to IPv4 on a real network.
 
 ---
 
