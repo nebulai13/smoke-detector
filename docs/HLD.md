@@ -1910,7 +1910,7 @@ TypeScript in `web/src/core/`, no React in it:
 | Module | What it does |
 |---|---|
 | `api/api.ts` | Calls typed from the contract (`web/src/api/schema.d.ts`, generated; a check fails when it is out of date). Answers with the data of a success and throws for everything else: `ApiProblem` (the problem document of the server) or `NetworkError` (no answer). On `401 unauthorized` it renews the access token once and sends the request again |
-| `session/session.ts` | The access token, in a variable and nowhere else. Login asks for the refresh token as an `HttpOnly` cookie. At the start of the app the session is restored from that cookie. Refreshes that overlap are one request |
+| `session/session.ts` | The access token, in a variable and nowhere else. Login asks for the refresh token as an `HttpOnly` cookie. At the start of the app the session is restored from that cookie. Refreshes that overlap are one refresh; one whose connection failed is asked again at once, three tries in all within 8 seconds (below) |
 | `logging/logbook.ts` | The outbox in IndexedDB: a log is stored on the device first, with an id made on the device, and sent later in batches of at most 200. Accepted items leave the outbox. Refused items leave it too and are kept with their reason for the user to see (FR-LOG-07). Without a connection everything stays and goes out unchanged later |
 | `logging/autosync.ts` | Sends the outbox when the app starts, when the connection comes back and when the app comes to the front |
 
@@ -1932,6 +1932,21 @@ TypeScript in `web/src/core/`, no React in it:
   `signedOut`, and nothing is sent (§6.2 "Deleting the account").
 - Every request has a time limit (30 seconds). One that hangs counts as "no connection", so a sync can
   never hold its lock for ever.
+- **A refresh whose connection failed** (changed on 2026-12-10). The server replaces the refresh token when it
+  answers, so an answer lost on the way leaves the device with the old one. The contract (`/auth/refresh`) gives a
+  replaced token ten seconds: asked again within them, the server gives the same new token; asked later, the old
+  token ends the whole login. So a refresh whose connection failed (fetch rejected: `NetworkError` with `timedOut`
+  false) is asked again at once, three tries in all, but only while less than 8 seconds
+  (`REFRESH_RETRY_WINDOW_MS`) have passed since its first try was sent, inside the same single-flight refresh and
+  for `restore()` as well. Every try has the normal time limit of 30 seconds. A try that ran into that limit is not
+  asked again: a slow answer is not a lost one, and a try after it would come too late. An answer of any kind (a
+  session, a refusal, a 5xx) is not asked again either. A login, logout or `end()` between the tries ends them and
+  nothing is adopted (the generation rule). A logout that is owed wins: before anything is asked, between the tries,
+  and before a new token is adopted, also one that another tab noted while this tab was still starting (nobody
+  signed in yet: forgetting the session then also ends the refresh on its way). The first version, built on
+  2026-12-10, gave each try a short limit of 2.5 seconds; an audit the same day found that harmful (on a network
+  that answers after 3 to 4 seconds every try gave up, each had still replaced the token on the server, and the
+  login was lost ten seconds later), and it was changed to this rule.
 - A request that comes back unauthorized after the user logged out never renews the token.
 - **Every user has a logbook of their own** on the device (the database is named after the user id). What
   one user has not sent yet is never sent with another user's token, also on a shared computer: the API a
@@ -2067,7 +2082,10 @@ whole number from 1 to 80); its hint asks for an honest number and says that it 
 below the number of today), and a target typed before choosing to quit is not sent (`quit` sends 0). The pace is
 Gentle, Normal (default) or Fast; the product one of the eight of the contract (cigarette by default). The form
 checks all of this before anything is sent, and the server's codes for `startingBaseline` and `target` are said at
-the fields. `lastSessionBefore` is not asked yet.
+the fields. Before "Start" a note (`role="note"`) says that Smoke Detector is not a medical product and gives no
+medical advice, and to ask a doctor about health or stopping (SRS LEG-04). `lastSessionBefore` is not asked yet. The goal, target, pace and product fields are one part
+(`screens/plan/PlanFields.tsx`) that the settings use as well ("Your plan" below), and the checks are in
+`app/plan.ts` for both.
 
 **The dashboard: counting** (FR-LOG-01, -02, -05, -06). The big "+1" logs one of the product this account used
 last on this device (kept in `localStorage` under a key with the account id; the plan's product until then);
@@ -2075,7 +2093,11 @@ last on this device (kept in `localStorage` under a key with the account id; the
 of the server's day), then syncs. When a sync has emptied the outbox, the logs written before it are in the
 server's count, and the day its answer brings is shown. A sync that refused logs, or brought nothing about today,
 or found the outbox emptied by another visit of the app, makes the dashboard be asked again. An answer of the
-dashboard does not replace a day that a newer answer (of a sync or a check-in) brought meanwhile. "Try again" after
+dashboard does not replace a day that a newer answer (of a sync or a check-in) brought meanwhile, nor the answer of
+a dashboard asked after it. Only the dashboard says which day is the server's today: a day of a sync or a check-in
+is shown only when its date is that one (logs made before midnight and sent after it are answered with yesterday's
+day), and before the first answer of the dashboard the days of a sync are not shown at all (changed on 2026-12-10;
+before, the last day of the sync's answer was taken as today). "Try again" after
 a dashboard that could not be loaded sends what waits first, then asks for the dashboard. "N logs waiting to be
 sent" (a polite live region, not an alert) is said once a sync could not send them. "Undo" takes back the last log
 of this visit (`logbook.remove`, then a sync); a log that a sync already tried to send gets a deletion queued (§6.1).
@@ -2404,8 +2426,8 @@ account's time zone (`me.timeZone`) and language, never the device's.
 **Not built yet** (slice 4b): a celebration of a new badge on other screens (the dashboard, the feed) or as a
 notification; sound and haptics (FR-GAME-06 names them; the web client stays silent); badge images; a memory of the shown badges shared between devices (each device celebrates a badge once).
 
-**The settings screen** (FR-ACC-07, FR-ACC-09, FR-GAME-09, FR-SOC-01, FR-NOTIF-03; slice 5a). `/settings`,
-"Settings" ("Einstellungen") last on the page "More" (§6.2 "The main menu"). Six regions, each saved by itself with its own button and
+**The settings screen** (FR-ACC-07, FR-ACC-09, FR-GAME-09, FR-PLAN-01, FR-PLAN-03, FR-SOC-01, FR-NOTIF-03; slice 5a). `/settings`,
+"Settings" ("Einstellungen") last on the page "More" (§6.2 "The main menu"). Seven regions, each saved by itself with its own button and
 its own lane (one request at a time), each saying what the server answered: nothing is shown as saved that the
 server did not take. A button that is disabled while its request is on its way gets the focus back after a success;
 after a problem the alert or the field takes it (NFR-09).
@@ -2422,6 +2444,20 @@ after a problem the alert or the field takes it (NFR-09).
   takes the focus, as on the register screen. After a success the form shows the account the server answered with
   ("Profile saved."), and the account goes to the whole app through `setMe`: a changed language switches the app
   only then, after the server took it. After a failure the choice stays, and the next "Save profile" sends it again.
+- *Your plan* (`PlanSection.tsx`; FR-PLAN-01, FR-PLAN-03; contract `PUT /me/plan`). Shown when the account has a
+  plan (always, after the onboarding). The goal, the target (only for "Smoke less"), the pace and the product can be
+  changed, with the same fields and checks as in the onboarding (`screens/plan/PlanFields.tsx`, `app/plan.ts`); the
+  form starts from the account's plan. The baseline cannot be changed: it follows the weekly update, so it is
+  shown, not asked ("Your baseline now: 7.4 a day. It follows what you log, week by week."), with "Your limit today:
+  <n>." and, while a change is not in force yet, the day it counts from (`plan.pendingFrom`). "Save the plan" sends
+  `PUT /me/plan` without `startingBaseline`, and with `lastSessionBefore` repeated as the plan has it: the contract
+  takes it away when a later call leaves it out. A target that is not below the current baseline is said at the
+  field before anything is sent, but only when the goal or the target changes (the contract checks it only then; a
+  baseline that fell below a kept target does not stop a change of the pace or the product). A plan sent as it is
+  sends nothing ("Nothing was changed."). A refused target is said at the field; any other failure in an alert, and
+  the form keeps the choice. After a success the form shows the plan the server answered with ("Plan saved. Nothing
+  you reached is reset."), and the account goes to the whole app through `setMe`, so the dashboard asks for and
+  shows the new limit.
 - *What friends see* (`PrivacySection.tsx`; FR-GAME-09, FR-SOC-01). Loaded with `GET /me/settings`. A radiogroup
   "Your health milestones" with "From two weeks on", "None" and "All" (`from_two_weeks`, `private`, `all`), each with
   a sentence of what friends see with it, and a checkbox "Show my achievements in my friends' feed" with what "off"
@@ -2784,7 +2820,8 @@ starts; the progress screen did not say when a badge comes; `index.html` had no 
   `docker-compose.yml`; changed on 2026-12-09). A new version of the texts needs both places changed.
 
 **Not built yet** (slice 2): back-dating a log, a list of today's logs to delete older ones (only the last log of
-the visit can be undone), `lastSessionBefore` in the onboarding, and changing the plan.
+the visit can be undone), and `lastSessionBefore` in the onboarding (changing the plan is in the settings: "Your
+plan" above; `lastSessionBefore` cannot be set or changed there either, only kept).
 
 Confirming the address answers with a session, like a login. The core's `Session` has a method for it
 (`verifyEmail`), which adopts the answer the way `logIn` does. A refresh after the confirmation would not
@@ -2795,7 +2832,7 @@ do: a logout still owed to the server would end the new session.
 | Folder | What |
 |---|---|
 | `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main menu (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), of the duels screen (`useDuels.ts`) and of the feed screen (`useFeed.ts`) and of the progress screen (`useProgress.ts`) and of the settings screen (`useSettings.ts`), a region's own load (`useLoaded.ts`), the badges and milestones this version knows (`achievements.ts`), the badges shown on this device (`shownBadges.ts`), what is forgotten of an account at logout (`deviceMemory.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
-| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/`, of the feed screen in `screens/feed/`, of the progress screen in `screens/progress/`, of the settings screen in `screens/settings/` |
+| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/`, of the feed screen in `screens/feed/`, of the progress screen in `screens/progress/`, of the settings screen in `screens/settings/`, the fields of the plan shared by the onboarding and the settings in `screens/plan/` |
 | `ui/` | Small shared pieces: page frame, text field, checkbox, radios and select, button, alert and status notices, the modal question, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
 | `i18n/` | The words in German and English (`de.ts`, `en.ts`), with the same keys (the compiler checks), i18next |
 

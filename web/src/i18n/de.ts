@@ -106,6 +106,8 @@ export const de: Messages = {
     normal: 'Normal',
     fast: 'Schnell',
     product: 'Was rauchst du meistens?',
+    disclaimer:
+      'Smoke Detector ist kein Medizinprodukt und gibt keinen medizinischen Rat. Wenn du Fragen zu deiner Gesundheit oder zum Aufhören hast, sprich mit einer Ärztin oder einem Arzt.',
     submit: 'Los geht’s',
   },
   dashboard: {
@@ -566,6 +568,15 @@ export const de: Messages = {
       emailHint: 'Sie lässt sich hier nicht ändern.',
       save: 'Profil speichern',
       saved: 'Profil gespeichert.',
+      unchanged: 'Es wurde nichts geändert.',
+    },
+    plan: {
+      title: 'Dein Plan',
+      baseline: 'Deine Basis jetzt: {{baseline}} am Tag. Sie folgt dem, was du einträgst, Woche für Woche.',
+      limit: 'Dein Limit heute: {{limit}}.',
+      pending: 'Deine Änderung gilt ab {{date}}. Bis dahin richtet sich dein Limit nach dem Plan, wie er war.',
+      save: 'Plan speichern',
+      saved: 'Plan gespeichert. Nichts von dem, was du erreicht hast, wird zurückgesetzt.',
       unchanged: 'Es wurde nichts geändert.',
     },
     language: {

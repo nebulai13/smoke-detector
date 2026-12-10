@@ -6,17 +6,18 @@ import { useAccount, useServices } from '@/app/context';
 import { logOutHere } from '@/app/deviceMemory';
 import { useBusy, useFocusFirstInvalid } from '@/app/hooks';
 import { homeOf, useInvites } from '@/app/invite';
-import { checkPlan, type GoalMode, type PlanForm, type TaperSpeed } from '@/app/plan';
+import { checkPlan, type PlanForm } from '@/app/plan';
 import { explain, without, type FieldErrors } from '@/app/problems';
-import { PRODUCTS } from '@/app/products';
 import { Button } from '@/ui/Button';
-import { RadioGroup, SelectField } from '@/ui/Choice';
-import { Alert } from '@/ui/Notice';
+import { Alert, Note } from '@/ui/Notice';
 import { Page } from '@/ui/Page';
 import { TextField } from '@/ui/TextField';
 
+import { PlanFields } from './plan/PlanFields';
+
 // The onboarding (FR-PLAN-01, FR-PLAN-03): the plan, once, before anything else. The number of today is asked
-// once and cannot be changed afterwards, so the form says so. `lastSessionBefore` is not asked yet (HLD §6.2).
+// once and cannot be changed afterwards, so the form says so. Before "Start" a note says that the app gives no
+// medical advice (LEG-04). `lastSessionBefore` is not asked yet (HLD §6.2).
 
 const START: PlanForm = { baseline: '', goalMode: 'reduce', target: '', taperSpeed: 'normal', defaultProduct: 'cigarette' };
 
@@ -62,16 +63,6 @@ export function OnboardingScreen() {
     });
   }
 
-  const goals: { value: GoalMode; label: string }[] = [
-    { value: 'reduce', label: t('onboarding.reduce') },
-    { value: 'quit', label: t('onboarding.quit') },
-  ];
-  const paces: { value: TaperSpeed; label: string }[] = [
-    { value: 'gentle', label: t('onboarding.gentle') },
-    { value: 'normal', label: t('onboarding.normal') },
-    { value: 'fast', label: t('onboarding.fast') },
-  ];
-
   return (
     <Page title={t('onboarding.title')}>
       {message === null ? null : (
@@ -96,51 +87,20 @@ export function OnboardingScreen() {
             setFields((errors) => without(errors, 'startingBaseline'));
           }}
         />
-        <RadioGroup
-          legend={t('onboarding.goal')}
-          name="goalMode"
-          options={goals}
-          value={form.goalMode}
-          onChange={(goalMode) => {
-            setForm((before) => ({ ...before, goalMode }));
-            setFields((errors) => without(errors, 'target'));
-          }}
-        />
-        {form.goalMode === 'reduce' ? (
-          <TextField
-            label={t('onboarding.target')}
-            name="target"
-            inputMode="numeric"
-            autoComplete="off"
-            required
-            hint={t('onboarding.targetHint')}
-            value={form.target}
-            error={fields.target}
-            onChange={(event) => {
-              const target = event.target.value;
-              setForm((before) => ({ ...before, target }));
+        <PlanFields
+          value={form}
+          errors={fields}
+          onChange={(next) => {
+            setForm((before) => ({ ...before, ...next }));
+            if ('goalMode' in next || 'target' in next) {
               setFields((errors) => without(errors, 'target'));
-            }}
-          />
-        ) : null}
-        <RadioGroup
-          legend={t('onboarding.pace')}
-          name="taperSpeed"
-          options={paces}
-          value={form.taperSpeed}
-          onChange={(taperSpeed) => {
-            setForm((before) => ({ ...before, taperSpeed }));
+            }
           }}
         />
-        <SelectField
-          label={t('onboarding.product')}
-          name="defaultProduct"
-          options={PRODUCTS.map((product) => ({ value: product, label: t(`product.${product}`) }))}
-          value={form.defaultProduct}
-          onChange={(defaultProduct) => {
-            setForm((before) => ({ ...before, defaultProduct }));
-          }}
-        />
+        {/* LEG-04: said before the plan starts, so that it is read before "Start". */}
+        <Note>
+          <p>{t('onboarding.disclaimer')}</p>
+        </Note>
         <Button type="submit" busy={save.busy}>
           {t('onboarding.submit')}
         </Button>

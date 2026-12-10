@@ -107,6 +107,8 @@ export const en = {
     normal: 'Normal',
     fast: 'Fast',
     product: 'What do you smoke mostly?',
+    disclaimer:
+      'Smoke Detector is not a medical product and gives no medical advice. If you have questions about your health or about stopping, talk to a doctor.',
     submit: 'Start',
   },
   dashboard: {
@@ -589,6 +591,15 @@ export const en = {
       emailHint: 'It cannot be changed here.',
       save: 'Save profile',
       saved: 'Profile saved.',
+      unchanged: 'Nothing was changed.',
+    },
+    plan: {
+      title: 'Your plan',
+      baseline: 'Your baseline now: {{baseline}} a day. It follows what you log, week by week.',
+      limit: 'Your limit today: {{limit}}.',
+      pending: 'Your change counts from {{date}}. Until then your limit follows the plan as it was.',
+      save: 'Save the plan',
+      saved: 'Plan saved. Nothing you reached is reset.',
       unchanged: 'Nothing was changed.',
     },
     // Each language in its own words, so that somebody who does not read the current one finds theirs.

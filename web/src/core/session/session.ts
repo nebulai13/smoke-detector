@@ -1,5 +1,5 @@
 import type { components } from '@/api/schema';
-import { ApiProblem, DEFAULT_TIMEOUT_MS, problemFromResponse, send } from '@/core/api/errors';
+import { ApiProblem, DEFAULT_TIMEOUT_MS, NetworkError, problemFromResponse, send } from '@/core/api/errors';
 
 export type SessionStatus = 'unknown' | 'signedIn' | 'signedOut';
 
@@ -77,7 +77,17 @@ export interface SessionOptions {
   fetch?: typeof fetch;
   /** How long a request may wait for its answer; then it fails as NetworkError. Default 30 s. */
   timeoutMs?: number;
+  /** The clock, in milliseconds (for the window of the tries of a refresh). Default `Date.now`. */
+  now?: () => number;
 }
+
+/** The tries of one refresh whose connection failed, in all (HLD §6.1 "A refresh whose connection failed"). */
+export const REFRESH_TRIES = 3;
+/**
+ * A refresh is tried again only while less than this has passed since its first try was sent: the server gives a
+ * replaced refresh token ten seconds (contract `/auth/refresh`), and a try must reach it inside them.
+ */
+export const REFRESH_RETRY_WINDOW_MS = 8_000;
 
 type SessionBody = components['schemas']['Session'];
 type LoginBody = components['schemas']['LoginRequest'];
@@ -142,6 +152,7 @@ export function createSession(options: SessionOptions = {}): Session {
   const baseUrl = (options.baseUrl ?? defaultBaseUrl()).replace(/\/+$/, '');
   const fetchFn: typeof fetch = (input, init) => (options.fetch ?? globalThis.fetch)(input, init);
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const now = options.now ?? Date.now;
 
   let status: SessionStatus = 'unknown';
   let token: string | null = null;
@@ -172,8 +183,9 @@ export function createSession(options: SessionOptions = {}): Session {
 
   /** Forgets the token on this device only: what a log out does here, without telling the server. */
   function forgetHere(): void {
-    if (token !== null || status === 'signedIn') {
-      // Like a log out: an answer to a request of the session before must not renew it.
+    // Like a log out: an answer to a request of the session before must not renew it. Also when nobody is signed in
+    // yet but a refresh is on its way (the start of the app): its answer would sign the user in again.
+    if (token !== null || status === 'signedIn' || refreshing !== null) {
       generation += 1;
     }
     refreshing = null;
@@ -209,12 +221,45 @@ export function createSession(options: SessionOptions = {}): Session {
     return body;
   }
 
-  /** Throws NetworkError, and ApiProblem for an answer that is neither a session nor a refusal. */
+  /**
+   * Throws NetworkError, and ApiProblem for an answer that is neither a session nor a refusal.
+   *
+   * A try whose connection failed is asked again at once, `REFRESH_TRIES` in all, while less than
+   * `REFRESH_RETRY_WINDOW_MS` have passed since the first try was sent: the server may have replaced the refresh token
+   * and lost its answer on the way, and only within ten seconds does it give the same new token for the old one again;
+   * later, the old one ends the whole login (contract `/auth/refresh`). A try that ran into the time limit is not asked
+   * again (a slow answer is not a lost one, and the next try would come too late), and neither is an answer of any
+   * kind. A log in, log out or `end()` between the tries ends them, and so does a logout that is owed: nothing is
+   * adopted.
+   */
   async function requestRefresh(): Promise<boolean> {
     const started = generation;
-    const response = await post('/auth/refresh');
+    const firstSent = now();
+    let response: Response | null = null;
+    for (let tried = 1; response === null; tried += 1) {
+      try {
+        response = await post('/auth/refresh');
+      } catch (error) {
+        const again =
+          error instanceof NetworkError &&
+          !error.timedOut &&
+          tried < REFRESH_TRIES &&
+          now() - firstSent < REFRESH_RETRY_WINDOW_MS &&
+          started === generation &&
+          !logoutOwed();
+        if (!again) {
+          throw error;
+        }
+      }
+    }
     if (response.ok) {
       const body = await readSession(response);
+      if (started === generation && logoutOwed()) {
+        // A logout was noted meanwhile (in another tab): the new token would undo it.
+        forgetHere();
+
+        return false;
+      }
       if (started === generation) {
         setState('signedIn', body.accessToken);
       }
