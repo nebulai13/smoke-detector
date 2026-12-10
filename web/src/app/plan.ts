@@ -104,7 +104,9 @@ export function choiceOf(plan: CurrentPlan): PlanChoice {
  * change of the pace or the product.
  */
 export function checkPlanChange(choice: PlanChoice, plan: CurrentPlan, t: T): Checked {
-  const kept = choice.goalMode === plan.goalMode && (choice.goalMode === 'quit' || choice.target.trim() === String(plan.target));
+  // Compared as a number: " 04 " is the target 4 kept, not a new one.
+  const typed = choice.target.trim();
+  const kept = choice.goalMode === plan.goalMode && (choice.goalMode === 'quit' || (WHOLE.test(typed) && Number(typed) === plan.target));
   const target = checkTarget(choice, kept ? null : plan.baseline, t);
   if ('error' in target) {
     return { errors: { target: target.error } };
@@ -115,6 +117,11 @@ export function checkPlanChange(choice: PlanChoice, plan: CurrentPlan, t: T): Ch
   }
 
   return { request };
+}
+
+/** Whether two plans are the same choice (what the form shows): the baseline and the limit are not part of it. */
+export function sameChoice(a: CurrentPlan, b: CurrentPlan): boolean {
+  return a.goalMode === b.goalMode && a.target === b.target && a.taperSpeed === b.taperSpeed && a.defaultProduct === b.defaultProduct;
 }
 
 /** Whether a change would send the plan as it is. */

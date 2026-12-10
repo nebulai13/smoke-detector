@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useAccount, useServices } from '@/app/context';
 import { dayMonthAndYear } from '@/app/dates';
 import { useBusy, useFocusFirstInvalid, useFocusWhenFree } from '@/app/hooks';
-import { checkPlanChange, choiceOf, isUnchanged, type CurrentPlan, type PlanChoice } from '@/app/plan';
+import { checkPlanChange, choiceOf, isUnchanged, sameChoice, type CurrentPlan, type PlanChoice } from '@/app/plan';
 import { explain, without, type FieldErrors } from '@/app/problems';
 import { Button } from '@/ui/Button';
 import { Alert, LiveStatus } from '@/ui/Notice';
@@ -30,6 +30,19 @@ export function PlanSection({ plan }: { plan: CurrentPlan }) {
   const [message, setMessage] = useState<string | null>(null);
   const [said, setSaid] = useState<Said>(null);
   const [checked, setChecked] = useState(0);
+  // The plan the form was filled from. When the account's plan becomes another choice underneath (saved on another
+  // device, and brought by another answer such as the profile's), the form shows that one: saving the old values
+  // would undo the other change without a word. A new plan with the same choice (only the baseline or the limit
+  // moved) keeps what the user is typing.
+  const [shown, setShown] = useState<CurrentPlan>(plan);
+  if (plan !== shown) {
+    setShown(plan);
+    if (!sameChoice(plan, shown)) {
+      setDraft(choiceOf(plan));
+      setFields({});
+      setSaid(null);
+    }
+  }
   const form = useRef<HTMLFormElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const saving = useBusy();
@@ -71,6 +84,8 @@ export function PlanSection({ plan }: { plan: CurrentPlan }) {
         setFields({});
         if (answer.plan !== undefined) {
           setDraft(choiceOf(answer.plan));
+          // This part's own change: it is no change underneath, and "Plan saved." stays.
+          setShown(answer.plan);
         }
         setSaid('saved');
         focusWhenFree(saveButton.current);
