@@ -152,8 +152,10 @@ public data class NotificationsState(
 )
 
 /**
- * The region of the settings for notifications on this device. Opening it asks the system for nothing (no question,
- * no token) and the server for nothing but the registration again described at [PushDevice].
+ * The region of the settings for notifications on this device. Opening it asks the system for nothing (no question)
+ * and the server for nothing but the registration again described at [PushDevice], which is part of the job of
+ * [SettingsModel.start] (one request for the start of the app and the settings together: a registration of the same
+ * account and token that went out in this process already is not sent again).
  *
  * - [turnOn]: unavailable: nothing (no question). Otherwise the permission: [PushPermissionState.Denied] says so;
  *   [PushPermissionState.CanAsk] shows the system's question ([PushPermission.request]) as the first thing; then the
