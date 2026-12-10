@@ -55,6 +55,18 @@ public sealed interface Route {
      * links and they open nothing yet.
      */
     public data object More : Route
+
+    // slice 4: the three screens behind "More" (MoreModel). Each stands right above "More" (the stack is
+    // `[Home, More, that screen]`, also when a tapped notification opens it), and the main menu marks "More" on them.
+
+    /** The feed ([FeedModel], made by [AppModel.feed]). */
+    public data object Feed : Route
+
+    /** The progress: badges and health milestones ([ProgressModel], made by [AppModel.progress]). */
+    public data object Progress : Route
+
+    /** The settings ([SettingsModel], made by [AppModel.settings]). */
+    public data object Settings : Route
 }
 
 /**
@@ -103,3 +115,9 @@ public interface SignedInArea {
 // Android's bottom navigation does); [AppModel.mainTab] is the entry of the screen shown, for the current entry's mark.
 // [Navigator.open] keeps its rules for the other screens. An invite link the app was opened with goes to
 // [AppModel.inviteLinkOpened] (the app module receives the link; see android/README.md, slice 3).
+
+// slice 4: "More" leads to [Route.Feed], [Route.Progress] and [Route.Settings] ([MoreModel.open]); [Navigator.open] of
+// any of the three puts it right above "More" (`[Home, More, it]`), and [AppModel.mainTab] is [MainTab.More] there.
+// [Route.More]'s note above ("they open nothing yet") is out of date from this slice on. A tapped notification goes to
+// [AppModel.openFromPush] with its type alone ([routeOfPush]). [SignedInArea.logOut] removes this device's push
+// registration first when this account turned notifications on ([PushDevice]).
