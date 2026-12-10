@@ -436,22 +436,23 @@ public final class Session: Sendable {
         var lastListenerId = 0
         var statusListeners: [Int: @Sendable (SessionStatus) -> Void] = [:]
         var userListeners: [Int: @Sendable (String?) -> Void] = [:]
-        /// The listener calls a change has caused, handed to the `Notifier` before the lock is released.
-        var notifications: [@Sendable () -> Void] = []
+        /// The listener calls a change has caused, with the id of each listener, handed to the `Notifier` before the
+        /// lock is released.
+        var notifications: [(listener: Int, call: @Sendable () -> Void)] = []
 
         mutating func set(_ nextStatus: SessionStatus, token: String?) {
             accessToken = token
             let nextUser = AccessToken.userId(of: token)
             if nextUser != userId {
                 userId = nextUser
-                for (_, listener) in userListeners.sorted(by: { $0.key < $1.key }) {
-                    notifications.append { listener(nextUser) }
+                for (id, listener) in userListeners.sorted(by: { $0.key < $1.key }) {
+                    notifications.append((id, { listener(nextUser) }))
                 }
             }
             if nextStatus != status {
                 status = nextStatus
-                for (_, listener) in statusListeners.sorted(by: { $0.key < $1.key }) {
-                    notifications.append { listener(nextStatus) }
+                for (id, listener) in statusListeners.sorted(by: { $0.key < $1.key }) {
+                    notifications.append((id, { listener(nextStatus) }))
                 }
             }
         }
@@ -471,7 +472,16 @@ public final class Session: Sendable {
     private func mutate<Result>(_ body: (inout State) throws -> Result) rethrows -> Result {
         try state.withLock { state in
             defer {
-                notifier.enqueue(state.notifications)
+                // Each call asks, when its turn comes, whether its listener is still subscribed: a listener that
+                // unsubscribed meanwhile (an earlier listener of the same change may unsubscribe it) is not called.
+                notifier.enqueue(state.notifications.map { [state = self.state] due in
+                    {
+                        let subscribed = state.withLock { $0.statusListeners[due.listener] != nil || $0.userListeners[due.listener] != nil }
+                        if subscribed {
+                            due.call()
+                        }
+                    }
+                })
                 state.notifications = []
             }
             return try body(&state)
@@ -563,10 +573,19 @@ public final class Session: Sendable {
             guard isCurrent() else {
                 throw CancellationError()
             }
+            // What the store and the note hold now, to be put back should this answer not be adopted after all.
+            // `nil`: the store cannot be read (then nothing is put back but the new token is taken out again).
+            let tokenBefore: String?? = try? tokenStore.refreshToken()
+            let owedBefore = flags.isLogoutOwed()
             // Written first: when the store refuses it, nothing else has changed.
             try tokenStore.setRefreshToken(answer.refreshToken)
+            // The token of this answer has replaced the one an owed logout was meant for. Cleared before the session
+            // counts as signed in: an app ended in between must not log the new session out at its next start.
+            if owedBefore {
+                flags.setLogoutOwed(false)
+            }
             let adopted = mutate { state -> Bool in
-                // A `logOut()` or `end()` that came in after the check: its own store step follows this one.
+                // A newer login started, or a `logOut()` or `end()` came in after the check.
                 guard state.generation == started, state.signIns == mine else {
                     return false
                 }
@@ -577,10 +596,19 @@ public final class Session: Sendable {
                 return true
             }
             guard adopted else {
+                // Called off: the Keychain and the note are left as they were before this answer (a token left
+                // behind would sign the next start in as the account of a login nobody wanted any more). A `logOut()`
+                // or `end()` that called it off does its own store step after this one.
+                if case let .some(.some(previous)) = tokenBefore {
+                    try? tokenStore.setRefreshToken(previous)
+                } else {
+                    try? tokenStore.removeRefreshToken()
+                }
+                if owedBefore {
+                    flags.setLogoutOwed(true)
+                }
                 throw CancellationError()
             }
-            // The token of this answer has replaced the one an owed logout was meant for.
-            flags.setLogoutOwed(false)
         }
     }
 
