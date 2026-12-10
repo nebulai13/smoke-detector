@@ -72,14 +72,30 @@ private struct FriendsContent: View {
                 announce(words(status))
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            // What the last action did, shown until the next one (not only announced).
+            if let status = model.status {
+                Text(words(status))
+                    .font(.footnote)
+                    .padding(8)
+                    .frame(maxWidth: .infinity)
+                    .background(.thinMaterial)
+            }
+        }
         .alert(model.questionWords.map { words($0.title) } ?? "", isPresented: questionShown, presenting: model.questionWords) { question in
             // The cancel button, and what dismissing the alert gives: the safe answer.
             Button(words(question.keep), role: .cancel) {
                 model.keep()
             }
             Button(words(question.act), role: .destructive) {
+                // The question is taken here, synchronously: by the time a task runs, the alert's dismissal may have
+                // changed what the model holds (the slice-3 audit).
+                guard let asked = model.question else {
+                    return
+                }
+                model.keep()
                 Task {
-                    await model.confirm()
+                    await model.confirm(asked)
                     voiceOver = .friendsHeading
                 }
             }
@@ -234,15 +250,10 @@ private struct FriendsContent: View {
             .disabled(model.isBusy && !busy)
     }
 
+    /// Shown while there is a question. The setter does nothing: an alert closes only through its buttons, and each
+    /// button says what happens (a setter that cleared the question could run before the acting button's task).
     private var questionShown: Binding<Bool> {
-        Binding(
-            get: { model.question != nil },
-            set: { shown in
-                if !shown {
-                    model.keep()
-                }
-            }
-        )
+        Binding(get: { model.question != nil }, set: { _ in })
     }
 }
 

@@ -13,16 +13,22 @@
 // - Invite links (`AppModel.openLink(_:)`): the app's own scheme `smokedetector://invite#<code>` (`onOpenURL`, declared
 //   in `project.yml`) and a universal link `https://<app>/invite#<code>` (`onContinueUserActivity`). A universal link
 //   needs the associated domain and the server's `apple-app-site-association`: not set up (deployment checklist).
-// Not yet: `BGAppRefreshTask` and APNs.
+// - Push: `AppModel.push` (the system's permission, APNs, the device id and the owner in `UserDefaults`), the app
+//   delegate for the device token and a tapped notification (`Push/SystemPush.swift`); storage problems are logged by
+//   `LoggerStorageReporter`.
+// Not yet: `BGAppRefreshTask`.
 
 import Network
 import os
 import SmokeDetectorCore
 import SmokeDetectorScreens
 import SwiftUI
+import UIKit
 
 @main
 struct SmokeDetectorApp: App {
+    /// The device token of push, and the tap on a notification (`Push/SystemPush.swift`).
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var app: AppModel
     @State private var connection = ConnectionWatch()
 
@@ -50,19 +56,32 @@ struct SmokeDetectorApp: App {
         ) { userId in
             try LogbookFiles.open(userId: userId)
         }
-        _app = State(initialValue: AppModel(
+        let model = AppModel(
             services: services,
             lastAccount: DefaultsLastAccount(),
             accountData: DefaultsAccountData(),
             language: Self.deviceLanguage(),
             timeZone: TimeZone.current.identifier
-        ))
+        )
+        // Set once, before the start: push on this device and where storage problems are logged.
+        model.push = PushSetup(
+            permission: SystemPushPermission(),
+            registration: SystemPushRegistration(),
+            device: DefaultsDeviceIdentity(),
+            owner: DefaultsPushOwner()
+        )
+        model.storageReporter = LoggerStorageReporter()
+        _app = State(initialValue: model)
     }
 
     var body: some Scene {
         WindowGroup {
             RootView(app: app)
                 .task {
+                    // A tapped notification leads by its type alone, through the guards.
+                    appDelegate.openNotification = { [app] type in
+                        app.openNotification(type: type)
+                    }
                     connection.start {
                         Task { @MainActor in
                             NotificationCenter.default.post(name: .connectionRestored, object: nil)
@@ -72,6 +91,8 @@ struct SmokeDetectorApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: .connectionRestored)) { _ in
                     Task { await app.handle(.connectionRestored) }
                 }
+                // A universal link may come through both `onOpenURL` and the activity: `AppModel.openLink` makes the same
+                // link one question and one request (I4).
                 .onOpenURL { url in
                     app.openLink(url)
                 }

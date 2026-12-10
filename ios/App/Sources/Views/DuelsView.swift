@@ -102,6 +102,16 @@ private struct DuelsContent: View {
                 announce(words(status))
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            // What the last action did, shown until the next one (not only announced).
+            if let status = model.status {
+                Text(words(status))
+                    .font(.footnote)
+                    .padding(8)
+                    .frame(maxWidth: .infinity)
+                    .background(.thinMaterial)
+            }
+        }
     }
 
     @ViewBuilder

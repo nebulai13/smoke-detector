@@ -96,14 +96,16 @@ struct Words: Sendable {
         case .leaguesCheckIns: resource = LocalizedStringResource("leagues.checkIns", defaultValue: "\(n(0))", locale: locale)
         case .leaguesCounted: resource = LocalizedStringResource("leagues.counted", defaultValue: "\(n(0))", locale: locale)
         default:
-            // No plural: the words of the key with its arguments in order (`%%` becomes one `%`).
+            // No plural: the words of the key with its arguments in order (`%%` becomes one `%`). A number is put in
+            // as text grouped in the app's language ("1,250 XP", "1.250 XP"): every `%lld` becomes `%@`.
+            let format = self(phrase.key).replacingOccurrences(of: "%lld", with: "%@")
             let values: [any CVarArg] = arguments.indices.map { index -> any CVarArg in
                 if case .number = arguments[index] {
-                    return Int64(n(index))
+                    return NumberWords.format(n(index), language: language)
                 }
                 return t(index)
             }
-            return String(format: self(phrase.key), locale: locale, arguments: values)
+            return String(format: format, locale: locale, arguments: values)
         }
         return String(localized: resource)
     }
@@ -175,20 +177,16 @@ func announce(_ text: String) {
     AccessibilityNotification.Announcement(text).post()
 }
 
-/// "Done" above the number pad, which has no return key: ends the editing (`dismiss`). The words "Done" are not in the
-/// catalog yet (no `common.done`: reported); until they are, the button is the system's keyboard symbol and VoiceOver
-/// says the English word.
+/// "Done" above the number pad, which has no return key: ends the editing (`dismiss`). The words are the catalog's
+/// `common.done` ("Done", "Fertig").
 struct NumberPadDone: ToolbarContent {
     let dismiss: () -> Void
+    @Environment(\.words) private var words
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .keyboard) {
             Spacer()
-            Button(action: dismiss) {
-                Image(systemName: "keyboard.chevron.compact.down")
-            }
-            // TODO: `words(.commonDone)` once `ios/tools/make_catalog.py` has the key.
-            .accessibilityLabel(Text(verbatim: "Done"))
+            Button(words(.commonDone), action: dismiss)
         }
     }
 }

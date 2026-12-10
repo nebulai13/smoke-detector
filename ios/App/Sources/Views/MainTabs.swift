@@ -2,8 +2,10 @@
 // first build on a Mac is its first check.
 //
 // The main menu of the signed-in app (`Route.mainMenu`): a tab bar of Today, Friends, Duels, Leagues and More. The
-// selected tab is `AppModel.route.menuEntry`; choosing a tab is `AppModel.show(_:)` (with its guards). Only the selected
-// tab's screen is built, so every visit of a tab makes a new screen model, as on the web.
+// selected tab is `AppModel.route.menuEntry` (the pages behind "More" mark "More"); choosing a tab is
+// `AppModel.show(_:)` (with its guards). Only the selected tab's screen is built, so every visit of a tab makes a new
+// screen model, as on the web. The "More" tab shows the page of `Route.more`, or the page behind it that is open (the
+// feed, the progress, the settings) with a back button to "More" (`Route.parent`).
 
 import SmokeDetectorCore
 import SmokeDetectorScreens
@@ -46,7 +48,39 @@ struct MainTabs: View {
             LeaguesView(app: app)
                 .id(app.account?.id)
         default:
+            morePage
+        }
+    }
+
+    /// "More", or the page behind it that is open, with its back button.
+    @ViewBuilder
+    private var morePage: some View {
+        switch app.route {
+        case .feed:
+            FeedView(app: app)
+                .id(app.account?.id)
+                .toolbar { backToMore }
+        case .progress:
+            ProgressScreenView(app: app)
+                .id(app.account?.id)
+                .toolbar { backToMore }
+        case .settings:
+            // Keyed by the account only: a change of the language keeps the model (a choice not saved yet stays).
+            SettingsView(app: app)
+                .id(app.account?.id)
+                .toolbar { backToMore }
+        default:
             MoreView(app: app)
+        }
+    }
+
+    private var backToMore: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button {
+                app.show(app.route.parent ?? .more)
+            } label: {
+                Label(words(.navMore), systemImage: "chevron.backward")
+            }
         }
     }
 
@@ -68,12 +102,9 @@ struct MainTabs: View {
     }
 }
 
-/// "More": for now only "Log out". TODO (slice 4): the feed, the progress and the settings, with their words (no keys
-/// for them in the catalog yet, so no placeholder rows are shown).
-///
-/// "Log out" here asks the same question as the dashboard's when logs still wait to be sent (they would be lost): it
-/// makes a `DashboardModel` for that one purpose and uses its `logOut()` / `logOutAnyway()`, so the rule stays in one
-/// place.
+/// "More" (`MoreModel.entries`): the feed, the progress and the settings, each with a line on what is there; and "Log
+/// out", which asks the same question as the dashboard's when logs still wait to be sent (it makes a `DashboardModel`
+/// for that one purpose and uses its `logOut()` / `logOutAnyway()`, so the rule stays in one place).
 struct MoreView: View {
     let app: AppModel
     @Environment(\.words) private var words
@@ -82,6 +113,21 @@ struct MoreView: View {
     var body: some View {
         List {
             Section {
+                ForEach(MoreModel.entries, id: \.route) { entry in
+                    Button {
+                        app.show(entry.route)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(words(entry.title))
+                                .font(.headline)
+                            Text(words(entry.line))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            Section {
                 AsyncButton(words(.accountLogOut), busy: leaving?.loggingOut == true) {
                     let model = leaving ?? DashboardModel(app: app, products: DefaultsLastProducts())
                     leaving = model
@@ -89,29 +135,20 @@ struct MoreView: View {
                 }
             }
         }
-        .navigationTitle(words(.navMore))
-        .alert(words(.logoutQuestion), isPresented: questionShown) {
+        .navigationTitle(words(.moreTitle))
+        .alert(words(.logoutQuestion), isPresented: Binding(get: { leaving?.logoutQuestion != nil }, set: { _ in })) {
+            // Each button says what happens; the binding's setter does nothing (see `FriendsView`).
             Button(words(.logoutStay), role: .cancel) {
                 leaving?.stayLoggedIn()
             }
             Button(words(.logoutAnyway), role: .destructive) {
-                Task { await leaving?.logOutAnyway() }
+                let model = leaving
+                Task { await model?.logOutAnyway() }
             }
         } message: {
             if let question = leaving?.logoutQuestion {
                 Text(words(question))
             }
         }
-    }
-
-    private var questionShown: Binding<Bool> {
-        Binding(
-            get: { leaving?.logoutQuestion != nil },
-            set: { shown in
-                if !shown {
-                    leaving?.stayLoggedIn()
-                }
-            }
-        )
     }
 }

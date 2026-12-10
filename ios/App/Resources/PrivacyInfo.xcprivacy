@@ -7,8 +7,8 @@
   account, for the app's function only, as the consent texts (draft-2) describe: the e-mail address, the display
   name, the account's id, and the smoking logs (health and fitness, GDPR Art. 9). To be checked against the privacy
   policy when it exists (LEG-01) and against the App Store's privacy label.
-  Required-reason APIs: UserDefaults (the app's own notes: CA92.1); file timestamps (the logbook files of the app's
-  container: C617.1, declared in case an API used reads them).
+  Required-reason APIs: UserDefaults (the app's own notes: CA92.1). No file-timestamp API is used (the logbook files
+  are written and read whole; their dates are never read), so none is declared.
 -->
 <plist version="1.0">
 <dict>
@@ -75,14 +75,6 @@
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
 				<string>CA92.1</string>
-			</array>
-		</dict>
-		<dict>
-			<key>NSPrivacyAccessedAPIType</key>
-			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
-			<key>NSPrivacyAccessedAPITypeReasons</key>
-			<array>
-				<string>C617.1</string>
 			</array>
 		</dict>
 	</array>

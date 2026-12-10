@@ -49,7 +49,7 @@ struct RootView: View {
             ForgotPasswordView(app: app)
         case .onboarding:
             OnboardingView(app: app)
-        case .home, .friends, .duels, .leagues, .more:
+        case .home, .friends, .duels, .leagues, .more, .feed, .progress, .settings:
             // Shown by `MainTabs`.
             EmptyView()
         }

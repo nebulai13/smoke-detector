@@ -37,6 +37,18 @@ targets:
             CFBundleURLSchemes: [smokedetector]
         # Which server the app talks to: from the build setting below, never written into the code.
         APIBaseURL: $(SMOKE_DETECTOR_API_BASE_URL)
+        # The app uses only the system's TLS (URLSession) and Keychain: no encryption of its own (export compliance).
+        ITSAppUsesNonExemptEncryption: false
+    # Push needs the "Push Notifications" capability, the entitlement `aps-environment` (development / production).
+    # Only an account of the PAID Apple Developer Program can sign it (the owner's issue): until then it is left out,
+    # and the app builds and runs without push (the settings' part "Notifications on this device" then cannot get a
+    # token and says so). With the program, uncomment:
+    # entitlements:
+    #   path: SmokeDetector.entitlements
+    #   properties:
+    #     aps-environment: development
+    # Universal links (https://<app>/invite) need `com.apple.developer.associated-domains: [applinks:<the app's host>]`
+    # and the server's apple-app-site-association: a deployment step, no host is written here.
     dependencies:
       - package: SmokeDetectorCore
         product: SmokeDetectorCore

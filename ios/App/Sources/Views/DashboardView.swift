@@ -261,15 +261,10 @@ private struct DashboardContent: View {
         }
     }
 
+    /// Shown while the question is asked. The setter does nothing: the alert closes through its buttons, each of which
+    /// says what happens (the cancel button is "Stay logged in").
     private var questionShown: Binding<Bool> {
-        Binding(
-            get: { model.logoutQuestion != nil },
-            set: { shown in
-                if !shown {
-                    model.stayLoggedIn()
-                }
-            }
-        )
+        Binding(get: { model.logoutQuestion != nil }, set: { _ in })
     }
 }
 

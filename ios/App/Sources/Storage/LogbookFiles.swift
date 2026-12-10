@@ -7,6 +7,7 @@
 import Foundation
 import os
 import SmokeDetectorCore
+import SmokeDetectorScreens
 
 enum LogbookFiles {
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "smoke-detector", category: "logbook")
@@ -26,16 +27,26 @@ enum LogbookFiles {
         do {
             try directory.setResourceValues(values)
         } catch {
-            log.error("The logbooks could not be excluded from backups: \(String(describing: type(of: error)), privacy: .public)")
+            log.error("The logbooks could not be excluded from backups.")
         }
         return directory
     }
 
-    /// Opens the logbook of `userId` (the package's `FileLogbookStore`). A file that could not be read is moved aside
-    /// by the store and reported here once: never its content, only that it happened and the file's name.
+    /// Opens the logbook of `userId` (the package's `FileLogbookStore`). A file that could not be decoded is moved
+    /// aside by the store and reported here once, with the fixed line of `StorageReport` (A5): never the file's name, a
+    /// path or the user id.
     static func open(userId: String) throws -> any LogbookStore {
-        try FileLogbookStore(userId: userId, directory: directory()) { place in
-            log.error("A logbook file could not be read and was moved aside: \(place.lastPathComponent, privacy: .public)")
+        try FileLogbookStore(userId: userId, directory: directory()) { _ in
+            LoggerStorageReporter().report(.logsLost)
         }
+    }
+}
+
+/// What the app logs about its storage (`AppModel.storageReporter`): the fixed line of the report and nothing else.
+struct LoggerStorageReporter: StorageReporter {
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "smoke-detector", category: "storage")
+
+    func report(_ report: StorageReport) {
+        Self.log.error("\(report.logLine, privacy: .public)")
     }
 }

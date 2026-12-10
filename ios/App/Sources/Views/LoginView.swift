@@ -13,6 +13,8 @@ struct LoginView: View {
     @Environment(\.words) private var words
     @FocusState private var field: Field?
     @AccessibilityFocusState private var voiceOver: Field?
+    /// The word after an account deletion, taken once from the app, in the language it was said in.
+    @State private var word: LoginWord?
 
     private enum Field: Hashable {
         case email, password, problem
@@ -24,6 +26,11 @@ struct LoginView: View {
 
     var body: some View {
         Form {
+            if let word {
+                Section {
+                    Text(Words(language: word.language)(word.text))
+                }
+            }
             if let notice = model.app.loginNotice {
                 // An invite link waits: log in to answer it.
                 Section {
@@ -87,6 +94,12 @@ struct LoginView: View {
             }
         }
         .navigationTitle(words(.loginTitle))
+        .onAppear {
+            if word == nil, let taken = model.app.takeLoginWord() {
+                word = taken
+                announce(Words(language: taken.language)(taken.text))
+            }
+        }
         .onChange(of: model.notice) { _, notice in
             if let notice {
                 announce(words(notice))
