@@ -3038,11 +3038,12 @@ light and of dark mode, one per colour scheme.
   gets the new version at its next navigation or reload).
 - Artwork for the icons (see above), and an `apple-touch-icon`.
 
-### 6.4 Android client: the core, the screens of slice 1, the app (step 10)
+### 6.4 Android client: the core, the screens of slices 1 and 2, the app (step 10)
 
 **Built.** The core (`:core`, all 158 test runs pass, with the rules of the second audit), the screens of slice 1 (the
-start and the account screens, `:screens`, all 90 test runs pass) and the Android app over them (`:app`: compiles and
-passes Lint; no tests of its own yet, never run on a device). How to build and test, the versions, which web tests were
+start and the account screens, with the rules of their audit) and of slice 2 (the dashboard) in `:screens` (all 197
+test runs pass), and the Android app over them (`:app`: compiles, passes Lint, shrinks with R8 for release; no tests of
+its own yet, never run on a device). How to build and test, the versions, which web tests were
 ported, changed or dropped, and the decisions of the implementation (transport, locks, scopes, storage):
 `android/README.md`.
 
@@ -3149,12 +3150,34 @@ Storage on the device, and why:
   never reach another device, and a restored logbook could send logs twice or under another account.
 - **https only;** plain http to 10.0.2.2, localhost and 127.0.0.1 in debug builds only (a debug network security config).
 
-Sync: `startAutoSync` while the home screen is shown with a loaded account, triggered by the default network becoming
-validated (a captive portal does not count) and by the app coming to the front. **Not built yet:** WorkManager (nothing
-is sent while the app is closed), FCM, the dashboard (slice 2), an app icon.
+**The dashboard (slice 2)** is `Route.Home`: `DashboardModel` ports the web's `useToday.ts` and `DashboardScreen.tsx`
+(the optimistic count on top of the server's day, the day of a sync answer once the outbox is empty, an older answer
+never over a newer day, undo, refusals, the check-in and its celebration with the streak hint, the two earlier open
+days by the server's date, nudges dropped with a new date, the question before logging out). It starts the core's
+`startAutoSync` on `SyncTriggers` (the default network becoming validated, the app coming to the front); the app calls
+`dayMayHaveChanged()` on the date, time and zone broadcasts and on resume, and the server's answer alone moves "today".
+Sounds, haptics and animations are hooks until there are licensed assets (OQ-1).
 
-**What only a device can show** (`android/README.md` "What to check on a real device" and the lists of the screens and
-of the app): the token store on the Keystore (restarts, "clear storage", a reset Keystore, devices whose Keystore fails
+From the audit of the app: the activity is `FLAG_SECURE` (no screenshot, nothing in the recents screen); the last
+field of each form sends it from the keyboard; Room's schema is exported and committed (no destructive fallback); the
+release build runs R8 with keep rules for kotlinx.serialization, Room and OkHttp, and needs its server named from
+outside (`-Psmokedetector.releaseApiBaseUrl`; a debug build talks to `http://10.0.2.2:8080/api/v1`). A refresh token
+that can never be read again (cut short, a bad tag, its key gone or invalidated) is no token, so the app starts signed
+out instead of being stuck on "cannot start"; a failure that may pass stays "cannot tell". A logout whose token cannot
+be removed stays noted as owed.
+
+**Not encrypted at rest:** the Room logbook (health data) is protected by the app's sandbox only; at a logout it is
+compacted (`VACUUM`) so deleted rows do not linger in free pages (deleting the file would break a sync of the cached
+store still finishing). The SharedPreferences (owed-logout note, last account id, last product) are not encrypted
+either. `SendOnce` imports `okhttp3.internal.http2` classes, which pins the OkHttp version. IPv6 loopback (`[::1]`) is
+not accepted as a development address.
+
+**Not built yet:** WorkManager (nothing is sent while the app is closed), FCM, an app icon, sounds and animations.
+
+**What only a device can show** (`android/README.md` "What to check on a real device" and the lists of the screens, of
+the dashboard and of the app; from the audit also: process death with typed input, the stale-connection probe on a
+real TLS socket, TalkBack's voice with the per-account language, the recents screen with `FLAG_SECURE`, the date
+broadcasts, the shrunk release app): the token store on the Keystore (restarts, "clear storage", a reset Keystore, devices whose Keystore fails
 now and then); Room under process death; the outbox through flight mode; a refresh while the connection drops; captive
 portals and networks that are never validated; autofill with a password manager; TalkBack, focus and font scaling; the
 switch of language with the account; edge-to-edge and the keyboard on Android 15 and later; Logcat free of tokens; two
