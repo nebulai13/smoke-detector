@@ -334,4 +334,66 @@ public class AppModel(
         triggers: org.smokedetector.core.logging.SyncTriggers,
         lastProduct: LastProductStore,
     ): DashboardModel = TODO("not built yet")
+
+    // --- slice 3: the main menu, friends, duels, leagues and the invite link (not built yet) ---
+
+    /**
+     * The entry of the main menu of the screen shown ([MainTab.Today] at [Route.Home], [MainTab.Friends] at
+     * [Route.Friends], …, [MainTab.More] at [Route.More]); `null` on every other screen (signed out, the onboarding,
+     * loading, the offline start), which has no menu.
+     */
+    public val mainTab: StateFlow<MainTab?>
+        get() = TODO("not built yet")
+
+    /**
+     * An entry of the main menu: [MainTab.Today] shows [Route.Home] alone, any other entry its screen right above it
+     * (the stack is `[Home, that screen]`, so the back button leads to "Today" and from there out of the app). The
+     * guards hold: signed out it leads to the login, without a plan to the onboarding.
+     */
+    public fun openMain(tab: MainTab): Unit = TODO("not built yet")
+
+    /**
+     * The friends screen of the account loaded, for [Route.Friends] (made by the UI when it shows the screen, [scope] its
+     * `viewModelScope`). It takes the invite link that waits ([heldInvite]) when it starts, once.
+     * @throws IllegalStateException when no account with a plan is loaded.
+     */
+    public fun friends(scope: CoroutineScope): FriendsModel = TODO("not built yet")
+
+    /**
+     * The duels screen of the account loaded, for [Route.Duels].
+     * @throws IllegalStateException when no account with a plan is loaded.
+     */
+    public fun duels(scope: CoroutineScope): DuelsModel = TODO("not built yet")
+
+    /**
+     * The leagues screen of the account loaded, for [Route.Leagues].
+     * @throws IllegalStateException when no account with a plan is loaded.
+     */
+    public fun leagues(scope: CoroutineScope): LeaguesModel = TODO("not built yet")
+
+    /**
+     * The app was opened with an invite link (FR-FRND-01; HLD §6.2 "The invite link"). Receiving the link is the app
+     * module's job (an App Link `https://<app>/invite`, `Intent.ACTION_VIEW`, also while the app runs); it hands over the
+     * whole link as it came, e.g. `https://app.example.org/invite#K7M2QX9RTB`. The code is the part after `#` (spaces and
+     * dashes left out, capitals), held in memory only ([heldInvite]; a link without a code that can be sent is held as
+     * broken, `code` null), never on the device's storage and never sent anywhere but in the body of
+     * `POST /friends/requests`. A newer link replaces one that waits.
+     *
+     * Signed in with a plan: [Route.Friends] at once (above "Today"), whose model sends it. Signed out: [Route.Login],
+     * which says why ([loginNote]); after the login the app opens at [Route.Friends] instead of [Route.Home]. Without a
+     * plan: the onboarding first, then [Route.Friends]. A link opened while the app is starting waits for the start.
+     * The held invite belongs to whoever signs in next: a logout, or another account, drops it.
+     */
+    public fun inviteLinkOpened(link: String): Unit = TODO("not built yet")
+
+    /** The invite link that waits to be sent, `null` when none does (taken by the friends screen, or dropped). */
+    public val heldInvite: StateFlow<HeldInvite?>
+        get() = TODO("not built yet")
+
+    /**
+     * What the login screen says above its form: [StringKey.LoginInvite] ("Log in to answer the invitation…") while an
+     * invite link waits and nobody is signed in, `null` otherwise.
+     */
+    public val loginNote: StateFlow<Text?>
+        get() = TODO("not built yet")
 }
