@@ -156,6 +156,8 @@ public final class AppModel {
         // The invite belongs to the session it waits for (I1).
         dropInvite()
         if let userId = account?.id ?? services.session.userId {
+            // First, while the token is still good: this device gets no notifications of the account any more.
+            await removePush(of: userId, tellingTheServer: true)
             await eraseLogbook(of: userId)
             await accountData.forget(userId: userId)
         }
@@ -270,6 +272,7 @@ public final class AppModel {
         route = homeOf(me)
         if me.onboardingComplete {
             sendWaitingLogs(of: me.id)
+            renewPush(of: me.id)
         }
     }
 
@@ -398,7 +401,7 @@ public final class AppModel {
         return heldInvite != nil ? .friends : .home
     }
 
-    // MARK: - slice 4: push, the pages behind "More", the deletion, the audit of the dashboard round (NOT BUILT YET)
+    // MARK: - slice 4: push, the pages behind "More", the deletion, the audit of the dashboard round
     //
     // What changes in the behaviour above (the tests in `NotificationsTests`, `MoreTests`, `LogoutErasureTests`,
     // `DeleteAccountTests` say it exactly):
@@ -429,11 +432,98 @@ public final class AppModel {
 
     /// Hands the word to the login screen, once: a second call gets `nil`.
     public func takeLoginWord() -> LoginWord? {
-        nil // NOT BUILT YET
+        defer { loginWord = nil }
+        return loginWord
     }
 
     /// A tapped notification: the screen of its type (`PushTarget`), through the guards of `show(_:)`.
     public func openNotification(type: String?) {
-        // NOT BUILT YET
+        show(PushTarget.route(forType: type))
+    }
+
+    /// Raised by every logout and deletion: a registration of the start still on its way sends nothing after it.
+    @ObservationIgnored private var pushEpoch = 0
+    /// The account whose registration this run of the app has renewed already (once per start).
+    @ObservationIgnored private(set) var pushRenewedFor: String?
+
+    /// At the start of an account with a plan, in the background: its own registration is registered again; one of
+    /// another account or of nobody is ended, without a request and without a question.
+    private func renewPush(of userId: String) {
+        guard let push else {
+            return
+        }
+        let epoch = pushEpoch
+        let api = services.api(for: userId)
+        Task { @MainActor [weak self] in
+            let owner = push.owner.owner()
+            if owner == userId {
+                guard await push.permission.current() == .allowed, self?.pushRenewedFor != userId else {
+                    return
+                }
+                self?.pushRenewedFor = userId
+                guard let token = try? await push.registration.register(), let self, self.pushEpoch == epoch else {
+                    // Overtaken by a logout (or no token): nothing is sent after it.
+                    return
+                }
+                let registration = DeviceRegistration(deviceId: push.device.deviceId(), token: token)
+                _ = try? await api.send(Endpoint(.post, "/devices", body: registration, as: NoContent.self))
+            } else if await push.registration.isRegistered() {
+                // Nobody inherits a registration (LEG-03).
+                await push.registration.unregister()
+                push.owner.setOwner(nil)
+            }
+        }
+    }
+
+    /// Ends this device's notifications of the account: the server is told first (`POST /devices/remove`) when
+    /// `tellingTheServer` (at a logout; after a deletion the server has deleted the devices itself), a failure stops
+    /// nothing; then the registration is ended and the owner forgotten. Nothing when the registration is not the
+    /// account's.
+    func removePush(of userId: String, tellingTheServer: Bool) async {
+        pushEpoch += 1
+        guard let push, push.owner.owner() == userId else {
+            return
+        }
+        push.owner.setOwner(nil)
+        if tellingTheServer {
+            let reference = DeviceReference(deviceId: push.device.deviceId())
+            _ = try? await services.api(for: userId).send(Endpoint(.post, "/devices/remove", body: reference, as: NoContent.self))
+        }
+        await push.registration.unregister()
+        pushRenewedFor = nil
+    }
+
+    /// The device's registration was renewed for this account by the settings (no second one in this run).
+    func notePushRenewed(for userId: String) {
+        pushRenewedFor = userId
+    }
+
+    /// The server answered with the account (a part of the settings saved): it is the app's account from now on, its
+    /// language and zone included. Nothing else changes (not the screen).
+    func accountChanged(_ me: Me) {
+        guard account?.id == me.id else {
+            return
+        }
+        account = me
+    }
+
+    /// The account was deleted on the server (`DELETE /me` answered 204): the device forgets everything of it (its
+    /// logbook ERASED, what it keeps per account, its notifications without a request: the server deleted the devices),
+    /// and when the session is still this account's, the login gets its word in the account's language and the session
+    /// ends with `Session.end()` (no logout is sent, none is owed).
+    func accountDeleted(_ userId: String) async {
+        let language = account?.id == userId ? account?.locale : nil
+        dropInvite()
+        await eraseLogbook(of: userId)
+        await accountData.forget(userId: userId)
+        await removePush(of: userId, tellingTheServer: false)
+        let owner = services.session.userId
+        guard owner == nil || owner == userId else {
+            return
+        }
+        loginWord = LoginWord(text: Phrase(.settingsDeleteDone), language: language ?? self.language)
+        services.session.end()
+        account = nil
+        route = .login
     }
 }

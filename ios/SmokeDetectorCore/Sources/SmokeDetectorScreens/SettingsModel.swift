@@ -9,7 +9,6 @@ import SmokeDetectorCore
 /// it when `AppModel.route` is `.settings`, for `app.account` (a new one for every visit; NOT when the language changes:
 /// a choice not saved yet in one part stays), and calls `open()` once. The tests in `SettingsTests`,
 /// `SettingsAuditTests`, `PlanSettingsTests`, `DeleteAccountTests` and `NotificationsTests` say exactly what it must do.
-/// NOT BUILT YET: the bodies below are placeholders.
 ///
 /// Seven parts, each saved by itself with its own button and its own lane (one request at a time per part), each saying
 /// what the server answered: nothing is shown as saved that the server did not take. Everything goes through
@@ -36,20 +35,27 @@ public final class SettingsModel {
 
     /// `nil` when no account is loaded (`app.account`).
     public init?(app: AppModel) {
-        // NOT BUILT YET: `nil` without `app.account`, the account's id otherwise.
+        guard let account = app.account else {
+            return nil
+        }
         self.app = app
-        accountId = ""
-        profile = ProfileSettingsModel(app: app, accountId: "")
-        plan = PlanSettingsModel(app: app, accountId: "")
-        privacy = PrivacySettingsModel(app: app, accountId: "")
-        notifications = NotificationSettingsModel(app: app, accountId: "")
-        device = DeviceNotificationsModel(app: app, accountId: "")
-        data = DataExportModel(app: app, accountId: "")
-        deletion = DeleteAccountModel(app: app, accountId: "")
+        accountId = account.id
+        profile = ProfileSettingsModel(app: app, accountId: account.id)
+        plan = PlanSettingsModel(app: app, accountId: account.id)
+        privacy = PrivacySettingsModel(app: app, accountId: account.id)
+        notifications = NotificationSettingsModel(app: app, accountId: account.id)
+        device = DeviceNotificationsModel(app: app, accountId: account.id)
+        data = DataExportModel(app: app, accountId: account.id)
+        deletion = DeleteAccountModel(app: app, accountId: account.id)
+        // An answer of one part that carries the account (the profile's) shows its plan in the plan's part too.
+        profile.plan = plan
     }
 
     public func open() async {
-        // NOT BUILT YET
+        async let privacyLoaded: Void = privacy.load()
+        async let notificationsLoaded: Void = notifications.load()
+        async let deviceLoaded: Void = device.open()
+        _ = await (privacyLoaded, notificationsLoaded, deviceLoaded)
     }
 }
 
@@ -85,30 +91,92 @@ public final class ProfileSettingsModel {
     public private(set) var status: Phrase?
     public private(set) var isBusy = false
 
+    /// The plan's part of the same screen: shown the plan of an account this part's answer carries.
+    @ObservationIgnored weak var plan: PlanSettingsModel?
+
     init(app: AppModel, accountId: String) {
         self.app = app
         self.accountId = accountId
+        if let account = app.account {
+            fill(from: account)
+        }
     }
 
     /// The presets of `AvatarKey`, in order.
-    public static let avatars: [String] = [] // NOT BUILT YET
+    public static let avatars: [String] = (1...12).map { $0 < 10 ? "avatar-0\($0)" : "avatar-\($0)" }
 
     /// The zones offered: the device's known ones, with the account's and the device's added when missing.
     public var zones: [String] {
-        [] // NOT BUILT YET
+        var known = TimeZone.knownTimeZoneIdentifiers
+        for zone in [app.account?.timeZone, app.timeZone, timeZone].compactMap({ $0 }) where !zone.isEmpty && !known.contains(zone) {
+            known.append(zone)
+        }
+        return known
     }
 
     /// "Use this device's time zone (<zone>)" while the device's zone differs from the one chosen; `nil` otherwise.
     public var deviceZoneOffer: Phrase? {
-        nil // NOT BUILT YET
+        app.timeZone == timeZone ? nil : Phrase(.settingsProfileUseDeviceZone, .text(app.timeZone))
     }
 
     public func useDeviceZone() {
-        // NOT BUILT YET
+        timeZone = app.timeZone
     }
 
     public func save() async {
-        // NOT BUILT YET
+        guard !isBusy, let account = app.account else {
+            return
+        }
+        message = nil
+        status = nil
+        displayNameProblem = nil
+        guard !trimmed(displayName).isEmpty else {
+            displayNameProblem = Phrase(.settingsProfileNameRequired)
+            return
+        }
+        // Only what differs from the account; the name exactly as typed (the server trims it).
+        var request = UpdateMeRequest()
+        if trimmed(displayName) != account.displayName {
+            request.displayName = displayName
+        }
+        if avatar != account.avatar {
+            request.avatar = avatar
+        }
+        if language != account.locale {
+            request.locale = language
+        }
+        if timeZone != account.timeZone {
+            request.timeZone = timeZone
+        }
+        guard request != UpdateMeRequest() else {
+            status = Phrase(.settingsProfileUnchanged)
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let saved = try await app.services.api(for: accountId).send(Endpoint(.patch, "/me", body: request, as: Me.self))
+            // Only now: a changed language switches the app, a changed zone is the account's zone.
+            app.accountChanged(saved)
+            fill(from: saved)
+            plan?.follow(saved)
+            status = Phrase(.settingsProfileSaved)
+        } catch {
+            let explained = Problems.explain(error, fields: [.displayName])
+            if let atName = explained.fields[.displayName] {
+                displayNameProblem = atName
+            } else {
+                message = explained.message ?? Phrase(.problemUnexpected)
+            }
+        }
+    }
+
+    private func fill(from account: Me) {
+        displayName = account.displayName
+        avatar = account.avatar
+        language = account.locale
+        timeZone = account.timeZone
+        email = account.email
     }
 }
 
@@ -142,33 +210,128 @@ public final class PlanSettingsModel {
     public private(set) var status: Phrase?
     public private(set) var isBusy = false
 
+    /// The plan the form was last filled from: a plan of the same choice keeps what is typed.
+    @ObservationIgnored private var shown: CurrentPlan?
+
     init(app: AppModel, accountId: String) {
         self.app = app
         self.accountId = accountId
+        if let plan = app.account?.plan {
+            fill(from: plan)
+        }
     }
 
     /// Whether the target is asked (`goalMode` is `.reduce`).
     public var asksTarget: Bool {
-        false // NOT BUILT YET
+        goalMode == .reduce
     }
 
     /// `settings.plan.baseline`; `nil` without a plan.
     public var baselineWords: Phrase? {
-        nil // NOT BUILT YET
+        app.account?.plan.map { Phrase(.settingsPlanBaseline, .text(Self.oneDecimal($0.baseline, language: app.language))) }
     }
 
     /// `settings.plan.limit`; `nil` without a plan.
     public var limitWords: Phrase? {
-        nil // NOT BUILT YET
+        app.account?.plan.map { Phrase(.settingsPlanLimit, .number($0.dailyLimit)) }
     }
 
     /// `settings.plan.pending`; `nil` when the plan has no change waiting.
     public var pendingWords: Phrase? {
-        nil // NOT BUILT YET
+        guard let from = app.account?.plan?.pendingFrom, let day = LocalDate.dayMonthAndYear(from, language: app.language) else {
+            return nil
+        }
+        return Phrase(.settingsPlanPending, .text(day))
     }
 
     public func save() async {
-        // NOT BUILT YET
+        guard !isBusy, let plan = app.account?.plan else {
+            return
+        }
+        message = nil
+        status = nil
+        targetProblem = nil
+        // Compared as a number: " 04 " is the target 4 kept, and a kept target need not be below today's baseline.
+        let typed = trimmed(target)
+        let wholeNumber = !typed.isEmpty && typed.unicodeScalars.allSatisfy { ("0"..."9").contains($0) }
+        let kept = goalMode == plan.goalMode && (goalMode == .quit || (wholeNumber && Int(typed) == plan.target))
+        let newTarget: Int
+        if goalMode == .quit {
+            newTarget = 0
+        } else if typed.isEmpty {
+            targetProblem = Phrase(.fieldTargetRequired)
+            return
+        } else if !wholeNumber {
+            targetProblem = Phrase(.fieldTargetWrongType)
+            return
+        } else {
+            let value = Int(typed) ?? Int.max
+            if value < 1 {
+                targetProblem = Phrase(.fieldTargetTooLow)
+                return
+            }
+            if !kept, Double(value) >= plan.baseline {
+                targetProblem = Phrase(.fieldTargetMustBeBelowBaseline)
+                return
+            }
+            newTarget = value
+        }
+        if goalMode == plan.goalMode, newTarget == plan.target, taperSpeed == plan.taperSpeed, product == plan.defaultProduct {
+            status = Phrase(.settingsPlanUnchanged)
+            return
+        }
+        let request = PlanChangeRequest(goalMode: goalMode, target: newTarget, taperSpeed: taperSpeed, defaultProduct: product, lastSessionBefore: plan.lastSessionBefore)
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let saved = try await app.services.api(for: accountId).send(Endpoint(.put, "/me/plan", body: request, as: Me.self))
+            app.accountChanged(saved)
+            if let savedPlan = saved.plan {
+                fill(from: savedPlan)
+            }
+            status = Phrase(.settingsPlanSaved)
+        } catch {
+            let explained = Problems.explain(error, fields: [.target])
+            if let atTarget = explained.fields[.target] {
+                targetProblem = atTarget
+            } else {
+                message = explained.message ?? Phrase(.problemUnexpected)
+            }
+        }
+    }
+
+    /// The account's plan changed underneath (another part's answer): the form shows it when it is another choice.
+    func follow(_ account: Me) {
+        guard let plan = account.plan else {
+            return
+        }
+        if let shown, Self.sameChoice(shown, plan) {
+            return
+        }
+        fill(from: plan)
+    }
+
+    private func fill(from plan: CurrentPlan) {
+        shown = plan
+        goalMode = plan.goalMode
+        target = plan.goalMode == .quit ? "" : String(plan.target)
+        taperSpeed = plan.taperSpeed
+        product = plan.defaultProduct
+    }
+
+    private static func sameChoice(_ a: CurrentPlan, _ b: CurrentPlan) -> Bool {
+        a.goalMode == b.goalMode && a.target == b.target && a.taperSpeed == b.taperSpeed && a.defaultProduct == b.defaultProduct
+    }
+
+    /// At most one decimal, in the language of the app: "7.4", "7,4", "12".
+    static func oneDecimal(_ value: Double, language: Language) -> String {
+        let tenths = Int((value * 10).rounded())
+        let whole = NumberWords.format(tenths / 10, language: language)
+        let fraction = abs(tenths % 10)
+        guard fraction != 0 else {
+            return whole
+        }
+        return whole + (language == .de ? "," : ".") + String(fraction)
     }
 }
 
@@ -209,19 +372,64 @@ public final class PrivacySettingsModel {
     }
 
     public func choose(_ sharing: MilestoneSharing) {
-        // NOT BUILT YET
+        self.sharing = sharing
+        choiceProblem = nil
+        unknownNote = nil
     }
 
     public func setShowInFriendsFeed(_ on: Bool) {
-        // NOT BUILT YET
+        showInFriendsFeed = on
     }
 
     public func save() async {
-        // NOT BUILT YET
+        guard !isBusy, isLoaded else {
+            return
+        }
+        status = nil
+        // Exact: a value this version does not know is never replaced by a guess.
+        guard let sharing else {
+            choiceProblem = Phrase(.settingsPrivacyChoose)
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let request = SharingSettings(milestoneSharing: sharing.rawValue, showInFriendsFeed: showInFriendsFeed)
+            let saved = try await app.services.api(for: accountId).send(Endpoint(.put, "/me/settings", body: request, as: SharingSettings.self))
+            take(saved)
+            message = []
+            status = Phrase(.settingsPrivacySaved)
+        } catch {
+            message = [Phrase(.settingsNotSaved), Problems.explain(error).message ?? Phrase(.problemUnexpected)]
+        }
     }
 
     public func tryAgain() async {
-        // NOT BUILT YET
+        await load()
+    }
+
+    func load() async {
+        guard !isBusy else {
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let settings = try await app.services.api(for: accountId).send(Endpoint(.get, "/me/settings", as: SharingSettings.self))
+            take(settings)
+            loadProblem = []
+            isLoaded = true
+        } catch {
+            if !isLoaded {
+                loadProblem = [Phrase(.settingsFailed), Problems.explain(error).message ?? Phrase(.problemUnexpected)]
+            }
+        }
+    }
+
+    private func take(_ settings: SharingSettings) {
+        sharing = MilestoneSharing(rawValue: settings.milestoneSharing)
+        unknownNote = sharing == nil ? Phrase(.settingsPrivacyUnknown) : nil
+        showInFriendsFeed = settings.showInFriendsFeed
     }
 }
 
@@ -263,32 +471,109 @@ public final class NotificationSettingsModel {
 
     /// The times offered for each field: the 96 quarter hours `00:00` … `23:45`, and the shown values that are not one.
     public var times: [String] {
-        [] // NOT BUILT YET
+        var quarters = (0..<96).map { quarter in
+            let hour = quarter / 4
+            let minute = quarter % 4 * 15
+            return (hour < 10 ? "0\(hour)" : "\(hour)") + ":" + (minute < 10 ? "0\(minute)" : "\(minute)")
+        }
+        if let settings {
+            for time in [settings.reminderTime, settings.quietHours.from, settings.quietHours.until] where !quarters.contains(time) {
+                quarters.append(time)
+            }
+        }
+        return quarters
     }
 
     /// `settings.notifications.noQuietHours` while both quiet times are the same; `nil` otherwise.
     public var quietNote: Phrase? {
-        nil // NOT BUILT YET
+        guard let quiet = settings?.quietHours, quiet.from == quiet.until else {
+            return nil
+        }
+        return Phrase(.settingsNotificationsNoQuietHours)
     }
 
     public func isOn(_ kind: NotificationKind) -> Bool {
-        false // NOT BUILT YET
+        guard let settings else {
+            return false
+        }
+        return settings[keyPath: Self.path(of: kind)]
     }
 
     public func set(_ kind: NotificationKind, _ on: Bool) {
-        // NOT BUILT YET
+        settings?[keyPath: Self.path(of: kind)] = on
     }
 
     public func setTime(_ field: NotificationTimeField, _ time: String) {
-        // NOT BUILT YET
+        switch field {
+        case .reminderTime: settings?.reminderTime = time
+        case .quietFrom: settings?.quietHours.from = time
+        case .quietUntil: settings?.quietHours.until = time
+        }
+        fieldProblems.remove(field)
     }
 
     public func save() async {
-        // NOT BUILT YET
+        guard !isBusy, let settings else {
+            return
+        }
+        status = nil
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            // Everything: `PUT` replaces all of it.
+            let saved = try await app.services.api(for: accountId).send(Endpoint(.put, "/me/notification-settings", body: settings, as: NotificationSettings.self))
+            self.settings = saved
+            fieldProblems = []
+            message = []
+            status = Phrase(.settingsNotificationsSaved)
+        } catch {
+            var refused: Set<NotificationTimeField> = []
+            for fieldError in (error as? APIProblem)?.errors ?? [] {
+                switch fieldError.field {
+                case "reminderTime": refused.insert(.reminderTime)
+                case "quietHours.from": refused.insert(.quietFrom)
+                case "quietHours.until": refused.insert(.quietUntil)
+                default: break
+                }
+            }
+            fieldProblems = refused
+            message = refused.isEmpty
+                ? [Phrase(.settingsNotSaved), Problems.explain(error).message ?? Phrase(.problemUnexpected)]
+                : [Phrase(.settingsNotSaved)]
+        }
     }
 
     public func tryAgain() async {
-        // NOT BUILT YET
+        await load()
+    }
+
+    func load() async {
+        guard !isBusy else {
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            settings = try await app.services.api(for: accountId).send(Endpoint(.get, "/me/notification-settings", as: NotificationSettings.self))
+            loadProblem = []
+            isLoaded = true
+        } catch {
+            if !isLoaded {
+                loadProblem = [Phrase(.settingsFailed), Problems.explain(error).message ?? Phrase(.problemUnexpected)]
+            }
+        }
+    }
+
+    private static func path(of kind: NotificationKind) -> WritableKeyPath<NotificationSettings, Bool> {
+        switch kind {
+        case .checkInReminder: \.checkInReminder
+        case .streakAtRisk: \.streakAtRisk
+        case .duels: \.duels
+        case .leagues: \.leagues
+        case .reactions: \.reactions
+        case .nudges: \.nudges
+        case .badges: \.badges
+        }
     }
 }
 
@@ -344,27 +629,110 @@ public final class DeviceNotificationsModel {
 
     /// `settings.device.on`, `.off` or `.denied` for the state; `nil` while loading or unavailable.
     public var statusWords: Phrase? {
-        nil // NOT BUILT YET
+        switch state {
+        case .on: Phrase(.settingsDeviceOn)
+        case .off: Phrase(.settingsDeviceOff)
+        case .denied: Phrase(.settingsDeviceDenied)
+        case .loading, .unavailable: nil
+        }
     }
 
     public var canTurnOn: Bool {
-        false // NOT BUILT YET
+        state == .off && !isBusy
     }
 
     public var canTurnOff: Bool {
-        false // NOT BUILT YET
+        state == .on && !isBusy
     }
 
     public func open() async {
-        // NOT BUILT YET
+        guard let push = app.push else {
+            state = .unavailable
+            return
+        }
+        let permission = await push.permission.current()
+        let owner = push.owner.owner()
+        if permission == .denied {
+            state = .denied
+        } else if owner == accountId, permission == .allowed {
+            state = .on
+            // Registered again, once per account and run with what the start did.
+            guard app.pushRenewedFor != accountId else {
+                return
+            }
+            app.notePushRenewed(for: accountId)
+            do {
+                let token = try await push.registration.register()
+                _ = try await api.send(Endpoint(.post, "/devices", body: DeviceRegistration(deviceId: push.device.deviceId(), token: token), as: NoContent.self))
+            } catch {
+                notice = Phrase(.settingsDeviceNotRegistered)
+            }
+        } else {
+            // Nobody inherits a registration (LEG-03): one of another account or of nobody is ended, without a request.
+            if owner != accountId, await push.registration.isRegistered() {
+                await push.registration.unregister()
+                push.owner.setOwner(nil)
+            }
+            state = .off
+        }
     }
 
     public func turnOn() async {
-        // NOT BUILT YET
+        guard canTurnOn, let push = app.push else {
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        message = []
+        notice = nil
+        // The system's question, on the button only.
+        guard await push.permission.ask() == .allowed else {
+            state = .denied
+            return
+        }
+        let token: String
+        do {
+            token = try await push.registration.register()
+        } catch {
+            state = .off
+            message = [Phrase(.settingsPushNotOn)]
+            return
+        }
+        // Remembered right before the server is asked: a start in that moment must not find a registration of nobody.
+        push.owner.setOwner(accountId)
+        do {
+            _ = try await api.send(Endpoint(.post, "/devices", body: DeviceRegistration(deviceId: push.device.deviceId(), token: token), as: NoContent.self))
+            app.notePushRenewed(for: accountId)
+            state = .on
+        } catch {
+            push.owner.setOwner(nil)
+            await push.registration.unregister()
+            state = .off
+            message = [Phrase(.settingsPushNotOn), Problems.explain(error).message ?? Phrase(.problemUnexpected)]
+        }
     }
 
     public func turnOff() async {
-        // NOT BUILT YET
+        guard canTurnOff, let push = app.push else {
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        message = []
+        notice = nil
+        push.owner.setOwner(nil)
+        do {
+            _ = try await api.send(Endpoint(.post, "/devices/remove", body: DeviceReference(deviceId: push.device.deviceId()), as: NoContent.self))
+        } catch {
+            message = [Phrase(.settingsPushNotOff), Problems.explain(error).message ?? Phrase(.problemUnexpected)]
+        }
+        // Also when the server could not be told: this installation gets no pushes any more.
+        await push.registration.unregister()
+        state = .off
+    }
+
+    private var api: API {
+        app.services.api(for: accountId)
     }
 }
 
@@ -412,12 +780,29 @@ public final class DataExportModel {
     }
 
     public func download() async {
-        // NOT BUILT YET
+        guard !isBusy else {
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        message = nil
+        status = nil
+        export = nil
+        do {
+            let document = try await app.services.api(for: accountId).send(Endpoint(.get, "/me/export", as: ExportDocument.self))
+            // In memory only, for the share sheet: no file, nothing in `UserDefaults`, nothing in a log.
+            export = ExportFile(data: document.json, fileName: "smoke-detector-data.json", contentType: "application/json")
+            status = Phrase(.settingsDataReady)
+        } catch let problem as APIProblem where problem.status == 429 {
+            message = problem.retryAfterSeconds.map { Phrase(.settingsDataLimit, .number(Problems.minutesToWait($0))) } ?? Phrase(.problemRateLimitedLater)
+        } catch {
+            message = Problems.explain(error).message ?? Phrase(.problemUnexpected)
+        }
     }
 
     /// The share sheet was closed: the document is dropped from memory.
     public func handedOver() {
-        // NOT BUILT YET
+        export = nil
     }
 }
 
@@ -464,6 +849,46 @@ public final class DeleteAccountModel {
     }
 
     public func delete() async {
-        // NOT BUILT YET
+        guard !isBusy else {
+            return
+        }
+        message = nil
+        passwordProblem = password.isEmpty ? Phrase(.settingsDeletePasswordRequired) : nil
+        confirmProblem = confirmed ? nil : Phrase(.settingsDeleteConfirmRequired)
+        guard passwordProblem == nil, confirmProblem == nil else {
+            return
+        }
+        let request = DeleteMeRequest(password: password)
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            _ = try await app.services.api(for: accountId).send(Endpoint(.delete, "/me", body: request, as: NoContent.self))
+            password = ""
+            await app.accountDeleted(accountId)
+        } catch {
+            // After every answer, and without one: the password is never kept.
+            password = ""
+            message = Self.words(for: error)
+        }
+    }
+
+    private static func words(for error: any Error) -> Phrase {
+        guard let problem = error as? APIProblem else {
+            // No answer: the app does not claim either way, and forgets nothing on a guess.
+            return error is NetworkError ? Phrase(.settingsDeleteNoAnswerApp) : Phrase(.problemUnexpected)
+        }
+        if problem.type == "invalid_credentials" {
+            return Phrase(.settingsDeleteWrongPassword)
+        }
+        if problem.status == 429 {
+            return problem.retryAfterSeconds.map { Phrase(.settingsDeleteTooMany, .number(Problems.minutesToWait($0))) } ?? Phrase(.settingsDeleteTooManyLater)
+        }
+        if problem.status == 500, problem.type != APIProblem.unexpectedResponse {
+            return Phrase(.settingsDeleteServerFailed)
+        }
+        if [500, 502, 503, 504].contains(problem.status) {
+            return Phrase(.settingsDeleteNoAnswerApp)
+        }
+        return Problems.explain(error).message ?? Phrase(.problemUnexpected)
     }
 }
