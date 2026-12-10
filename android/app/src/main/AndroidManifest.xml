@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The connectivity watch: "the connection is back" for the offline start and the auto sync. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!--
+        Notifications on this device (FR-NOTIF-01): a runtime permission from Android 13 on, asked only from the button
+        "Turn on notifications on this device" (push/Push.kt). Nothing is shown with it until FCM exists.
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!--
+        allowBackup="false": the refresh token (noBackupFilesDir, under a Keystore key that a backup could not carry
+        anyway), the logbook (Room) and the notes of the device must never leave the phone in a backup or a device
+        transfer (NFR-06). The account lives on the server; a new phone means logging in again.
+        usesCleartextTraffic="false": https only (NFR-05); a debug build allows plain http to the development server
+        through its own network security config (src/debug).
+    -->
+    <application
+        android:name=".SmokeDetectorApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="false"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <!--
+            singleTask: one copy of the activity, so an invite link tapped in another app while this one runs reaches
+            it through onNewIntent.
+        -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!--
+                The invite link (FR-FRND-01): smokedetector://invite#<code>, handed to AppModel.inviteLinkOpened. Any app
+                or page can fire it, so the friends screen asks before a request is sent.
+                NOTE: an https App Link (autoVerify) needs /.well-known/assetlinks.json on the web host, a deployment
+                item; no host is declared here until that is decided.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="smokedetector" android:host="invite" />
+            </intent-filter>
+        </activity>
+
+        <!--
+            WorkManager (the background sync, sync/BackgroundSync.kt) starts with its default initializer (androidx
+            startup's InitializationProvider, merged from the library): the worker needs no factory of its own, it takes
+            what it needs from the Application.
+        -->
+    </application>
+</manifest>

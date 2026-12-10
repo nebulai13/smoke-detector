@@ -1890,7 +1890,7 @@ SoundManager / Haptics / Celebration overlay ← driven by server "events" in re
 | API client | `openapi-typescript` + `openapi-fetch` | `swift-openapi-generator` | `openapi-generator` (kotlin + ktor/okhttp) |
 | Local store / outbox | IndexedDB (via `idb`) + Service Worker | SwiftData | Room |
 | Background sync | on focus / online event | BGAppRefreshTask + foreground | WorkManager |
-| Token storage | access in memory, refresh in httpOnly cookie | Keychain | EncryptedSharedPreferences / DataStore+Tink |
+| Token storage | access in memory, refresh in httpOnly cookie | Keychain | AES-GCM under an Android Keystore key (§6.4) |
 | Push | Web Push (VAPID) via Service Worker | APNs | FCM |
 | i18n | i18next | String Catalogs | `strings.xml` (de/en) |
 | Tests | Vitest, Testing Library, MSW, Playwright | Swift Testing / XCTest, XCUITest | JUnit 5, Turbine, Compose UI tests, Robolectric |
@@ -3037,6 +3037,243 @@ light and of dark mode, one per colour scheme.
 - A hint "an update is available", or an automatic reload, to take a new version at once (today an open page
   gets the new version at its next navigation or reload).
 - Artwork for the icons (see above), and an `apple-touch-icon`.
+
+### 6.4 Android client: the core, the screens of slices 1 to 4, the app (step 10)
+
+**Built.** The core (`:core`, all 162 test runs pass, with the rules of the second audit and the raw call of the data
+export), the screens of slice 1 (the start and the account screens), slice 2 (the dashboard), slice 3 (friends, duels,
+leagues, the main menu, the invite link) and slice 4 (the feed, the progress, the settings, "More", deleting the
+account, notifications, the background sync) in `:screens`, with the rules of every audit (all 623 test runs pass),
+and the Android app over them (`:app`: compiles, passes Lint, shrinks with R8 for release; no tests of
+its own yet, never run on a device). How to build and test, the versions, which web tests were
+ported, changed or dropped, and the decisions of the implementation (transport, locks, scopes, storage):
+`android/README.md`.
+
+The Gradle project `android/` has three modules:
+
+| Module | What it is |
+|---|---|
+| `:core` | Plain Kotlin on the JVM, no Android classes, so its tests run in seconds: the API access, the session, the logbook with its outbox, the auto sync, and `createServices` (session, API, the API of one account). OkHttp, kotlinx.serialization, coroutines. Tested with JUnit 5 against a fake server (MockWebServer) that answers as `api/openapi.yaml` says |
+| `:screens` | Plain Kotlin on the JVM over `:core`: one screen model per screen (an immutable state in a `StateFlow`, actions that return their `Job`), texts as resource keys (`Text`), navigation as a value (`Route`), the device storage of the screens as interfaces. Tested on the JVM against the same fake server |
+| `:app` | The Android app (Compose, minSdk 26, `org.smokedetector.app`): thin Compose screens over the screen models, the device storage (Keystore, SharedPreferences, Room), the connectivity watch. WorkManager and FCM come later |
+
+The core follows the web core (§6.1) rule for rule. Where a native app differs:
+
+- **The refresh token is no cookie.** The app logs in with `refreshIn: body`, gets the refresh token in the answer and
+  sends it in the body of `/auth/refresh` and `/auth/logout` (`RefreshTokenRequest`), as the contract says for native
+  apps. It is kept behind an interface `TokenStore` (on Android: AES-GCM under an Android Keystore key, see "The app"
+  below; NFR-06). It is written after every login, confirmation and refresh (a refresh always replaces it), and removed after a
+  logout the server took, after `end()` and after a refused renewal. It is never logged. Without a stored refresh token
+  the app starts signed out and asks nothing. The access token stays in memory only.
+- **A logout that is owed keeps the refresh token.** The logout has to present it, so it stays stored until the server
+  took the logout, and is used for nothing else in between. The note itself is in an interface `DeviceFlags` (the
+  web's `localStorage` flag).
+- **The logbook store is an interface** (`LogbookStore`) instead of IndexedDB: one in memory for the tests, Room in
+  `:app`. One store per user (`logbookStoreName(userId)`). Two logbooks over the same store (the app in front and
+  a background worker) take turns when they sync, as the web's tabs do.
+- **Log ids are UUIDv7**, made on the device (the web uses v4).
+- **The auto sync** gets its moments from the app (connection back, app in front) as two flows; WorkManager's periodic
+  sync is added in `:app`.
+- **Calls are not typed yet.** The API takes and gives JSON; a client generated from the contract can replace that later.
+- No tabs: the web's "logout in one tab signs the other tabs out" has no counterpart.
+
+Rules a native client needs beyond the web core (from the audit of the iOS port; tests in `SessionNativeTest.kt` and at
+the end of `LogbookTest.kt`):
+
+- **A lost refresh answer must not cost the login.** The server has rotated; the old token is answered with the same new
+  one for 10 seconds only. A refresh try whose connection failed is asked again at once with the same token, inside the
+  same single-flight refresh: at most three tries in all, and only within 8 seconds of the first try. Every try keeps the
+  normal time limit, and a try that ran into it is not asked again: on a slow network a shorter limit would abandon tries
+  the server answers after 3 or 4 seconds, each of which has rotated the token. An answer of any kind is not asked again.
+  A logout, `end()` or a login in between ends the tries. (Changed on 2026-12-09 after the audit of the web rule; the
+  first version had a shorter time limit per try.)
+- **Storage that fails** never signs the user out: a rotated token that cannot be written is kept in memory and written
+  later; a store that cannot be read means "cannot tell". A login whose token cannot be stored fails. `logOut` and `end`
+  never throw.
+- **Late answers are dropped:** a login answer after a logout, `end` or a newer login signs nobody in, and its caller
+  gets a `CancellationException` (as on iOS, so that a screen does not carry on as if signed in).
+- **Second audit (built):** an owed logout delivered at the start never presents the token of a
+  login adopted in between; a login over an owed logout clears the note before it writes its token, and fails when the
+  note cannot be cleared; a listener that throws breaks nothing; https only, except plain http to `localhost`,
+  `127.0.0.1` and `10.0.2.2`; a logout that can neither read the token nor note itself removes the token; a rotated token
+  the store could not take is written before the next API request; a logbook store keeps an epoch that `clear` raises,
+  so a sync of another logbook writes nothing into a cleared store; a rejection of an item removed or corrected
+  meanwhile is not kept; an answer over 1 MiB is `unexpected_response` (at most 1 MiB and one byte is read); a request
+  that failed on a stale pooled connection goes out on a fresh one.
+- **Owed logout:** sent with the token it was owed for; only 204 delivers it; 400 and 422 give it up; anything else keeps
+  it owed. Only 401 `invalid_refresh_token` removes the stored token after a refresh.
+- **The session answer is checked** against the contract (`Bearer`, `expiresIn` at least 1, tokens not empty).
+- **No redirect, no cookie jar, no HTTP cache** in the HTTP client: a 3xx is `unexpected_response`.
+- **Logbook:** a sync after `clear` starts its own run, and the run of before takes nothing made after the clear. In a
+  sync answer, an unknown item status leaves the item pending, an unknown reason is "unknown", an unreadable day is left
+  out, and unknown members are ignored.
+- Nothing prints a token or a password, including `toString()` of the request types.
+
+How the transport keeps "no silent repeat" without losing the fallback to another address of the host: OkHttp's
+`retryOnConnectionFailure` stays on, and a network interceptor decides what may go out twice. Sent again: an attempt
+whose connection could not be made; an attempt on a pooled HTTP/1 connection that a read of 1 ms finds closed by the
+server before anything is written (OkHttp's own check looks only after 10 s of idleness); on HTTP/2, an attempt OkHttp
+reports as never started on the server (connection shut down, `REFUSED_STREAM`); once after a 408 or a 503 with
+`Retry-After: 0`. Never sent again: anything else that failed after it went out on a connection, also on a connection
+the server closes after it read the request. A logout is noted as owed before it is sent. `LogbookStore` has a
+`syncLock` and an epoch: one store object per user and process.
+
+**The screens (`:screens`, slice 1).** The web's shell and account gate are one model, `AppModel` (one per process):
+it restores the session, loads `GET /me`, leads to the login, the onboarding or the home screen, follows the session's
+listener, holds the account and its language, offers the offline start, keeps the back stack of the guest screens and
+the guards of the web's routes, and logs out (the web's `logOutHere`). Its state changes under a monitor (the session
+calls its listener synchronously); the start, the retries and the load of the account after a login take turns on a
+`Mutex`, and the session generation the last of them dealt with is remembered so that nothing loads twice. The login,
+registration, "forgot password", onboarding and offline-start models follow the web screens (`problems.ts` is
+`Problems.kt`: the words by status, type and field code, never the server's text). Where the app does what the web does
+not (decided for slice 1): consent texts out of date say "update the app"; mail links open the web page; the account's
+language only while an account is loaded, the device's otherwise.
+
+**The app (`:app`).** Compose over the screen models: one Android `ViewModel` per screen model (their store is emptied
+when another screen is shown, so no old password stays in memory), the root shows the screen of `AppModel.route`, the
+back button asks `AppModel.back()`. One `Services` and one `AppModel` per process, in the `Application`. Texts are
+resolved from `strings.xml` by key (a `when` the compiler checks); the account's language is applied with a
+configuration of the composition (no appcompat, the bundle not split by language). Colours of `docs/BRAND.md` as the web
+uses them (actions on `--air-deep` in light mode for contrast; problems neutral, never red). TalkBack: headings and pane
+titles, fields with label, hint and error, live regions, radio groups, checkbox rows; password fields hidden with
+autofill hints.
+
+Storage on the device, and why:
+
+- **Refresh token:** AES-256-GCM under a key in the Android Keystore, the IV and the ciphertext in one file in
+  `noBackupFilesDir`, written all or nothing. EncryptedSharedPreferences is deprecated; DataStore is not needed for one
+  value that is always replaced whole. A Keystore or file failure is "cannot tell" for the core (thrown without the
+  device's message); a token whose key is gone (Keystore reset) is removed, and the user logs in again.
+- **Owed logout, last account, per-account data:** SharedPreferences with `commit()`, so that a failed write is an error.
+- **Logbook:** Room, one database per account (`logbookStoreName`). The `LogbookStore` guarantees hold: a transaction all
+  or nothing and one at a time per store, the seq and the epoch in a table `clear` never empties, one store and one sync
+  lock per account and process.
+- **No backup and no device transfer** of any of it (`allowBackup="false"`, data extraction rules): a refresh token must
+  never reach another device, and a restored logbook could send logs twice or under another account.
+- **https only;** plain http to 10.0.2.2, localhost and 127.0.0.1 in debug builds only (a debug network security config).
+
+**The dashboard (slice 2)** is `Route.Home`: `DashboardModel` ports the web's `useToday.ts` and `DashboardScreen.tsx`
+(the optimistic count on top of the server's day, the day of a sync answer once the outbox is empty, an older answer
+never over a newer day, undo, refusals, the check-in and its celebration with the streak hint, the two earlier open
+days by the server's date, nudges dropped with a new date, the question before logging out). It starts the core's
+`startAutoSync` on `SyncTriggers` (the default network becoming validated, the app coming to the front); the app calls
+`dayMayHaveChanged()` on the date, time and zone broadcasts and on resume, and the server's answer alone moves "today".
+Sounds, haptics and animations are hooks until there are licensed assets (OQ-1).
+
+From the audit of the app: the activity is `FLAG_SECURE` (no screenshot, nothing in the recents screen); the last
+field of each form sends it from the keyboard; Room's schema is exported and committed (no destructive fallback); the
+release build runs R8 with keep rules for kotlinx.serialization, Room and OkHttp, and needs its server named from
+outside (`-Psmokedetector.releaseApiBaseUrl`; a debug build talks to `http://10.0.2.2:8080/api/v1`). A refresh token
+that can never be read again (cut short, a bad tag, its key gone or invalidated) is no token, so the app starts signed
+out instead of being stuck on "cannot start"; a failure that may pass stays "cannot tell". A logout whose token cannot
+be removed stays noted as owed.
+
+**Not encrypted at rest:** the Room logbook (health data) is protected by the app's sandbox only; at a logout it is
+compacted (`VACUUM`) so deleted rows do not linger in free pages (deleting the file would break a sync of the cached
+store still finishing). The SharedPreferences (owed-logout note, last account id, last product) are not encrypted
+either. `SendOnce` imports `okhttp3.internal.http2` classes, which pins the OkHttp version. IPv6 loopback (`[::1]`) is
+not accepted as a development address.
+
+**The second audit of the screens.** A real deadlock: the session calls `AppModel`'s listener under the session's lock,
+and `AppModel` asked the session under its own lock. Rule since: `AppModel` never calls the session (or a store, a
+logbook, another model) while it holds its lock; it reads first, takes the lock only for the change, and re-validates
+with a counter its session listeners raise under that lock. A start that cannot go on while the session ends ends at
+the login. The dashboard: a failed undo keeps the count and "Undo"; the earlier open days are asked again after a
+failure, dropped with a new date, and only the two days before the server's today are open; an older answer never
+replaces newer progress or a newer day (a check-in's answer only marks the newer day checked in); the first sync never
+shows a day of its answer as today (only the dashboard's answer says what today is, and a sync that changed the server's
+day makes reloads asked before it count as older); a new date drops the celebration, "Undo" and the optimistic +1s; a
+partial sync does not count a log twice (more written changes than items waiting: the oldest have left the outbox);
+nothing escapes uncaught (a handler on the model's scope says "something unexpected" and reports the exception's class
+name to the logger); a log or a product written while a real logout runs is taken out again afterwards (the clearing is
+never waited for), but closing the dashboard (a switch of tab) is no logout: a +1 tapped just before is finished and
+kept, its product remembered, nothing of the account forgotten (the write starts even when the screen closes first, and
+runs where a close cannot cut it); log and check-in are refused while the logout runs; a dashboard asked with another
+account's token says so with a working "Try again". After the third audit also: an answer dropped as older does not
+count as loaded (a failing reload after it shows the load error with "Try again"); the day a sync's answer brings for
+today is shown also when a later batch found no connection, so the count never drops below the server's. States and
+texts print keys and type names only.
+
+**Slice 3: friends, duels, leagues and the main menu.** The main menu is in `AppModel` (`MainTab`, `openMain`). An invite
+link is held in `AppModel`'s memory with the account it belongs to, dropped at a logout, an ended session or another
+account, and a friend request from it is sent only after the user's yes on the friends screen. Each screen model maps an
+answer at once to what the screen shows and keeps nothing else: the friends screen holds no time of anything, a running
+duel only who is ahead and the friend's counted days, a running league no rank and no percentage of a friend. Friends and
+duels change one thing at a time; a load's answer is shown only when it is the newest. The app shows them above a bottom
+bar of the five entries; invite links arrive as `smokedetector://invite#<code>` (one activity, `singleTask`, once per
+intent). An https App Link needs `/.well-known/assetlinks.json` on the web host: a deployment decision for the owner.
+
+**From the audit of the app:** the logbook database is opened with `secure_delete` on; the compaction at a logout reads
+the checkpoint's answer and tries again while it is busy; a function deletes an account's logbook files for good (no
+account deletion on Android yet, so nothing calls it); a key that is unusable for good counts as "never readable" and is
+replaced at the next write; the day receiver is registered only while the dashboard is in front; a screen whose account
+is gone in that instant shows "Loading…" instead of crashing.
+
+**The third audit (slice 3 and the app).** The app model decides the held invite and the login note under its lock and
+publishes them after releasing it, one publisher at a time and always the newest decision, never waiting; the session's
+listeners leave the publication to the app's scope. While an invite question is open, further links are dropped; a
+link while signed out leaves the guest screen shown alone. Screen models report what they did not expect to
+`ScreensLog`, by class name only. Intents from outside are read inside a try and handed over once, never from the
+recents screen. The stored refresh token is given up only for a key that is gone, unrecoverable or permanently
+invalidated, a bad tag or a file cut short; any other Keystore failure keeps it ("cannot start" with "Try again").
+
+**Slice 4: the feed, the progress, the settings, "More", deleting the account, notifications, the background sync.**
+The screen models follow the same rules (one monitor per model or settings region, the whole state built in one step,
+work in a child job that `close()` cancels, answers mapped at once and contract classes never kept, the lock rule of the
+second audit). The export's bytes live in the state only until they are handed over; the password is emptied after
+every answer. Deleting the account runs in the app's scope: after a 204 the device is cleaned step by step in a part
+that cannot be cancelled (the logbook erased for good, the per-account notes, the remembered account, the push
+device), then `Session.end()` only while the session is still that account's. Push (`PushDevice`, one per process): the
+permission is asked from the button only, nobody inherits a registration, a logout removes it from the server first,
+and a registration checks after every suspension that the account is still the one that asked. The background sync
+sends only the logbook of the account last signed in, with that account's own session.
+
+The core reads `GET /me/export` up to 16 MiB (`MAX_EXPORT_BYTES`, with a test of its own); every other answer keeps
+1 MiB.
+
+The app: the export is saved where the user picks, through the system's "save as" picker
+(`ACTION_CREATE_DOCUMENT`): the bytes the server sent (`Api.downloadExport`, never parsed and written again) go to the
+chosen file, and only then is it "handed over"; a cancelled picker or a failed write keeps the export ready, without a
+second download. No cache file and no `FileProvider` any more (a leftover `cache/export` of older builds is removed at
+the start, at a logout and at a deletion). `Logbooks.erase`
+closes the account's Room database under its lock and deletes its files (`-journal`, `-shm`, `-wal`); the process never
+opens it again. `POST_NOTIFICATIONS` is asked from the button only; `PushTokens` answers "not available" until a
+Firebase project exists (an owner decision: `google-services.json`, `firebase-messaging`, the server's FCM
+credentials). The background sync is a WorkManager 2.12 `CoroutineWorker` over `syncInBackground`: one unique one-time
+request (`KEEP`) with a network constraint and exponential backoff, enqueued when logs wait, cancelled when the account
+goes. A placeholder adaptive launcher icon in the brand's colour.
+
+**The final audit of slice 4.** A tapped notification during the start is held while the route is `Loading` and opened
+once the account is loaded; a sign-out or a failed start drops it; the offline start and "cannot start" ignore it. A
+session that ends by itself launches `PushDevice.sessionEnded` for the account that was loaded: registrations under way
+are overtaken, and the token is deleted and the owner forgotten without a request (the server removes the device when
+FCM reports the token gone). Profile and plan saves run `ATOMIC` and `NonCancellable`: closing the settings cannot cut
+a request that was sent, and its answer still reaches `AppModel.account`. The plan form follows a changed choice only
+(goal, target, pace, product), the profile form each field it has not edited. The first load of friends, duels and
+leagues that ends with neither an answer nor an error shows "something unexpected" with "Try again".
+
+**Known limits (Android):**
+
+- A deletion of the account whose answer was lost (the server deleted it, the app never heard the 204) leaves the
+  account's data on the phone until the next logout there, as on iOS and the web.
+- Between the check that the session is still the deleted account's and `Session.end()` there is a tiny window in
+  which a renewal to another account could slip in: the session has no "end if it is still this account".
+- A `/devices/remove` that fails (at a logout or a deletion) is not repeated; the server keeps that device until FCM
+  reports the token gone (the token is deleted on the phone in any case).
+- The notification permission's "refused for good" is only seen after the second refusal (Android offers no other
+  signal).
+
+**Not built yet:** FCM, sounds and animations, focus handling (the app moves the focus nowhere yet). The owner's first
+run on a real phone: the ordered checklist in `android/README.md` ("First run on a real phone").
+
+**What only a device can show** (`android/README.md` "What to check on a real device" and the lists of the screens, of
+the dashboard and of the app; from the audit also: process death with typed input, the stale-connection probe on a
+real TLS socket, TalkBack's voice with the per-account language, the recents screen with `FLAG_SECURE`, the date
+broadcasts, the shrunk release app): the token store on the Keystore (restarts, "clear storage", a reset Keystore, devices whose Keystore fails
+now and then); Room under process death; the outbox through flight mode; a refresh while the connection drops; captive
+portals and networks that are never validated; autofill with a password manager; TalkBack, focus and font scaling; the
+switch of language with the account; edge-to-edge and the keyboard on Android 15 and later; Logcat free of tokens; two
+accounts one after the other on one phone; OkHttp on Android and the fallback from IPv6 to IPv4 on a real network.
 
 ---
 

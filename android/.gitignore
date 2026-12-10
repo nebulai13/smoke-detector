@@ -1,0 +1,8 @@
+# Machine-specific: where the Android SDK lives (sdk.dir). Never commit.
+local.properties
+.gradle/
+.kotlin/
+build/
+.idea/
+*.iml
+captures/

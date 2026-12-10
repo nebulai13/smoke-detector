@@ -1,0 +1,114 @@
+{
+  "_comment": "Words only the native app has (no key in web/src/i18n). Read by gen_strings.py.",
+  "placeholder": {
+    "en": "The app is being built.",
+    "de": "Die App wird gerade gebaut."
+  },
+  "onboarding_disclaimer": {
+    "en": "Smoke Detector is not a medical product and gives no medical advice. If you have questions about your health or about stopping, talk to a doctor.",
+    "de": "Smoke Detector ist kein Medizinprodukt und gibt keinen medizinischen Rat. Wenn du Fragen zu deiner Gesundheit oder zum Aufhören hast, sprich mit einer Ärztin oder einem Arzt."
+  },
+  "register_outdatedApp": {
+    "en": "This version of the app is out of date. Update the app to register.",
+    "de": "Diese Version der App ist nicht mehr aktuell. Aktualisiere die App, um dich zu registrieren."
+  },
+  "mail_opensInBrowser": {
+    "en": "The link opens the Smoke Detector website in your browser. When you are done there, come back and log in here.",
+    "de": "Der Link öffnet die Website von Smoke Detector in deinem Browser. Wenn du dort fertig bist, komm zurück und melde dich hier an."
+  },
+  "_slice2": "slice 2: the dashboard. The web says 'This browser does not let the app keep your logs. Is it in private mode?'; a phone has no private mode, its storage fails or is full.",
+  "dashboard_cannotKeepLogs": {
+    "en": "The app cannot keep your logs on this device right now. Is its storage full?",
+    "de": "Die App kann deine Einträge auf diesem Gerät gerade nicht speichern. Ist der Speicher voll?"
+  },
+  "_slice3": "slice 3: friends. The web copies the invite link to the clipboard; the app hands it to the share sheet of the system as well.",
+  "friends_share": {
+    "en": "Share the link",
+    "de": "Link teilen"
+  },
+  "_slice3_invite": "slice 3: decided for the native apps: any app or web page can fire the app's link, so a friend request from a link is sent only after the user says yes.",
+  "friends_confirmInvite": {
+    "en": "Send a friend request with this invite code?",
+    "de": "Mit diesem Einladungscode eine Freundschaftsanfrage senden?"
+  },
+  "friends_inviteDismiss": {
+    "en": "Do not send",
+    "de": "Nicht senden"
+  },
+  "_slice4_push": "slice 4: notifications on this device. The web's words say 'in this browser'; the app's are about the device, the system's permission and the FCM token (NotificationsModel).",
+  "push_title": {
+    "en": "Notifications on this device",
+    "de": "Mitteilungen auf diesem Gerät"
+  },
+  "push_unavailable": {
+    "en": "This device cannot get notifications of the app yet.",
+    "de": "Dieses Gerät kann noch keine Mitteilungen der App bekommen."
+  },
+  "push_denied": {
+    "en": "Notifications of the app are not allowed on this device. You can change that in the system settings of the app.",
+    "de": "Mitteilungen der App sind auf diesem Gerät nicht erlaubt. Das kannst du in den Systemeinstellungen der App ändern."
+  },
+  "push_off": {
+    "en": "Notifications are off on this device.",
+    "de": "Mitteilungen sind auf diesem Gerät aus."
+  },
+  "push_on": {
+    "en": "Notifications are on for this device.",
+    "de": "Mitteilungen sind auf diesem Gerät an."
+  },
+  "push_turnOn": {
+    "en": "Turn on notifications on this device",
+    "de": "Mitteilungen auf diesem Gerät einschalten"
+  },
+  "push_turnOff": {
+    "en": "Turn off notifications on this device",
+    "de": "Mitteilungen auf diesem Gerät ausschalten"
+  },
+  "push_notAnswered": {
+    "en": "The question was not answered, so notifications stay off.",
+    "de": "Die Frage wurde nicht beantwortet, darum bleiben Mitteilungen aus."
+  },
+  "push_notRegistered": {
+    "en": "The server could not be told that notifications are on for this device, so they may not arrive. The app tries again at the next start.",
+    "de": "Dem Server konnte nicht gesagt werden, dass Mitteilungen auf diesem Gerät an sind, darum kommen sie vielleicht nicht an. Die App versucht es beim nächsten Start noch einmal."
+  },
+  "_slice4_data": "slice 4: the web downloads the export; the app hands it to the share sheet.",
+  "settings_data_handedOver": {
+    "en": "Your data was saved as a file.",
+    "de": "Deine Daten wurden als Datei gespeichert."
+  },
+  "_slice4_delete": "slice 4: the web says 'Load the page again to find out'; an app has no page to load.",
+  "settings_delete_noAnswer": {
+    "en": "No answer from the server. Your account may or may not be deleted. Close the app and open it again to find out.",
+    "de": "Keine Antwort vom Server. Dein Konto ist vielleicht gelöscht, vielleicht nicht. Schließ die App und öffne sie wieder, um es herauszufinden."
+  },
+  "_slice4_plan": "slice 4: the plan in the settings, the words of settings.plan.* on the web branch dev/web-leftovers. App-only until that branch is merged: then Text.kt names the web keys and these entries go.",
+  "settings_plan_title": {
+    "en": "Your plan",
+    "de": "Dein Plan"
+  },
+  "settings_plan_baseline": {
+    "en": "Your baseline now: {{baseline}} a day. It follows what you log, week by week.",
+    "de": "Deine Basis jetzt: {{baseline}} am Tag. Sie folgt dem, was du einträgst, Woche für Woche."
+  },
+  "settings_plan_limit": {
+    "en": "Your limit today: {{limit}}.",
+    "de": "Dein Limit heute: {{limit}}."
+  },
+  "settings_plan_pending": {
+    "en": "Your change counts from {{date}}. Until then your limit follows the plan as it was.",
+    "de": "Deine Änderung gilt ab {{date}}. Bis dahin richtet sich dein Limit nach dem Plan, wie er war."
+  },
+  "settings_plan_save": {
+    "en": "Save the plan",
+    "de": "Plan speichern"
+  },
+  "settings_plan_saved": {
+    "en": "Plan saved. Nothing you reached is reset.",
+    "de": "Plan gespeichert. Nichts von dem, was du erreicht hast, wird zurückgesetzt."
+  },
+  "settings_plan_unchanged": {
+    "en": "Nothing was changed.",
+    "de": "Es wurde nichts geändert."
+  }
+}
