@@ -3183,10 +3183,15 @@ replaces newer progress or a newer day (a check-in's answer only marks the newer
 shows a day of its answer as today (only the dashboard's answer says what today is, and a sync that changed the server's
 day makes reloads asked before it count as older); a new date drops the celebration, "Undo" and the optimistic +1s; a
 partial sync does not count a log twice (more written changes than items waiting: the oldest have left the outbox);
-nothing escapes uncaught (a handler on the model's scope says "something unexpected"); a log or a product written while
-the logout runs is taken out again afterwards (the clearing is never waited for); log and check-in are refused while
-the logout runs; a dashboard asked with another account's token says so with a working "Try again". States and texts
-print keys and type names only.
+nothing escapes uncaught (a handler on the model's scope says "something unexpected" and reports the exception's class
+name to the logger); a log or a product written while a real logout runs is taken out again afterwards (the clearing is
+never waited for), but closing the dashboard (a switch of tab) is no logout: a +1 tapped just before is finished and
+kept, its product remembered, nothing of the account forgotten (the write starts even when the screen closes first, and
+runs where a close cannot cut it); log and check-in are refused while the logout runs; a dashboard asked with another
+account's token says so with a working "Try again". After the third audit also: an answer dropped as older does not
+count as loaded (a failing reload after it shows the load error with "Try again"); the day a sync's answer brings for
+today is shown also when a later batch found no connection, so the count never drops below the server's. States and
+texts print keys and type names only.
 
 **Slice 3: friends, duels, leagues and the main menu.** The main menu is in `AppModel` (`MainTab`, `openMain`). An invite
 link is held in `AppModel`'s memory with the account it belongs to, dropped at a logout, an ended session or another
@@ -3202,6 +3207,14 @@ the checkpoint's answer and tries again while it is busy; a function deletes an 
 account deletion on Android yet, so nothing calls it); a key that is unusable for good counts as "never readable" and is
 replaced at the next write; the day receiver is registered only while the dashboard is in front; a screen whose account
 is gone in that instant shows "Loading…" instead of crashing.
+
+**The third audit (slice 3 and the app).** The app model decides the held invite and the login note under its lock and
+publishes them after releasing it, one publisher at a time and always the newest decision, never waiting; the session's
+listeners leave the publication to the app's scope. While an invite question is open, further links are dropped; a
+link while signed out leaves the guest screen shown alone. Screen models report what they did not expect to
+`ScreensLog`, by class name only. Intents from outside are read inside a try and handed over once, never from the
+recents screen. The stored refresh token is given up only for a key that is gone, unrecoverable or permanently
+invalidated, a bad tag or a file cut short; any other Keystore failure keeps it ("cannot start" with "Try again").
 
 **Slice 4: the feed, the progress, the settings, "More", deleting the account, notifications, the background sync.**
 The screen models follow the same rules (one monitor per model or settings region, the whole state built in one step,
