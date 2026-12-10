@@ -551,7 +551,7 @@
     <string name="push_turnOff">Turn off notifications on this device</string>
     <string name="push_notAnswered">The question was not answered, so notifications stay off.</string>
     <string name="push_notRegistered">The server could not be told that notifications are on for this device, so they may not arrive. The app tries again at the next start.</string>
-    <string name="settings_data_handedOver">Your data was handed over as a file.</string>
+    <string name="settings_data_handedOver">Your data was saved as a file.</string>
     <string name="settings_delete_noAnswer">No answer from the server. Your account may or may not be deleted. Close the app and open it again to find out.</string>
     <string name="settings_plan_title">Your plan</string>
     <string name="settings_plan_baseline">Your baseline now: %1$s a day. It follows what you log, week by week.</string>

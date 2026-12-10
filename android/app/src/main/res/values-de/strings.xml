@@ -551,7 +551,7 @@
     <string name="push_turnOff">Mitteilungen auf diesem Gerät ausschalten</string>
     <string name="push_notAnswered">Die Frage wurde nicht beantwortet, darum bleiben Mitteilungen aus.</string>
     <string name="push_notRegistered">Dem Server konnte nicht gesagt werden, dass Mitteilungen auf diesem Gerät an sind, darum kommen sie vielleicht nicht an. Die App versucht es beim nächsten Start noch einmal.</string>
-    <string name="settings_data_handedOver">Deine Daten wurden als Datei übergeben.</string>
+    <string name="settings_data_handedOver">Deine Daten wurden als Datei gespeichert.</string>
     <string name="settings_delete_noAnswer">Keine Antwort vom Server. Dein Konto ist vielleicht gelöscht, vielleicht nicht. Schließ die App und öffne sie wieder, um es herauszufinden.</string>
     <string name="settings_plan_title">Dein Plan</string>
     <string name="settings_plan_baseline">Deine Basis jetzt: %1$s am Tag. Sie folgt dem, was du einträgst, Woche für Woche.</string>

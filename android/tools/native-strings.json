@@ -74,8 +74,8 @@
   },
   "_slice4_data": "slice 4: the web downloads the export; the app hands it to the share sheet.",
   "settings_data_handedOver": {
-    "en": "Your data was handed over as a file.",
-    "de": "Deine Daten wurden als Datei übergeben."
+    "en": "Your data was saved as a file.",
+    "de": "Deine Daten wurden als Datei gespeichert."
   },
   "_slice4_delete": "slice 4: the web says 'Load the page again to find out'; an app has no page to load.",
   "settings_delete_noAnswer": {

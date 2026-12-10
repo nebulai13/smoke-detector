@@ -412,7 +412,7 @@ class SettingsTest {
 
         assertNull(screen.data.export)
         assertEquals(text(StringKey.SettingsDataHandedOver), screen.data.status)
-        assertEquals("Your data was handed over as a file.", say(screen.data.status))
+        assertEquals("Your data was saved as a file.", say(screen.data.status))
     }
 
     @Test
