@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    What the FileProvider of the data export may serve: the folder cache/export/ and nothing else (one file at a time,
+    deleted when the share sheet comes back and at the next start). See export/ExportFiles.kt.
+-->
+<paths>
+    <cache-path name="export" path="export/" />
+</paths>
