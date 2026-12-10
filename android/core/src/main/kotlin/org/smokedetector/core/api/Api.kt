@@ -80,6 +80,15 @@ public interface Api {
         pathParams: Map<String, String> = emptyMap(),
         query: Map<String, String> = emptyMap(),
     ): JsonElement?
+
+    /**
+     * `GET /me/export` (FR-ACC-07, GDPR Art. 20): the data export as the very bytes the server sent, never parsed into a
+     * tree and written out again (numbers, spaces and escapes stay as they were). The same account binding, renewal of
+     * the token and failures as every call; read up to [MAX_EXPORT_BYTES]. An answer that is not a JSON object (a
+     * captive portal's page) is `ApiProblem` `unexpected_response`: checked cheaply, by its first and last non-blank
+     * bytes being `{` and `}`, without building a tree.
+     */
+    public suspend fun downloadExport(): ByteArray
 }
 
 /**
@@ -131,13 +140,29 @@ private class HttpApi(
     override suspend fun delete(path: String, body: JsonElement?, pathParams: Map<String, String>, query: Map<String, String>): JsonElement? =
         call("DELETE", path, body, pathParams, query)
 
+    override suspend fun downloadExport(): ByteArray {
+        val answer = send("GET", EXPORT_PATH, null, emptyMap(), emptyMap())
+        if (!looksLikeJsonObject(answer.bytes)) throw unexpectedResponse(answer.status)
+
+        return answer.bytes
+    }
+
     private suspend fun call(
         method: String,
         path: String,
         body: JsonElement?,
         pathParams: Map<String, String>,
         query: Map<String, String>,
-    ): JsonElement? {
+    ): JsonElement? = successBody(send(method, path, body, pathParams, query))
+
+    /** Sends the request (and once more after a renewal of the token, see the class) and answers its success. */
+    private suspend fun send(
+        method: String,
+        path: String,
+        body: JsonElement?,
+        pathParams: Map<String, String>,
+        query: Map<String, String>,
+    ): Answer {
         // Before anything is sent: a parameter that would lead elsewhere fails here, not on the server.
         val url = urlOf(path, pathParams, query)
         // A rotated refresh token the store could not take before is written now, before anything else goes out.
@@ -147,7 +172,7 @@ private class HttpApi(
         // The export alone may be large; every other answer keeps the limit of 1 MiB.
         val limit = if (method == "GET" && path == EXPORT_PATH) MAX_EXPORT_BYTES else MAX_ANSWER_BYTES
         val first = sendOnce(method, url, body, tokenUsed, limit)
-        if (first.isSuccess) return successBody(first)
+        if (first.isSuccess) return first
         val problem = problemFrom(first)
         // Only an expired or unknown access token is renewed: a wrong password (`invalid_credentials`) is a 401 as well,
         // and a new token would not change it. And only for a request that was sent with a token of the session that is
@@ -164,7 +189,7 @@ private class HttpApi(
             throw problem
         }
         val again = sendOnce(method, url, body, renewedToken, limit)
-        if (again.isSuccess) return successBody(again)
+        if (again.isSuccess) return again
 
         // Refused again, also with 401: there is no second renewal.
         throw problemFrom(again)
@@ -213,6 +238,14 @@ private class HttpApi(
     }
 
     private companion object {
+        /** A JSON object at a glance: its first and last non-blank bytes are `{` and `}`. */
+        fun looksLikeJsonObject(bytes: ByteArray): Boolean {
+            val blank = { byte: Byte -> byte == ' '.code.toByte() || byte == '\t'.code.toByte() || byte == '\n'.code.toByte() || byte == '\r'.code.toByte() }
+            val first = bytes.indexOfFirst { !blank(it) }
+            val last = bytes.indexOfLast { !blank(it) }
+            return first >= 0 && last > first && bytes[first] == '{'.code.toByte() && bytes[last] == '}'.code.toByte()
+        }
+
         val PATH_PARAMETER = Regex("\\{([^}/]+)}")
 
         /** Percent-encodes everything but the unreserved characters of RFC 3986, so a value stays one segment. */
