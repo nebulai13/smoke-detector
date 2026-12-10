@@ -1,8 +1,5 @@
 package org.smokedetector.app.ui
 
-import android.content.ActivityNotFoundException
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,18 +20,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import org.smokedetector.app.R
 import org.smokedetector.app.SmokeDetectorApp
-import org.smokedetector.app.export.ExportFiles
 import org.smokedetector.core.logging.ProductType
 import org.smokedetector.screens.DataExportModel
 import org.smokedetector.screens.DeleteAccountModel
@@ -306,43 +299,27 @@ private fun PushRegion(model: NotificationsModel) {
 // --- your data ---
 
 /**
- * "Download my data": the model fetches the export; once it is there, it is written to the one file of the export
- * folder and handed to the share sheet ([ExportFiles]); the model is told at once ([DataExportModel.handedOver]: it
- * drops the bytes) or, when the file cannot be written or no app takes it, [DataExportModel.handOverFailed]. The file is
- * deleted when the share sheet comes back (on the process's scope, so also when the screen went meanwhile).
+ * "Download my data": the model fetches the export; once it is there, the system's "save as" picker opens once
+ * ([org.smokedetector.app.export.ExportSaver], whose launcher the activity registered) and the export is written to the
+ * document the user chose, then [DataExportModel.handedOver]. A cancelled picker or a failed write is
+ * [DataExportModel.handOverFailed]: the model keeps the export, and the button opens the picker again instead of
+ * downloading a second time.
  */
 @Composable
 private fun DataRegion(app: SmokeDetectorApp, model: DataExportModel) {
     val state by model.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val title = stringResource(R.string.settings_data_title)
-    val share = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        app.scope.launch { ExportFiles.clean(app) }
-    }
     val export = state.export
     LaunchedEffect(export) {
-        if (export == null) return@LaunchedEffect
-        val intent = try {
-            ExportFiles.shareIntent(context, export, title)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            model.handOverFailed()
-            return@LaunchedEffect
-        }
-        try {
-            share.launch(intent)
-            model.handedOver()
-        } catch (_: ActivityNotFoundException) {
-            app.scope.launch { ExportFiles.clean(app) }
-            model.handOverFailed()
-        }
+        if (export != null) app.exportSaver.offer(model, export)
     }
-    Heading(title)
+    Heading(stringResource(R.string.settings_data_title))
     Paragraph(stringResource(R.string.settings_data_about))
     state.status?.let { Status(words(it)) }
     Alert(state.message)
-    MainButton(stringResource(R.string.settings_data_download), busy = state.working) { model.download() }
+    MainButton(stringResource(R.string.settings_data_download), busy = state.working) {
+        val ready = model.state.value.export
+        if (ready != null) app.exportSaver.save(model, ready) else model.download()
+    }
 }
 
 // --- deleting the account ---

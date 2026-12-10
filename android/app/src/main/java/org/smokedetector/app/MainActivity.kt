@@ -42,6 +42,10 @@ import org.smokedetector.app.ui.SmokeDetectorUi
  * **The notification permission** (Android 13 and later): the activity registers the launcher of the system's question
  * and hands it to the process's [org.smokedetector.app.push.AndroidPushPermission], which uses it when the settings'
  * button asks; a rotation registers it again and the answer still arrives.
+ *
+ * **The "save as" picker of the data export** (FR-ACC-07) is registered the same way and handed to the process's
+ * [org.smokedetector.app.export.ExportSaver]: the settings open it, the answer (the document chosen, or none) goes to the
+ * saver, which takes the export from the settings' model at that moment.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,6 +59,12 @@ class MainActivity : ComponentActivity() {
             app.pushPermission.answered(granted)
         }
         app.pushPermission.attach(this, permission)
+        // The "save as" picker of the data export: registered here, not in a composable, so that its answer arrives
+        // also after a rotation or when the settings were left meanwhile.
+        val saveAs = registerForActivityResult(ActivityResultContracts.CreateDocument(EXPORT_TYPE)) { uri ->
+            app.exportSaver.chosen(uri)
+        }
+        app.exportSaver.attach(this, saveAs)
         if (savedInstanceState == null) handOver(intent)
         setContent { SmokeDetectorUi(app, leave = ::finish) }
     }
@@ -66,7 +76,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        (application as SmokeDetectorApp).pushPermission.detach(this)
+        val app = application as SmokeDetectorApp
+        app.pushPermission.detach(this)
+        app.exportSaver.detach(this)
         super.onDestroy()
     }
 
@@ -117,6 +129,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** The extra of a tapped notification that names its type (`duel_result`, `reaction`, …). */
         const val PUSH_TYPE = "type"
+
+        /** The type of the data export's document (the model's `ExportFile.mimeType`). */
+        private const val EXPORT_TYPE = "application/json"
 
         private const val PUSH_TAKEN = "org.smokedetector.app.PUSH_TAKEN"
         private const val INVITE_SCHEME = "smokedetector"
