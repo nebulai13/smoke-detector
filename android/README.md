@@ -3,13 +3,16 @@
 Step 10 of the build plan (`docs/HLD.md` §10), first part: the core without screens (`docs/HLD.md` §6.4). **Built:**
 `:core` is implemented and 128 of its 130 test runs pass; the two that fail are tests of the auto sync that cannot pass
 as written (see "State of the core" below). The Android parts (token storage, Room, WorkManager, screens) come next.
+**In progress:** the screens, slice 1 (the start and the account screens): the module `:screens` with its declarations
+and tests, the models not built yet (see "The screens" below).
 
 ## Modules
 
 | Module | What it is |
 |---|---|
 | `:core` | Plain Kotlin/JVM, no Android classes: API access (`api/`), session and token storage interfaces (`session/`), logbook, its store and the auto sync (`logging/`), `Services.kt`. Tests in `core/src/test` (JUnit 5, MockWebServer, kotlinx-coroutines-test). |
-| `:app` | The Android app (Jetpack Compose, minSdk 26, application id `org.smokedetector.app`). For now one placeholder screen. |
+| `:screens` | Plain Kotlin/JVM on `:core`: what each screen does (screen models, their state, the texts as resource keys, navigation as a `Route`, the device storage of the screens as interfaces). Slice 1: declarations and tests only, see "The screens" below. |
+| `:app` | The Android app (Jetpack Compose, minSdk 26, application id `org.smokedetector.app`). For now one placeholder screen; `res/values{,-de}/strings.xml` are generated (`tools/gen_strings.py`). |
 
 ```
 android/
@@ -21,6 +24,13 @@ android/
 ├── core/src/test/kotlin/org/smokedetector/core/
 │   ├── testing/    FakeServer.kt (MockWebServer with handlers per route), Support.kt (fakes, helpers)
 │   ├── api/ApiTest.kt, session/SessionTest.kt, logging/LogbookTest.kt, logging/AutoSyncTest.kt, AccountGuardTest.kt
+├── screens/src/main/kotlin/org/smokedetector/screens/
+│   ├── Text.kt, Route.kt, Account.kt, DeviceMemory.kt
+│   └── AppModel.kt, LoginModel.kt, RegisterModel.kt, ForgotPasswordModel.kt, OnboardingModel.kt, OfflineStartModel.kt
+├── screens/src/test/kotlin/org/smokedetector/screens/
+│   ├── testing/    FakeServer.kt, Support.kt (copied from the core's), Screens.kt (the device and its fakes), Strings.kt
+│   └── StartTest, LoginTest, RegisterTest, ConsentsTest, ForgotPasswordTest, OnboardingTest, OfflineStartTest, ScreensStringsTest
+├── tools/          gen_strings.py, native-strings.json (strings.xml from the web words)
 └── app/            MainActivity.kt, strings.xml (en, de)
 ```
 
@@ -58,6 +68,7 @@ Then, with JDK 17:
 ```sh
 export JAVA_HOME=/home/qw13/.jdks/jdk-17.0.21.1+2
 ./gradlew :core:test          # the tests of the core, on the JVM
+./gradlew :screens:test       # the tests of the screens, on the JVM
 ./gradlew :app:assembleDebug  # app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -176,6 +187,131 @@ cannot fire early.
   before; values this version does not know in a sync answer do not block the outbox (an unknown item status leaves
   that item pending, an unknown reason is `Unknown`, a day it cannot read is left out, unknown members are ignored; the
   sync answer holds no product type).
+
+## The screens (step 10, slice 1: the start and the account screens)
+
+**State:** declarations and tests written, the screen models are not built yet. `./gradlew :screens:test` runs 90
+tests: the 13 checks of the string resources pass, the 77 tests of the screen models fail with `NotImplementedError`
+("not built yet"). Whoever builds the models makes these tests pass without changing them.
+
+### Design
+
+- **Everything a screen does lives in `:screens`**, plain Kotlin/JVM with coroutines and no Android class, so it is
+  tested on the JVM in seconds. One *screen model* per screen: its state is an immutable data class in a `StateFlow`,
+  its actions are functions (each returns the `Job` that does the work; the UI may ignore it, the tests `join()` it).
+  Validation, the mapping of errors to words and the navigation are in the models.
+- **Texts are keys, never sentences.** A model returns `Text.Str(StringKey, args)` or `Text.Plural(PluralKey, count)`;
+  the UI looks the key up in `strings.xml` in the language it speaks. Static words (labels, headings) are the UI's.
+  `StringKey`/`PluralKey` (`Text.kt`) list every key a model can return, each with its placeholders and the web key of
+  the same sentence.
+- **Navigation is a value:** `AppModel.route` (`Route.Loading`, `CannotStart`, `OfflineStart`, `Login`, `Register`,
+  `ForgotPassword`, `Onboarding`, `Home`). The guards of the web's routes hold for every `open`; the system back button
+  calls `back()` (`false`: leave the app). No route carries anything of an account.
+- **The app's shell and the account gate are one model, `AppModel`** (one per process): it restores the session,
+  loads `GET /me`, leads to the login, the onboarding or the home screen, follows `Session.onChange`, holds the account
+  and its language, offers the offline start, and logs out (`SignedInArea.logOut`, the web's `logOutHere`).
+- **Device storage behind interfaces** (`DeviceMemory.kt`): `LastAccountStore` (the id of the account last signed in,
+  nothing else), `Logbooks` (one logbook per account; Room later) and `AccountDeviceData` (forgets what the device keeps
+  per account at a logout). The tests use ones in memory.
+- **The Compose UI in `:app` stays thin:** Android `ViewModel` wrappers own a model each (on `viewModelScope`), the
+  composables collect the state and call the actions. Applying the account's language (per-app locale), focus,
+  TalkBack announcements and the keyboard types are the UI's (list below). Not written yet.
+- **The words are the web's.** `tools/gen_strings.py` writes `app/src/main/res/values{,-de}/strings.xml` from
+  `web/src/i18n/en.ts` and `de.ts` for every key of `Text.kt` (`{{x}}` becomes `%1$s` or `%1$d`, `_one`/`_other`
+  become `<plurals>`), and takes the few words only the app has from `tools/native-strings.json`. Run it after a change
+  of the web words or of the keys: `python3 -I android/tools/gen_strings.py`. `ScreensStringsTest` reads both XML files
+  and the web files and fails when they drift apart.
+
+Where the app does what the web does not (decided for this slice):
+
+- **Consent texts out of date** (LEG-03): the web offers "Load the page again"; an app cannot reload its texts, so it
+  says "This version of the app is out of date. Update the app to register." (`register_outdatedApp`) and offers no
+  form and no button.
+- **Mail links:** the app handles none in this step (no app links for `/verify-email` and `/reset-password`). The link
+  of a mail opens the web page in the browser, where the address is confirmed or the new password is set; the app says
+  so after a registration and after asking for a reset (`mail_opensInBrowser`) and then the user logs in in the app.
+  "Forgot password" is the request only.
+- **Language:** signed out, and on the offline start, the app speaks the device's language (`AppModel.language` is
+  `null`); signed in, the account's (`locale`), which the UI applies. The registration sends the device's language and
+  time zone.
+- **The health disclaimer** (LEG-04) on the onboarding has words of its own (`onboarding_disclaimer`): the web has no
+  such key on this branch.
+- **Logout** does not remove a push registration yet (FCM comes later); otherwise as the web's `logOutHere`.
+- **The offline start:** the connection coming back is a flow `:app` feeds (the web's `online` event). The waiting logs
+  are sent by the home screen (the dashboard, slice 2), not by the start.
+- **"Nobody signed in"** means no refresh token on the device: the start then asks the server nothing (the core's
+  rule). A session the server ended is `401 invalid_refresh_token` (the web tests answer `unauthorized`, for which the
+  native core keeps the token).
+
+### The tests, ported from the web screens
+
+Each web test that makes sense for an app has one Kotlin test on the screen model, in the same order, with the same
+requirement id and meaning in its name. The fake server is the core's (copied into `screens/src/test/.../testing`, the
+core is not changed). The models run on `Dispatchers.Default` and the tests wait in real time (`runBlocking`, `join()`,
+`eventually`), not on `runTest`'s clock, whose `advanceUntilIdle()` does not run background work.
+
+| Web test file | Kotlin test file | Web tests | Ported | Adapted | Dropped | New |
+|---|---|---|---|---|---|---|
+| `web/src/app/start.test.tsx` | `StartTest.kt` | 9 | 5 | 3 (two merged into one) | 1 | 2 |
+| `web/src/app/login.test.tsx` | `LoginTest.kt` | 15 | 11 | 2 | 2 | 0 |
+| `web/src/app/register.test.tsx` | `RegisterTest.kt` | 12 | 8 | 4 | 0 | 1 |
+| `web/src/app/consents.test.ts` | `ConsentsTest.kt` | 2 (one with 3 cases) | 2 | 0 | 0 | 0 |
+| `web/src/app/password.test.tsx` | `ForgotPasswordTest.kt` | 14 (one with 2 cases) | 2 | 0 | 12 | 1 |
+| `web/src/app/onboarding.test.tsx` | `OnboardingTest.kt` | 20 (two with 5 cases) | 15 | 5 | 0 | 1 |
+| `web/src/app/offline-start.test.tsx` | `OfflineStartTest.kt` | 14 | 9 | 4 | 1 | 0 |
+| — | `ScreensStringsTest.kt` | — | — | — | — | 3 (7 runs) |
+
+Dropped, with the reason:
+
+- *start:* "an address that does not exist says so and leads back": an app has no addresses and opens no links yet.
+- *login:* "NFR-05: the fields say what they are" and "NFR-09: each screen has a title of its own and takes the focus
+  to its heading": the UI's (keyboard type, autofill, hidden password, pane title, focus); in the hand checks below.
+- *password:* the whole second part, "the page behind the reset link" (11 tests): the app handles no mail links in this
+  step, the link opens the web page. "NFR-09: after asking for the link, the focus is on the heading": the UI's.
+- *offline-start:* "after the connection is back the app opens at its start": the web's offline screen can stand at any
+  address; an app always opens at its start (checked by "the same account" test).
+
+Adapted (same meaning, the native counterpart checked):
+
+- *start:* "shows the home screen … also at the login and the registration": `open(Route.Login/Register/ForgotPassword)`
+  while signed in stays at `Home`. The two FR-I18N-01 tests (German when asked, `lang` of the page) become one: signed
+  out, the model names no language (the device's). "a session that ends": the refresh answers `invalid_refresh_token`.
+  New: the back button through the guest screens, and the guard for the signed-out side.
+- *login:* the login asks for `refreshIn: body`. "NFR-09: a problem that belongs to no field…": the model's part is the
+  alert and `busy` false again; the focus is the UI's.
+- *register:* "FR-ACC-02: shows the three consents…": the consents, their texts and none ticked; autofill and hints are
+  the UI's. The two LEG-03 tests: "update the app" instead of a reload (see above). "FR-I18N-01: registers in the
+  language the app speaks": the language is given to the model. New: the password length counts code points.
+- *password:* new: the confirmation link asked for from "Nothing arrived?" (the web screen has it, its tests do not).
+- *onboarding:* "whatever page they asked for": `open(Route.Home)` stays at the onboarding. "says that the number cannot
+  be changed later": checked in the resource the UI shows. "an account that turns out to have no plan when the dashboard
+  is asked for": the dashboard (slice 2) reports it with `AppModel.accountHasNoPlan()`. "speaks the language of the
+  account": `AppModel.language` is the account's. "starts with smoking less…": the number keyboard is the UI's. New:
+  LEG-04, the words of the disclaimer.
+- *offline-start:* "remembers whose it was": the `LastAccountStore` holds the id only. "the browser says the connection
+  is back": the flow `connectionBack`. "the same account's … the logs go out": the app opens at `Home` for it and the
+  logs wait in its logbook; that the home screen sends them belongs to the dashboard's tests (slice 2). "FR-ACC-09: in
+  German": the model names no language (the device's).
+
+### What only a person with a device can check for these screens
+
+- TalkBack: every field has its label, its hint and its error read with it; the consent checkboxes read their whole
+  text, and the whole row ticks the box; radio groups (goal, pace) are announced as such; each screen announces its
+  title.
+- The focus: at the heading when a screen opens; at the alert after a problem that belongs to no field; at the first
+  field with a problem; at the big "+1" after "Undo" on the offline start; never lost while a button is busy.
+- Live announcements: "Loading…", "Logged in this visit: …", "Still no connection.", the "link is on its way" notices.
+- Keyboards and autofill: e-mail keyboard and autofill "username"/"email", password hidden with autofill "password" /
+  "new password", the number keyboard for the onboarding's numbers; a password manager fills the login.
+- Font scaling up to 200 % and a narrow phone: nothing cut off, the forms scroll, buttons at least 48 dp.
+- Language: a phone set to German shows the guest screens in German; an account with `locale: de` sees the onboarding in
+  German on a phone set to English, and the device's language is back after the logout.
+- The mail links open the web page in the browser (the app does not offer to open them), and logging in in the app
+  afterwards works.
+- The offline start in flight mode with an account signed in before: nothing of the account is shown, a log and its
+  undo work, and turning flight mode off opens the app by itself.
+- The system back button: from the registration and from "forgot password" back to the login, from the login out of
+  the app; never back into a screen of a signed-out account.
 
 ## State of the core
 
