@@ -3,7 +3,6 @@ package org.smokedetector.core.logging
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -16,6 +15,10 @@ import java.util.concurrent.atomic.AtomicInteger
 //
 // The browser's `online` and `visibilitychange` events become two flows the app feeds (SyncTriggers). Nothing here
 // talks to a server, so these tests run on the virtual clock of runTest.
+//
+// The auto sync runs in the background scope of the test, and `advanceUntilIdle()` does not run background work:
+// after each trigger the tests run what is due with `runCurrent()`. (The first version used `advanceUntilIdle()`, so
+// two tests could not pass and one could not fail.)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AutoSyncTest {
@@ -37,17 +40,17 @@ class AutoSyncTest {
         val triggers = Triggers()
         val syncs = AtomicInteger()
         val stop = start(triggers, { syncs.incrementAndGet() })
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, syncs.get())
 
         triggers.connectionBack.emit(Unit)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(2, syncs.get())
 
         // Adapted: the web test also checks that the page going to the background syncs nothing. On Android the app
         // only reports coming to the front.
         triggers.cameToFront.emit(Unit)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(3, syncs.get())
 
         stop()
@@ -58,13 +61,13 @@ class AutoSyncTest {
         val triggers = Triggers()
         val syncs = AtomicInteger()
         val stop = start(triggers, { syncs.incrementAndGet() })
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, syncs.get())
 
         stop()
         triggers.connectionBack.tryEmit(Unit)
         triggers.cameToFront.tryEmit(Unit)
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(1, syncs.get())
     }
@@ -80,11 +83,11 @@ class AutoSyncTest {
             sync = { if (syncs.incrementAndGet() == 1) throw failure },
             onError = { failures += it },
         )
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(listOf<Throwable>(failure), failures)
 
         triggers.connectionBack.emit(Unit)
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(2, syncs.get())
         assertEquals(listOf<Throwable>(failure), failures)
