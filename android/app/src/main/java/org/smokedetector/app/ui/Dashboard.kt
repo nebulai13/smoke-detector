@@ -41,6 +41,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import org.smokedetector.app.R
 import org.smokedetector.app.SmokeDetectorApp
 import org.smokedetector.app.sync.BackgroundSyncSchedule
@@ -67,10 +70,16 @@ fun DashboardScreen(app: SmokeDetectorApp, accountId: String) {
         ?: return Loading(stringResource(R.string.common_loading))
     val state by model.state.collectAsStateWithLifecycle()
     DayChanges(model)
-    // Logs are left waiting (a sync could not send them): the background sync sends them once there is a connection,
-    // also when the app is closed by then (KEEP: one already scheduled stays as it is).
-    val waiting = state.waiting != null
-    LaunchedEffect(waiting) { if (waiting) BackgroundSyncSchedule.logsWaiting(app) }
+    // A sync of this visit ended with logs left waiting: the background sync sends them once there is a connection, also
+    // when the app is closed by then (KEEP: one already scheduled stays as it is). Only when "N logs waiting" appears
+    // (the model sets it after a sync), not for each change of N, and not again when the screen is composed again (a
+    // rotation, coming back from another screen): the state found at that moment is skipped. Going to the background
+    // with logs waiting schedules it too (SmokeDetectorApp).
+    LaunchedEffect(model) {
+        model.state.map { it.waiting != null }.distinctUntilChanged().drop(1).collect { waiting ->
+            if (waiting) BackgroundSyncSchedule.logsWaiting(app)
+        }
+    }
     // The back button closes the list of products first (the model's closeProducts), then the app model decides.
     BackHandler(enabled = state.productsOpen) { model.closeProducts() }
     Screen(stringResource(R.string.dashboard_title)) {
