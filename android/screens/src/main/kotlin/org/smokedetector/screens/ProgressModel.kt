@@ -1,14 +1,28 @@
 package org.smokedetector.screens
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import org.smokedetector.core.Services
+import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeParseException
+import java.util.Locale
 
 // Slice 4: the progress screen (SRS FR-GAME-06, FR-GAME-08, FR-GAME-09, LEG-04; HLD §4.10, §6.2 "The progress screen";
 // the web's `app/useProgress.ts`, `app/shownBadges.ts`, `screens/ProgressScreen.tsx`, `screens/progress/*`).
-// Declarations only: not built yet. The word tables below are the web's `badges.about.*` and `milestones.*`.
+// The word tables below are the web's `badges.about.*` and `milestones.*`.
 
 /** What a badge is for (`badges.about.<key>`, written from SRS Appendix B). */
 public val BadgeKey.about: StringKey
@@ -199,21 +213,229 @@ public class ProgressModel internal constructor(
     private val clock: () -> Instant,
     private val scope: CoroutineScope,
 ) {
-    public val state: StateFlow<ProgressState>
-        get() = TODO("not built yet")
+    // How it keeps its state: the two regions' states under [lock], each region loaded by itself with only its newest
+    // load shown ([newestBadges], [newestHealth]). The answers are mapped to the views at once (a badge keeps its day in
+    // the account's zone, never its time). The badges to celebrate ([fresh]) are kept here, outside the state, until the
+    // UI says they were on the screen. The store of the badges shown is read and written outside the lock. The work runs
+    // in [own], a child job of the caller's scope that [close] cancels.
+    private val lock = Any()
+    private val job = SupervisorJob(scope.coroutineContext[Job])
+    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, _ -> })
+    private val api = services.apiFor(me.id)
+    private val zone: ZoneId = zoneOf(me.timeZone)
+
+    // Guarded by `lock`.
+    private var alive = true
+    private var started = false
+    private var newestBadges = 0L
+    private var newestHealth = 0L
+    private var fresh: Set<BadgeKey> = emptySet()
+
+    private val _state = MutableStateFlow(ProgressState())
+
+    public val state: StateFlow<ProgressState> = _state.asStateFlow()
 
     /** Loads both regions. Called once; the job ends when both have answered. */
-    public fun start(): Job = TODO("not built yet")
+    public fun start(): Job {
+        if (synchronized(lock) { !alive || started.also { started = true } }) return doneJob()
+
+        return own.launch {
+            joinAll(launch { loadBadges() }, launch { loadHealth() })
+        }
+    }
 
     /** The screen is gone: nothing more is asked, no answer changes the state, nothing more is remembered. */
-    public fun close(): Unit = TODO("not built yet")
+    public fun close() {
+        synchronized(lock) { alive = false }
+        job.cancel()
+    }
 
     /** "Try again" of the badges: loads the badges alone. */
-    public fun retryBadges(): Job = TODO("not built yet")
+    public fun retryBadges(): Job {
+        synchronized(lock) {
+            val now = _state.value.badges
+            if (!alive || now.working) return doneJob()
+            _state.value = _state.value.copy(badges = now.copy(working = true))
+        }
+
+        return own.launch {
+            try {
+                loadBadges()
+            } finally {
+                synchronized(lock) { _state.value = _state.value.copy(badges = _state.value.badges.copy(working = false)) }
+            }
+        }
+    }
 
     /** "Try again" of the health milestones: loads them alone. */
-    public fun retryHealth(): Job = TODO("not built yet")
+    public fun retryHealth(): Job {
+        synchronized(lock) {
+            val now = _state.value.health
+            if (!alive || now.working) return doneJob()
+            _state.value = _state.value.copy(health = now.copy(working = true))
+        }
+
+        return own.launch {
+            try {
+                loadHealth()
+            } finally {
+                synchronized(lock) { _state.value = _state.value.copy(health = _state.value.health.copy(working = false)) }
+            }
+        }
+    }
 
     /** The UI has drawn the celebration of [BadgesState.celebration]: its badges count as shown on this device. */
-    public fun celebrationShown(): Job = TODO("not built yet")
+    public fun celebrationShown(): Job {
+        val badges = synchronized(lock) { if (alive) fresh else emptySet() }
+        if (badges.isEmpty()) return doneJob()
+
+        return own.launch {
+            try {
+                shownBadges.remember(me.id, badges)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Not remembered: the next visit celebrates them again.
+            }
+        }
+    }
+
+    private suspend fun loadBadges() {
+        val number = synchronized(lock) { ++newestBadges }
+        val answer = attempt { api.get("/me/badges").decodeAs(BadgeList.serializer()) } ?: return
+        // Read outside the lock: a store that cannot be read counts as "nothing shown".
+        val shown = if (answer.isSuccess) shownOrNothing() else emptySet()
+        val now = clock()
+        synchronized(lock) {
+            if (!alive || number != newestBadges) return
+            val working = _state.value.badges.working
+            val region = answer.fold(
+                onSuccess = { list ->
+                    val (region, celebrate) = badgesOf(list, shown, now)
+                    fresh = celebrate
+                    region.copy(working = working)
+                },
+                onFailure = { error -> _state.value.badges.copy(loadError = explain(error).message ?: words(StringKey.ProblemUnexpected)) },
+            )
+            _state.value = _state.value.copy(badges = region)
+        }
+    }
+
+    private suspend fun loadHealth() {
+        val number = synchronized(lock) { ++newestHealth }
+        val answer = attempt { api.get("/me/health-milestones").decodeAs(HealthMilestones.serializer()) } ?: return
+        synchronized(lock) {
+            if (!alive || number != newestHealth) return
+            val working = _state.value.health.working
+            val region = answer.fold(
+                onSuccess = { health -> healthOf(health).copy(working = working) },
+                onFailure = { error -> _state.value.health.copy(loadError = explain(error).message ?: words(StringKey.ProblemUnexpected)) },
+            )
+            _state.value = _state.value.copy(health = region)
+        }
+    }
+
+    private suspend fun shownOrNothing(): Set<BadgeKey> = try {
+        shownBadges.shown(me.id)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        emptySet()
+    }
+
+    /** The region of the badges, and the badges to celebrate. */
+    private fun badgesOf(list: BadgeList, shown: Set<BadgeKey>, now: Instant): Pair<BadgesState, Set<BadgeKey>> {
+        // A badge this version does not know is left out; so is one whose time cannot be read (no day to say).
+        val awarded = HashMap<BadgeKey, Instant>()
+        for (badge in list.badges) {
+            val key = BadgeKey.entries.firstOrNull { it.wire == badge.key } ?: continue
+            val at = instantOrNull(badge.awardedAt) ?: continue
+            awarded[key] = at
+        }
+        val since = now.minus(NEW_FOR)
+        val celebrate = BadgeKey.entries.filter { key -> awarded[key]?.let { it.isAfter(since) && key !in shown } == true }.toSet()
+        val views = BadgeKey.entries.map { key ->
+            val at = awarded[key]
+            BadgeView(
+                key = key,
+                name = words(key.words),
+                about = words(key.about),
+                earned = if (at == null) words(StringKey.ProgressScreenNotYet) else words(StringKey.ProgressScreenEarnedOn, DayMonthAndYear(at.atZone(zone).toLocalDate().toString())),
+                isEarned = at != null,
+                isNew = key in celebrate,
+            )
+        }
+        val region = BadgesState(
+            loaded = true,
+            loadError = null,
+            badges = views,
+            count = words(StringKey.ProgressScreenEarnedCount, awarded.size, BadgeKey.entries.size),
+            celebration = BadgeKey.entries.filter { it in celebrate }.map { words(StringKey.ProgressScreenNewBadge, words(it.words)) },
+        )
+
+        return region to celebrate
+    }
+
+    /** The region of the health milestones: the server's `reached`, the days in the account's zone. */
+    private fun healthOf(health: HealthMilestones): HealthState {
+        val since = health.since?.let(::instantOrNull)?.atZone(zone)
+        if (since == null) {
+            return HealthState(
+                loaded = true,
+                nothingYet = words(StringKey.ProgressScreenNothingYet),
+                vapingNote = if (health.vapingOnly) words(StringKey.ProgressScreenVaping) else null,
+            )
+        }
+        val byKey = health.milestones.associateBy { it.key }
+        val milestones = HealthMilestoneKey.entries.mapNotNull { key ->
+            val milestone = byKey[key.wire] ?: return@mapNotNull null
+            val line = if (milestone.reached) {
+                words(StringKey.ProgressScreenReached)
+            } else {
+                val due = instantOrNull(milestone.reachedAt) ?: return@mapNotNull null
+                words(StringKey.ProgressScreenDue, DayMonthAndYear(due.atZone(zone).toLocalDate().toString()))
+            }
+            MilestoneView(key, words(key.after), words(key.summary), milestone.reached, line)
+        }
+
+        return HealthState(
+            loaded = true,
+            since = words(StringKey.ProgressScreenSince, DayMonthAndYear(since.toLocalDate().toString()), String.format(Locale.ROOT, "%02d:%02d", since.hour, since.minute)),
+            vapingNote = if (health.vapingOnly) words(StringKey.ProgressScreenVaping) else null,
+            milestones = milestones,
+        )
+    }
+
+    private companion object {
+        /** How long after it was awarded a badge can still be new (the web's `NEW_FOR_MS`). */
+        val NEW_FOR: Duration = Duration.ofDays(14)
+
+        fun instantOrNull(text: String): Instant? = try {
+            OffsetDateTime.parse(text).toInstant()
+        } catch (_: DateTimeParseException) {
+            null
+        }
+
+        /** The account's zone; one this device does not know is UTC (as `localDayAt`). */
+        fun zoneOf(id: String): ZoneId = try {
+            ZoneId.of(id)
+        } catch (_: Exception) {
+            ZoneOffset.UTC
+        }
+    }
 }
+
+// The shapes of the contract the progress screen reads (`GET /me/badges`, `GET /me/health-milestones`), kept as the
+// server wrote them; the state keeps only the views above.
+
+@Serializable
+private class BadgeWire(val key: String, val awardedAt: String)
+
+@Serializable
+private class BadgeList(val badges: List<BadgeWire>)
+
+@Serializable
+private class MilestoneWire(val key: String, val reachedAt: String, val reached: Boolean)
+
+@Serializable
+private class HealthMilestones(val since: String? = null, val vapingOnly: Boolean = false, val milestones: List<MilestoneWire> = emptyList())
