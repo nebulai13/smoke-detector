@@ -15,6 +15,15 @@ import org.smokedetector.core.session.userIdOfToken
 public const val MAX_ANSWER_BYTES: Long = 1L shl 20
 
 /**
+ * The largest data export the core reads, in bytes (16 MiB): `GET /me/export` (FR-ACC-07, GDPR Art. 20) is the one answer
+ * of the contract that grows with the account (every log of years). Every other call keeps [MAX_ANSWER_BYTES].
+ */
+public const val MAX_EXPORT_BYTES: Long = 16L shl 20
+
+/** The one call that may answer more than [MAX_ANSWER_BYTES]. */
+private const val EXPORT_PATH = "/me/export"
+
+/**
  * The access to the API (`/api/v1`, `api/openapi.yaml`), ported from the web core (`web/src/core/api/api.ts`).
  *
  * A call answers with the JSON body of the success (`null` for an answer without a body, such as 204) and throws for
@@ -135,7 +144,9 @@ private class HttpApi(
         session.writeHeldToken()
         val generationUsed = session.generation()
         val tokenUsed = session.accessToken()
-        val first = sendOnce(method, url, body, tokenUsed)
+        // The export alone may be large; every other answer keeps the limit of 1 MiB.
+        val limit = if (method == "GET" && path == EXPORT_PATH) MAX_EXPORT_BYTES else MAX_ANSWER_BYTES
+        val first = sendOnce(method, url, body, tokenUsed, limit)
         if (first.isSuccess) return successBody(first)
         val problem = problemFrom(first)
         // Only an expired or unknown access token is renewed: a wrong password (`invalid_credentials`) is a 401 as well,
@@ -152,14 +163,14 @@ private class HttpApi(
         if (!renewed || renewedToken == null || session.generation() != generationUsed) {
             throw problem
         }
-        val again = sendOnce(method, url, body, renewedToken)
+        val again = sendOnce(method, url, body, renewedToken, limit)
         if (again.isSuccess) return successBody(again)
 
         // Refused again, also with 401: there is no second renewal.
         throw problemFrom(again)
     }
 
-    private suspend fun sendOnce(method: String, url: HttpUrl, body: JsonElement?, token: String?): Answer {
+    private suspend fun sendOnce(method: String, url: HttpUrl, body: JsonElement?, token: String?, limit: Long): Answer {
         // Checked at the very place where the token is attached, so a token renewed in the middle of a sync is checked
         // too. A token that names nobody readable is sent: "cannot tell" stops nothing.
         if (asUser != null) {
@@ -178,7 +189,7 @@ private class HttpApi(
             .method(method, requestBody)
             .build()
 
-        return client.exchange(request, timeoutMs)
+        return client.exchange(request, timeoutMs, limit)
     }
 
     /** The data of a success; `null` for an answer without a body. A body that is no JSON is no answer of the contract. */
