@@ -272,7 +272,7 @@ class NotificationsTest {
     }
 
     @Test
-    fun `NFR-03 a logout that overtakes the registration of the start is not undone by it`() = screensTest {
+    fun `FR-NOTIF-01 a logout that overtakes the registration of the start is not undone by it`() = screensTest {
         // Found by an audit on 2026-12-09: the start was still waiting when the logout removed the device, and
         // registered it again afterwards for the account that had just logged out.
         val push = Push(this, PushPermissionState.Granted, DEVICE_ID, me.id)

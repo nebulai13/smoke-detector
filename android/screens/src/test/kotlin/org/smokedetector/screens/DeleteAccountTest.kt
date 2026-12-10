@@ -277,7 +277,7 @@ class DeleteAccountTest {
     }
 
     @Test
-    fun `NFR-03 when somebody else signed in meanwhile, the answer does not end their session`() = screensTest {
+    fun `FR-ACC-08 when somebody else signed in meanwhile, the answer does not end their session`() = screensTest {
         // An audit of 2026-12-09 (the web: another tab). While the deletion is on its way, the session's token becomes
         // Bob's: the answer must not end his session, nor leave a word about her deletion for him.
         val bob = "0193a000-0000-7000-8000-00000000b0b0"
