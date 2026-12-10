@@ -20,5 +20,10 @@
   "dashboard_cannotKeepLogs": {
     "en": "The app cannot keep your logs on this device right now. Is its storage full?",
     "de": "Die App kann deine Einträge auf diesem Gerät gerade nicht speichern. Ist der Speicher voll?"
+  },
+  "_slice3": "slice 3: friends. The web copies the invite link to the clipboard; the app hands it to the share sheet of the system as well.",
+  "friends_share": {
+    "en": "Share the link",
+    "de": "Link teilen"
   }
 }
