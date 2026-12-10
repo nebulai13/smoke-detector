@@ -1,8 +1,12 @@
 package org.smokedetector.core.api
 
 import kotlinx.serialization.json.JsonElement
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.smokedetector.core.session.Session
+import org.smokedetector.core.session.userIdOfToken
 
 /**
  * The access to the API (`/api/v1`, `api/openapi.yaml`), ported from the web core (`web/src/core/api/api.ts`).
@@ -85,4 +89,120 @@ public fun createApi(
     asUser: String? = null,
     timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     httpClient: OkHttpClient? = null,
-): Api = TODO("not built yet")
+): Api = HttpApi(baseUrl.trimEnd('/'), session, asUser, timeoutMs, coreHttpClient(httpClient))
+
+private class HttpApi(
+    private val baseUrl: String,
+    private val session: Session,
+    private val asUser: String?,
+    private val timeoutMs: Long,
+    private val client: OkHttpClient,
+) : Api {
+    override suspend fun get(path: String, pathParams: Map<String, String>, query: Map<String, String>): JsonElement? =
+        call("GET", path, null, pathParams, query)
+
+    override suspend fun post(path: String, body: JsonElement?, pathParams: Map<String, String>, query: Map<String, String>): JsonElement? =
+        call("POST", path, body, pathParams, query)
+
+    override suspend fun put(path: String, body: JsonElement?, pathParams: Map<String, String>, query: Map<String, String>): JsonElement? =
+        call("PUT", path, body, pathParams, query)
+
+    override suspend fun patch(path: String, body: JsonElement?, pathParams: Map<String, String>, query: Map<String, String>): JsonElement? =
+        call("PATCH", path, body, pathParams, query)
+
+    override suspend fun delete(path: String, body: JsonElement?, pathParams: Map<String, String>, query: Map<String, String>): JsonElement? =
+        call("DELETE", path, body, pathParams, query)
+
+    private suspend fun call(
+        method: String,
+        path: String,
+        body: JsonElement?,
+        pathParams: Map<String, String>,
+        query: Map<String, String>,
+    ): JsonElement? {
+        // Before anything is sent: a parameter that would lead elsewhere fails here, not on the server.
+        val url = urlOf(path, pathParams, query)
+        val generationUsed = session.generation()
+        val tokenUsed = session.accessToken()
+        val first = sendOnce(method, url, body, tokenUsed)
+        if (first.isSuccess) return successBody(first)
+        val problem = problemFrom(first)
+        // Only an expired or unknown access token is renewed: a wrong password (`invalid_credentials`) is a 401 as well,
+        // and a new token would not change it. And only for a request that was sent with a token of the session that is
+        // still signed in: after a log out (or a log in of someone else) a renewal would act on behalf of a session that
+        // is gone.
+        if (problem.status != 401 || problem.type != "unauthorized" || tokenUsed == null || session.generation() != generationUsed) {
+            throw problem
+        }
+        // Another request may have renewed the token while this one was in the air: then there is nothing to renew.
+        val current = session.accessToken()
+        val renewed = if (current != null && current != tokenUsed) true else session.refresh()
+        val renewedToken = session.accessToken()
+        if (!renewed || renewedToken == null || session.generation() != generationUsed) {
+            throw problem
+        }
+        val again = sendOnce(method, url, body, renewedToken)
+        if (again.isSuccess) return successBody(again)
+
+        // Refused again, also with 401: there is no second renewal.
+        throw problemFrom(again)
+    }
+
+    private suspend fun sendOnce(method: String, url: HttpUrl, body: JsonElement?, token: String?): Answer {
+        // Checked at the very place where the token is attached, so a token renewed in the middle of a sync is checked
+        // too. A token that names nobody readable is sent: "cannot tell" stops nothing.
+        if (asUser != null) {
+            val owner = userIdOfToken(token)
+            if (owner != null && owner != asUser) throw WrongAccountError()
+        }
+        val requestBody = when {
+            body != null -> body.toBody()
+            method == "POST" || method == "PUT" || method == "PATCH" -> EMPTY_BODY
+            else -> null
+        }
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", ACCEPT)
+            .apply { if (token != null) header("Authorization", "Bearer $token") }
+            .method(method, requestBody)
+            .build()
+
+        return client.exchange(request, timeoutMs)
+    }
+
+    /** The data of a success; `null` for an answer without a body. A body that is no JSON is no answer of the contract. */
+    private fun successBody(answer: Answer): JsonElement? {
+        if (answer.status == 204 || answer.body.isEmpty()) return null
+
+        return parseJsonOrNull(answer.body) ?: throw unexpectedResponse(answer.status)
+    }
+
+    private fun urlOf(path: String, pathParams: Map<String, String>, query: Map<String, String>): HttpUrl {
+        val filled = PATH_PARAMETER.replace(path) { match ->
+            val name = match.groupValues[1]
+            val value = requireNotNull(pathParams[name]) { "The path parameter \"$name\" is missing." }
+            // `/days/../me` would be another path once the URL is resolved.
+            require(value != "" && value != "." && value != "..") { "The path parameter \"$name\" must not be empty, \".\" or \"..\"." }
+            encodePathSegment(value)
+        }
+        val url = "$baseUrl$filled".toHttpUrlOrNull() ?: throw IllegalArgumentException("Not a URL: $baseUrl$filled")
+
+        return url.newBuilder().apply { query.forEach { (name, value) -> addQueryParameter(name, value) } }.build()
+    }
+
+    private companion object {
+        val PATH_PARAMETER = Regex("\\{([^}/]+)}")
+
+        /** Percent-encodes everything but the unreserved characters of RFC 3986, so a value stays one segment. */
+        fun encodePathSegment(value: String): String = buildString {
+            for (byte in value.toByteArray(Charsets.UTF_8)) {
+                val char = (byte.toInt() and 0xFF).toChar()
+                if (char.isLetterOrDigit() && char.code < 128 || char in "-._~") {
+                    append(char)
+                } else {
+                    append('%').append("%02X".format(byte.toInt() and 0xFF))
+                }
+            }
+        }
+    }
+}
