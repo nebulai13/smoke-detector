@@ -46,7 +46,11 @@ android {
             buildConfigField("String", "API_BASE_URL", "\"$debugApi\"")
         }
         release {
-            isMinifyEnabled = false
+            // R8 shrinks and obfuscates the release; the keep rules are in proguard-rules.pro (the libraries bring
+            // their own as well). Resources no code names are left out.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             buildConfigField("String", "API_BASE_URL", "\"${releaseApi ?: ""}\"")
         }
     }
@@ -71,8 +75,10 @@ android {
 }
 
 ksp {
-    // The logbook's schema is version 1 and has no migrations yet; it is not exported.
+    // The logbook's schema is exported to app/schemas (committed): a later version can be migrated against it and the
+    // migration tested.
     arg("room.generateKotlin", "true")
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
