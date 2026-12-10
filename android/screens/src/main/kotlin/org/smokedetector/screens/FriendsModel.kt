@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.smokedetector.core.Services
 import org.smokedetector.core.api.ApiProblem
+import kotlin.coroutines.EmptyCoroutineContext
 
 // Slice 3: the friends screen (SRS FR-FRND-01 to FR-FRND-04, FR-FRND-03 with FR-GAME-09, FR-SOC-03, FR-SOC-04; HLD §4.7,
 // §6.2 "The friends screen", "The invite link"; the web's `app/useFriends.ts`, `app/invite.ts`,
@@ -275,6 +276,13 @@ public class FriendsModel internal constructor(
         change { message = words(StringKey.ProblemUnexpected) }
     }
     private val own = CoroutineScope(scope.coroutineContext + job + nothingEscapes)
+
+    // What catches an exception nobody expected in the work of a load (the start, "Try again"): logged, and a first load
+    // that is still "Loading" says "something unexpected" with "Try again" (as the leagues).
+    private val loadEscapes = CoroutineExceptionHandler { _, error ->
+        ScreensLog.caught("FriendsModel", error)
+        change { stillLoadingFailed(null) }
+    }
     private val api = services.apiFor(me.id)
 
     // Guarded by `lock`.
@@ -312,7 +320,7 @@ public class FriendsModel internal constructor(
     public fun start(): Job {
         if (synchronized(lock) { started.also { started = true } }) return doneJob()
 
-        return own.launch {
+        return own.launch(loadEscapes) {
             // A link that arrives while the screen is shown is answered then; listening before the lists are asked.
             own.launch(start = CoroutineStart.UNDISPATCHED) {
                 invites.collect { if (it != null) answerInvite() }
@@ -329,7 +337,7 @@ public class FriendsModel internal constructor(
     }
 
     /** "Try again" after [FriendsState.loadError]. */
-    public fun retry(): Job = act(FriendsAction.Load, quiet = true) { load() }
+    public fun retry(): Job = act(FriendsAction.Load, quiet = true, handler = loadEscapes) { load() }
 
     /** The field "Invite code of a friend" changed. */
     public fun typeCode(text: String) {
@@ -540,6 +548,24 @@ public class FriendsModel internal constructor(
     /** `GET /friends`, `GET /me/invite` and `GET /friends/blocked` together; only the newest answer is shown. */
     private suspend fun load() {
         val (number, changesBefore) = synchronized(lock) { ++newest to changes }
+        // Whatever ends it (the core dropped the answer, something nobody expected), the newest load does not leave the
+        // screen "Loading".
+        try {
+            loadNumbered(number, changesBefore)
+        } finally {
+            change { stillLoadingFailed(number) }
+        }
+    }
+
+    /**
+     * Holding [lock]: the screen is still "Loading" (never loaded, no load error) after the load numbered [number] (or
+     * the newest, for `null`) ended: "something unexpected", with "Try again".
+     */
+    private fun stillLoadingFailed(number: Long?) {
+        if ((number == null || number == newest) && !loaded && loadError == null) loadError = words(StringKey.ProblemUnexpected)
+    }
+
+    private suspend fun loadNumbered(number: Long, changesBefore: Long) {
         val answer = attempt {
             coroutineScope {
                 val overview = async { api.get("/friends").decodeAs(FriendOverview.serializer()) }
@@ -621,7 +647,7 @@ public class FriendsModel internal constructor(
      * meanwhile does nothing. A change clears the message and the status first (not "Try again", [quiet]). [answering]:
      * the question this change answers (it closes in the same step); without it nothing starts while a question is open.
      */
-    private fun act(action: FriendsAction, quiet: Boolean = false, answering: FriendsQuestion? = null, task: suspend () -> Unit): Job {
+    private fun act(action: FriendsAction, quiet: Boolean = false, handler: CoroutineExceptionHandler? = null, answering: FriendsQuestion? = null, task: suspend () -> Unit): Job {
         synchronized(lock) {
             if (!alive || working != null) return doneJob()
             if (answering == null && question != null) return doneJob()
@@ -636,7 +662,7 @@ public class FriendsModel internal constructor(
             publish()
         }
 
-        return own.launch {
+        return own.launch(handler ?: EmptyCoroutineContext) {
             try {
                 task()
             } finally {
