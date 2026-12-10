@@ -52,6 +52,10 @@ class SmokeDetectorApp : Application() {
     lateinit var lastProduct: LastProductStore
         private set
 
+    /** The logbook of each account (one store per account and process); "More" asks it before a logout. */
+    lateinit var logbooks: RoomLogbooks
+        private set
+
     private val cameToFront = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     override fun onCreate() {
@@ -64,7 +68,7 @@ class SmokeDetectorApp : Application() {
             PrefsDeviceFlags(this),
             logger = logger,
         )
-        val logbooks = RoomLogbooks(this, services::apiFor, logger)
+        val logbooks = RoomLogbooks(this, services::apiFor, logger).also { logbooks = it }
         val accountNotes = PrefsAccountDeviceData(this, logger)
         // At a logout: the per-account notes (the product logged last among them), then the logbook's file compacted,
         // so that the logs deleted by the logout do not linger in its free pages.
