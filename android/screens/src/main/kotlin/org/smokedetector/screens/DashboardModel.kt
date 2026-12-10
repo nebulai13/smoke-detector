@@ -260,7 +260,10 @@ public class DashboardModel internal constructor(
 
     // Nothing escapes the model (a logbook that throws where nobody expected it, an answer that cannot be read): it is
     // said on the screen as "something unexpected", never thrown to the thread.
-    private val nothingEscapes = CoroutineExceptionHandler { _, _ -> change { message = words(StringKey.ProblemUnexpected) } }
+    private val nothingEscapes = CoroutineExceptionHandler { _, error ->
+        ScreensLog.caught("DashboardModel", error)
+        change { message = words(StringKey.ProblemUnexpected) }
+    }
     private val own = CoroutineScope(scope.coroutineContext + job + nothingEscapes)
     private val syncing = Mutex()
     private val api = services.apiFor(me.id)
@@ -388,44 +391,45 @@ public class DashboardModel internal constructor(
             key to chosen
         }
 
-        return own.launch {
-            try {
-                lastProduct.write(me.id, chosen)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // The choice is lost: the plan's product is the big button's again next time.
-            }
-            // A logout came while the product was being written (the write may have landed after the device forgot the
-            // account): forgotten again, and nothing is logged. The logout's clearing is never waited for.
-            if (isLeaving()) {
-                withContext(NonCancellable) { forgetQuietly() }
-                change { unsettled.remove(key) }
-                return@launch
-            }
-            val entry = try {
-                logbook().log(LogInput(chosen))
-            } catch (e: CancellationException) {
-                change { unsettled.remove(key) }
-                throw e
-            } catch (e: Exception) {
-                // Not kept, so not counted: what cannot be kept is not shown as logged.
-                change {
-                    unsettled.remove(key)
-                    message = words(if (e is IllegalArgumentException) StringKey.ProblemUnexpected else StringKey.DashboardCannotKeepLogs)
+        // A tap is the user's: closing the screen (a switch of tab) must not lose it. The work starts even when the
+        // model is closed before it is dispatched (ATOMIC), and its writes run where a close cannot cut them
+        // (NonCancellable). Only a real logout undoes a write that lands late.
+        return own.launch(start = CoroutineStart.ATOMIC) {
+            val entry = withContext(NonCancellable) {
+                try {
+                    lastProduct.write(me.id, chosen)
+                } catch (_: Exception) {
+                    // The choice is lost: the plan's product is the big button's again next time.
                 }
-                return@launch
-            }
-            // A logout came while the log was being written: what it wrote is taken out again (the logbook may have been
-            // emptied before the write landed).
-            if (isLeaving()) {
-                withContext(NonCancellable) {
+                // A logout came while the product was being written (the write may have landed after the device forgot
+                // the account): forgotten again, and nothing is logged. The logout's clearing is never waited for.
+                if (isLeaving()) {
+                    forgetQuietly()
+                    change { unsettled.remove(key) }
+                    return@withContext null
+                }
+                val entry = try {
+                    logbook().log(LogInput(chosen))
+                } catch (e: Exception) {
+                    // Not kept, so not counted: what cannot be kept is not shown as logged.
+                    change {
+                        unsettled.remove(key)
+                        message = words(if (e is IllegalArgumentException) StringKey.ProblemUnexpected else StringKey.DashboardCannotKeepLogs)
+                    }
+                    return@withContext null
+                }
+                // A logout came while the log was being written: what it wrote is taken out again (the logbook may have
+                // been emptied before the write landed).
+                if (isLeaving()) {
                     quietly { logbook().remove(entry.id) }
                     forgetQuietly()
+                    change { unsettled.remove(key) }
+                    return@withContext null
                 }
-                change { unsettled.remove(key) }
-                return@launch
-            }
+                entry
+            } ?: return@launch
+            // Closed meanwhile: the log is kept and waits for the next sync (the next dashboard, the background sync);
+            // nothing of this closed screen changes any more.
             change {
                 unsettled[key]?.written = true
                 lastLog = LastLog(key, entry.id, entry.count)
@@ -591,11 +595,15 @@ public class DashboardModel internal constructor(
         var dates: Pair<String?, String>? = null
         var earlierMissing: String? = null
         change {
-            loadedOnce = true
-            loadError = null
             // An older answer never replaces what a newer one (a check-in) brought.
             if (progressStamp == progressAt) progress = dashboard.progress
             if (stamp == at) dates = takeDay(dashboard.today)
+            // Loaded only when the screen has a day now: an answer dropped as older is not "loaded", so a reload after it
+            // that fails still says so with "Try again" instead of leaving an empty screen.
+            if (serverDay != null) {
+                loadedOnce = true
+                loadError = null
+            }
             earlierMissing = serverDay?.date?.takeIf { earlierFor != it && dates == null }
         }
         dates?.let { (before, now) -> dateChanged(before, now) }
@@ -731,13 +739,16 @@ public class DashboardModel internal constructor(
         } finally {
             withContext(NonCancellable) { refreshRejections(book) }
         }
-        if (!isAlive() || !settled) return@withLock
+        if (!isAlive()) return@withLock
+        // The day of the answer for today is the server's count of what it took, also when the outbox is not empty yet
+        // (a first batch taken, a second without a connection): showing it never shows less than the truth. The
+        // optimistic changes still on top are only those of items that still wait (the reconciliation of each round).
         val taken = day
         if (taken != null && !refused) {
             var dates: Pair<String?, String>? = null
             change { dates = takeDay(taken) }
             dates?.let { (was, now) -> dateChanged(was, now) }
-        } else if (sent || before > 0) {
+        } else if (settled && (sent || before > 0)) {
             // The server's day changed with what was sent: a reload asked before now (the one of the start, say) is
             // older than this one and must not replace it, whichever answer arrives first.
             change { stamp += 1 }
@@ -823,7 +834,8 @@ public class DashboardModel internal constructor(
 
     // --- logging out ---
 
-    private fun isLeaving(): Boolean = synchronized(lock) { leaving || !alive }
+    /** A real logout is under way. Closing the screen (a switch of tab) is not one: it forgets nothing. */
+    private fun isLeaving(): Boolean = synchronized(lock) { leaving }
 
     /** Forgets what the device keeps for the account (also the product logged last). Never throws. */
     private suspend fun forgetQuietly() {
