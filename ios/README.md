@@ -1,6 +1,6 @@
 # iOS client
 
-Step 9 of the build plan. **Everything in the package is built, and all 353 of its tests pass on Linux** (Docker,
+Step 9 of the build plan. **Everything in the package is built, and all 485 of its tests pass on Linux** (Docker,
 `swift:6.1-noble`, three full runs in a row with the same result, no warnings). The tests were not changed to get
 there (the test authors corrected three screen tests of slice 1 to answer a session the server ended with the
 contract's `401 invalid_refresh_token`).
@@ -9,7 +9,8 @@ contract's `401 invalid_refresh_token`).
   §6.5), including what two audits and a second audit of the built code found.
 - **The screens, slice 1** (start and account gate, login, registration, asking for a password reset, onboarding,
   offline start, logout) and **slice 2, the dashboard** (counting, logging, undo, refused logs, the check-in and its
-  celebration, earlier open days, nudges, the progress, logging out with logs waiting): the screen models.
+  celebration, earlier open days, nudges, the progress, logging out with logs waiting) and **slice 3, friends, duels
+  and leagues** (with the main menu and the invite link): the screen models.
 - **The SwiftUI side** (`App/Sources`) is written and **has never been compiled** (no Xcode on Linux). Its
   accessibility code (VoiceOver focus, announcements) is written but **was never run**. See "A Mac's first build: the
   checklist".
@@ -58,8 +59,9 @@ ios/
     Sources/Storage/            KeychainTokenStore; DeviceDefaults (the UserDefaults notes: DeviceFlags, LastAccountStore,
                                 LastProductStore, AccountDeviceData); InstallMarker; LogbookFiles (the directory of the
                                 package's FileLogbookStore, excluded from backups, and the report of a corrupt file)
-    Sources/Views/              RootView (switches on Route), one thin view per screen model (DashboardView at
-                                `.home`), Words (Phrase → text, plurals through LocalizedStringResource)
+    Sources/Views/              RootView (switches on Route), MainTabs (the tab bar of Route.mainMenu, MoreView), one thin
+                                view per screen model (DashboardView, FriendsView, DuelsView, LeaguesView, …), Words
+                                (Phrase → text, plurals through LocalizedStringResource)
     Resources/Localizable.xcstrings  the string catalog: English and German for every TextKey (generated)
     Resources/PrivacyInfo.xcprivacy  the privacy manifest
   tools/make_catalog.py         writes the catalog from TextKey and the web's words (see "The catalog")
@@ -232,7 +234,12 @@ Each point is also written in the doc comments of the code.
 - `DashboardModel` is a port of the web's `useToday` onto the main actor, whose suspension points play the part of
   JavaScript's awaits: one sync at a time (a `Task` kept in the model), one more queued behind it for whoever asks
   meanwhile; a stamp raised with every day taken over, so an older answer of the dashboard does not replace a newer
-  day; a number for the newest question for the nudges.
+  day; a number for the newest question for the nudges. `open()` counts what waits before it asks anything: the
+  account gate sends the same logs when it opens the home screen, and its sync could empty the outbox after the
+  dashboard was answered but before the dashboard's own sync looked (found by a full test run that failed once in
+  three; fixed, not by changing the test).
+- `FriendsModel`, `DuelsModel` and `LeaguesModel` are main-actor models too: one change at a time per screen (`working`),
+  and of overlapping loads (and league questions) only the answer to the newest is shown.
 
 ## The tests, ported from the web
 
@@ -475,7 +482,7 @@ For the owner, in this order. Everything in `App/` was written on Linux and neve
 compile errors in the views, none in the package. The accessibility code in the views (focus, announcements) is
 written but was never run: check it with VoiceOver, not by reading it.
 
-1. `cd ios/SmokeDetectorCore && swift test`: the package on macOS. Expect all 353 to pass. Then open `Package.swift` in
+1. `cd ios/SmokeDetectorCore && swift test`: the package on macOS. Expect all 485 to pass. Then open `Package.swift` in
    Xcode, pick an iOS simulator, ⌘U: the same on iOS (the file store's permission tests may be skipped there).
 2. `brew install xcodegen && cd ios/App && xcodegen generate && open SmokeDetector.xcodeproj`. In the project's Info
    tab check that German is a localization next to English; if not, add it (it is in the catalog). Check that
@@ -521,28 +528,34 @@ written but was never run: check it with VoiceOver, not by reading it.
    - **The privacy manifest**: Product > Archive, then the Organizer's privacy report: no tracking, the four data
      types, UserDefaults (CA92.1) and file timestamps (C617.1). Compare with the App Store privacy label and the
      privacy policy when it exists (LEG-01).
-5. The hand checks of "What only a person with a Mac can check" (the screens, the dashboard) above.
-   - Without an account: the login; register (the three toggles off, the inbox screen); forgot password; German when
-     the device prefers German, English otherwise.
-   - Log in (a confirmed account): the onboarding without a plan (number pad, disclaimer, save), then the home
-     placeholder; "Log out" leads to the login.
-   - The Keychain: log in, delete the app, reinstall: it starts signed out and sends no refresh. Log in, go offline,
-     log out, delete and reinstall: the same.
-   - The offline start: log in, put the device in flight mode, end and reopen the app: "No connection", log and undo;
-     turn flight mode off: the app goes on by itself and the logs go out (server: `POST /logs/sync`). Without a
-     remembered account in flight mode: "cannot start" and "Try again".
-   - The logbook survives a restart: log at the offline start, kill the app while offline, reopen: the log still
-     waits (it goes out when the connection is back).
-   - `URLSessionTransport` against the real server: no cookie sent or kept; a redirect is not followed (the loopback
-     test covers it on both platforms).
-5. The hand checks of "What only a person with a Mac can check for these screens" above.
+   - **Slice 3**: the tab bar (Today, Friends, Duels, Leagues, More) in both languages; More's "Log out" asks "Log out
+     anyway?" when logs wait. Friends: share the invite link (the share sheet), paste a code (capitals, no
+     autocorrection), accept, decline, take back, remove and block (alerts whose cancel is the safe answer), unblock,
+     nudge. Duels: challenge (the picker and the four periods), accept, decline, take back, the days as a table.
+     Leagues: the five toggles (VoiceOver says which is selected), the one before and back, the XP of the week.
+     `%%` shown as one `%` with the number on the same line ("40 % less"); "Bob: 1 day counted" / "3 days counted"
+     (`duels.counted`, whose number is the second argument: if Xcode does not pick the plural form by it, the catalog
+     entry needs a substitution); `1,250 XP` / `1.250 XP`.
+   - **Invite links**: `xcrun simctl openurl booted "smokedetector://invite#K7M2QX9RTB"` signed in (to the friends
+     screen, the request is sent once), signed out (the login says why, after the login the friends screen), without a
+     plan (the onboarding first). A broken link (`#not-a-code`) says so and sends nothing. Universal links need the
+     Associated Domains entitlement (`applinks:<the app's host>`) and the server's `apple-app-site-association` for
+     `/invite`: a deployment step, not done (no host is written into the project).
+5. The hand checks of "What only a person with a Mac can check" (the screens, the dashboard, slice 3) above.
 
-## Slice 3: friends, duels, leagues (tests and declarations; not built)
+## Slice 3: friends, duels, leagues
 
-`FriendsModel`, `DuelsModel` and `LeaguesModel` and what they need are declared with placeholder bodies (`NOT BUILT
-YET`); their 132 tests (125 ported or adapted from the web's 127, 7 new) compile, and all but one fail until they are
-built. The one that passes is a catalog test (the percent sign, below). The 214 new words are in the catalog, whose
-tests pass. The 248 tests that passed before still pass.
+`FriendsModel`, `DuelsModel` and `LeaguesModel` and what they need are built; their 132 tests (125 ported or adapted
+from the web's 127, 7 new) pass, and so do the 353 before them. The SwiftUI views (`MainTabs`, `FriendsView`,
+`DuelsView`, `LeaguesView`) are written and never compiled.
+
+**Privacy is built into the models, not the views**: a model turns each answer into what its screen shows at once and
+keeps nothing else of another user. The friends screen keeps no time of anything, no longest streak and not when a
+friendship began; a running duel keeps of the friend only the counted days; a running league keeps of a friend neither
+a rank nor a percentage, also when the server sent one. The tests check it by reflection (`held(by:)`).
+
+**Still missing in the catalog: `common.done`** (the "Done" above the number pad, slice 2): the button shows the
+system's keyboard symbol and VoiceOver says the English word until `make_catalog.py` has the key.
 
 ### What is declared, and where
 
@@ -558,8 +571,11 @@ tests pass. The 248 tests that passed before still pass.
   `openLink(_:)`, `takeInvite()`, `loginNotice`), `TextKey` (the new keys, `slice3ArgumentKinds`, `slice3Plurals`,
   `slice3AppOnly`, `percentKeysOfTheWeb`). Outside the blocks, three lines of `TextKey` read them: `argumentKinds`
   (`default:`), `isPlural`, `appOnly`.
-- For the code agent: `AppModel.show(_:)` must open the four new routes for somebody with a plan (today they lead to
-  `.home`), and the app's `RootView` switches on `Route`: it needs the four new cases (it is not compiled on Linux).
+- `AppModel.show(_:)` opens the four new routes for somebody with a plan; the app's `RootView` shows `MainTabs` for
+  every route of the main menu.
+- Invite links: `InviteCode.code(ofLink:)` takes `https://<any host>/invite#<code>` and the app's own scheme
+  `smokedetector://invite#<code>` (declared in `project.yml`, `CFBundleURLTypes`). The app hands both to
+  `AppModel.openLink(_:)` (`onOpenURL`, `onContinueUserActivity`).
 - The fixtures are in `Tests/SmokeDetectorScreensTests/Support/Social.swift` (the web's `friend()`, `duel()`,
   `running()`, `entry()`, `RUNNING`, `FINAL`, `givenFriends()`, `givenDuels()`, `givenLeagues()`, and `held(by:)`).
 

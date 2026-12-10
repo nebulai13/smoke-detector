@@ -3183,7 +3183,24 @@ busy indicator, "Done" above the number pad), "Log out" disabled while the plan 
 form, words with a count looked up so that the catalog's plural forms apply, and a privacy manifest (no tracking, the
 app's own data types, `UserDefaults` and file timestamps with their reasons).
 
-**What was checked where.** The package and its 353 tests build and run on Linux (Docker image `swift:6.1-noble`):
+**The screens, slice 3 (friends, duels, leagues): built.** `FriendsModel`, `DuelsModel` and `LeaguesModel` follow
+§6.2 "The friends screen", "The invite link", "The duels screen" and "The leagues screen" and the web's `useFriends`,
+`useDuels`, `useLeague`; their 132 tests (125 ported or adapted from the web's, 7 new) pass. **Privacy is kept in the
+models**: each turns an answer into what its screen shows at once and holds nothing else of another user, so no view
+can show it by mistake (the tests look at everything a model holds, by reflection): no time of anything, no longest
+streak and no start of a friendship; of a friend in a running duel only the counted days (no percentage, no smoke-free
+days, no check-ins); of a friend in a running league neither a rank nor a percentage, even when the server sent one.
+One change at a time per screen, and of overlapping loads or league questions only the newest answer is shown. The
+main menu is `Route.mainMenu` (a tab bar: Today, Friends, Duels, Leagues, More; "More" holds only "Log out" until the
+feed, the progress and the settings come); `AppModel.show(_:)` opens its screens for an account with a plan. The
+invite link (`https://<app>/invite#<code>`, or the app's own scheme `smokedetector://invite#<code>`) is handed to
+`AppModel.openLink(_:)`: the code is held in memory only and taken once by the friends screen; signed out the login
+says why, without a plan the onboarding comes first. Dates of a period are plain dates; the "answer until" of a
+challenge is said in the account's time zone, not the device's. Universal links need the server's
+`apple-app-site-association` and the app's Associated Domains entitlement: a deployment step, not done. The SwiftUI
+views of slice 3 are written and never compiled.
+
+**What was checked where.** The package and its 485 tests build and run on Linux (Docker image `swift:6.1-noble`):
 three full runs in a row, all pass, no warnings. Not checked yet, because it needs a Mac: that the package builds
 for iOS and macOS and its tests pass there (Apple's Foundation differs from the Linux one in details such as
 `URLSession` and JSON decoding), `URLSessionTransport` against the real server (no cookie sent or kept,
