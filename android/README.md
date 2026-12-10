@@ -12,8 +12,8 @@ release; no test of the Android classes is written yet, and nothing has run on a
 | Module | What it is |
 |---|---|
 | `:core` | Plain Kotlin/JVM, no Android classes: API access (`api/`), session and token storage interfaces (`session/`), logbook, its store and the auto sync (`logging/`), `Services.kt`. Tests in `core/src/test` (JUnit 5, MockWebServer, kotlinx-coroutines-test). |
-| `:screens` | Plain Kotlin/JVM on `:core`: what each screen does (screen models, their state, the texts as resource keys, navigation as a `Route`, the device storage of the screens as interfaces). Slice 1: declarations and tests only, see "The screens" below. |
-| `:app` | The Android app (Jetpack Compose, minSdk 26, application id `org.smokedetector.app`): the screens of slice 1 over `:screens`, the device storage (Keystore, SharedPreferences, Room), the connectivity watch. `res/values{,-de}/strings.xml` are generated (`tools/gen_strings.py`). See "The app". |
+| `:screens` | Plain Kotlin/JVM on `:core`: what each screen does (screen models, their state, the texts as resource keys, navigation as a `Route`, the device storage of the screens as interfaces). Slice 1 (start and account screens) and slice 2 (the dashboard) built; slice 3 (friends, duels, leagues, the main menu) see its section. Tests in `screens/src/test`. |
+| `:app` | The Android app (Jetpack Compose, minSdk 26, application id `org.smokedetector.app`): the screens over `:screens` (the account screens, the dashboard, and those of slice 3), the device storage (Keystore, SharedPreferences, Room), the connectivity watch. No tests of its own yet. `res/values{,-de}/strings.xml` are generated (`tools/gen_strings.py`). See "The app". |
 
 ```
 android/
@@ -26,12 +26,16 @@ android/
 │   ├── testing/    FakeServer.kt (MockWebServer with handlers per route), Support.kt (fakes, helpers)
 │   ├── api/ApiTest.kt, session/SessionTest.kt, logging/LogbookTest.kt, logging/AutoSyncTest.kt, AccountGuardTest.kt
 ├── screens/src/main/kotlin/org/smokedetector/screens/
-│   ├── Text.kt, Route.kt, Account.kt, DeviceMemory.kt
-│   └── AppModel.kt, LoginModel.kt, RegisterModel.kt, ForgotPasswordModel.kt, OnboardingModel.kt, OfflineStartModel.kt,
-│       Problems.kt (the words for a failure)
+│   ├── Text.kt, Route.kt, Account.kt, DeviceMemory.kt, Problems.kt (the words for a failure)
+│   ├── AppModel.kt, LoginModel.kt, RegisterModel.kt, ForgotPasswordModel.kt, OnboardingModel.kt, OfflineStartModel.kt
+│   ├── DashboardModel.kt, DashboardContract.kt                                  (slice 2)
+│   └── Social.kt, SocialContract.kt, FriendsModel.kt, DuelsModel.kt, LeaguesModel.kt (slice 3)
 ├── screens/src/test/kotlin/org/smokedetector/screens/
-│   ├── testing/    FakeServer.kt, Support.kt (copied from the core's), Screens.kt (the device and its fakes), Strings.kt
-│   └── StartTest, LoginTest, RegisterTest, ConsentsTest, ForgotPasswordTest, OnboardingTest, OfflineStartTest, ScreensStringsTest
+│   ├── testing/    FakeServer.kt, Support.kt (copied from the core's), Screens.kt (the device and its fakes), Strings.kt,
+│   │               Dashboard.kt, Held.kt (fakes that hold or fail a call), Social.kt
+│   └── slice 1: StartTest, LoginTest, RegisterTest, ConsentsTest, ForgotPasswordTest, OnboardingTest, OfflineStartTest,
+│       ScreensStringsTest, AccountAuditTest, AppSecondAuditTest; slice 2: Dashboard*Test, StreakHintTest; slice 3:
+│       Friends*Test, DuelsTest, Leagues*Test, SocialNativeTest, SocialStringsTest
 ├── tools/          gen_strings.py, native-strings.json (strings.xml from the web words)
 └── app/src/main/java/org/smokedetector/app/
     ├── SmokeDetectorApp.kt (the process: services, AppModel, auto sync), MainActivity.kt, ConnectivityWatch.kt
@@ -112,7 +116,7 @@ cannot fire early.
 | — (audit of the iOS port) | `core/.../session/SessionNativeTest.kt` | — | — | — | — | 23 (32 runs) |
 | — (audit of the iOS port) | in `ApiTest.kt` and `LogbookTest.kt` | — | — | — | — | 1 + 3 |
 
-`./gradlew :core:test` runs 130 tests (parameterized cases counted one by one).
+`./gradlew :core:test` runs 158 test runs (a parameterized test counts once per case; the table above counts tests).
 
 "Ported as is" may still add a check of the refresh token store. "Adapted" means the meaning is the same but what is checked is the native counterpart. In detail:
 
@@ -195,8 +199,8 @@ cannot fire early.
 
 ## The screens (step 10, slice 1: the start and the account screens)
 
-**State:** built. `./gradlew :screens:test` runs 90 tests (the 13 checks of the string resources and the 77 tests of the
-screen models), and all pass. How the models are built and the decisions the tests do not pin down: "State of the
+**State:** built. Slice 1 alone had 90 test runs (the 13 runs of the string checks and the 77 of the screen models;
+a parameterized test counts once per case), and all pass; the counts of the whole `:screens:test` are at the top. How the models are built and the decisions the tests do not pin down: "State of the
 screens" below.
 
 ### Design
@@ -299,6 +303,10 @@ Adapted (same meaning, the native counterpart checked):
   German": the model names no language (the device's).
 
 ### What only a person with a device can check for these screens
+
+Note on the focus: the app does **not** move the focus by itself yet (no `FocusRequester` anywhere; only the system's
+own handling of dialogs). The focus checks in this list and in the lists of slices 2 and 3 describe what is wanted, and
+they will fail on a device until the focus is built.
 
 - TalkBack: every field has its label, its hint and its error read with it; the consent checkboxes read their whole
   text, and the whole row ticks the box; radio groups (goal, pace) are announced as such; each screen announces its
@@ -525,8 +533,9 @@ the Android parts are built:
   deleted, and after "clear storage" of the app. It is not in a backup or a device transfer (`allowBackup="false"`, data
   extraction rules) and not readable without root (AES-GCM under a key in the Android Keystore,
   `noBackupFilesDir/refresh-token`).
-- A locked or reset Keystore (screen lock removed, phone restored) makes the token store fail: the app must say "cannot
-  tell" and offer a new login, never lose logs.
+- A Keystore whose key is gone or unusable for good (reset, phone restored from an image) loses the token: the app
+  starts signed out and offers the login, and the logs stay. A Keystore that does not answer for the moment makes the
+  token store fail: the app must say "cannot tell" (and "Try again" must work once it answers), never lose logs.
 - Flight mode while logging, then back online: the outbox goes out once, nothing twice (check the day count on the
   server), also when the app was killed in between (WorkManager is not built yet: the outbox goes out at the next visit
   of the home screen).
@@ -598,7 +607,7 @@ existing files, each in one block marked "slice 2": the keys in `Text.kt` (`Stri
 - **Celebration:** `Celebration.events` are the known events in the order of the answer, for the UI to play the sound
   and the haptics of each (FR-GAME-06; simplified with reduced motion); `lines` are their words, plus the streak hint
   at the end when it applies. An event this version does not know is left out of both.
-- **The product logged last** is kept per account behind `LastProductStore` (DataStore in `:app`); the app's
+- **The product logged last** is kept per account behind `LastProductStore` (SharedPreferences in `:app`); the app's
   `AccountDeviceData.forget` must forget it too at a logout. Without one kept, the big button is the plan's product.
 - **The question before logging out** is a state (`logoutQuestion`), answered with `stayLoggedIn()` (also the back
   button) or `logOutAnyway()`.
