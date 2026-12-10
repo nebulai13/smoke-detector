@@ -603,7 +603,8 @@ helpers `openFriends`, `openDuels`, `openLeagues` stop a test whose screen shows
   after a nudge on its sentence; `status` announced; the leagues' `announcement` read out when it changes; the own row
   marked; the toggles with their selected state; the table of a duel's days with its headers.
 - `%lld` grouped in the language (`1,250 XP`, `1.250 XP`); the percent sentences shown with one `%` ("40 % less", the
-  `%%` of the catalog through `String(format:)`) and a no-break space before it; the plurals whose number is not the
+  `%%` of the catalog through `String(format:)`), a percentage and its sign on one line (the duels' words have a
+  no-break space, the leagues' do not: the web keeps them together with a span); the plurals whose number is not the
   first argument (`duels.counted`: "Bob: 1 day counted", "Bob: 3 days counted"): if Xcode does not choose the form by
   the `%lld`, the entry needs a substitution.
 - Dynamic Type at the largest sizes (the cards, the chips of badges and milestones, the standings), the colours of
