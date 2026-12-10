@@ -20,17 +20,21 @@ extension ReactionKey {
     /// The emoji the screen shows with the reaction (SRS FR-SOC-02): 👏, 💪, 🔥. The same in every language; hidden from
     /// VoiceOver (the name says it).
     public var emoji: String {
-        "" // NOT BUILT YET
+        switch self {
+        case .cheer: "\u{1F44F}"
+        case .strong: "\u{1F4AA}"
+        case .keepGoing: "\u{1F525}"
+        }
     }
 
     /// `feed.reaction.<key>`: the name of the button.
     public var nameKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        TextKey(rawValue: "feed.reaction.\(rawValue)") ?? .commonLoading
     }
 
     /// `feed.reacted.<key>`: who reacted to an own entry ("Bob cheers").
     public var reactedKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        TextKey(rawValue: "feed.reacted.\(rawValue)") ?? .commonLoading
     }
 }
 
@@ -165,12 +169,12 @@ public enum MilestoneSharing: String, Codable, Sendable, CaseIterable {
 extension MilestoneSharing {
     /// `settings.privacy.<value>`.
     public var labelKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        TextKey(rawValue: "settings.privacy.\(rawValue)") ?? .commonLoading
     }
 
     /// `settings.privacy.<value>Hint`: what friends see with it.
     public var hintKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        TextKey(rawValue: "settings.privacy.\(rawValue)Hint") ?? .commonLoading
     }
 }
 
@@ -234,7 +238,7 @@ public enum NotificationKind: String, Sendable, CaseIterable {
 
     /// `settings.notifications.<kind>`.
     public var labelKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        TextKey(rawValue: "settings.notifications.\(rawValue)") ?? .commonLoading
     }
 }
 
@@ -283,8 +287,8 @@ public struct DeleteMeRequest: Codable, Equatable, Sendable, CustomStringConvert
     public var debugDescription: String { description }
 }
 
-/// The whole export (`AccountExport`), as the JSON document the server sent: it is not read, only handed on. NOT BUILT
-/// YET: `init(from:)` must keep the document (every member, also those this version does not know) as JSON in `json`.
+/// The whole export (`AccountExport`), as the JSON document the server sent: it is not read, only handed on. Every
+/// member is kept, also those this version does not know (re-encoded as JSON: the same document, not the same bytes).
 public struct ExportDocument: Decodable, Sendable {
     public var json: Data
 
@@ -293,7 +297,96 @@ public struct ExportDocument: Decodable, Sendable {
     }
 
     public init(from decoder: any Decoder) throws {
-        json = Data() // NOT BUILT YET
+        json = try JSONEncoder().encode(AnyJSON(from: decoder))
+    }
+}
+
+/// Any JSON value, for handing a document on without reading it.
+private enum AnyJSON: Codable {
+    case null
+    case bool(Bool)
+    case integer(Int64)
+    case number(Double)
+    case string(String)
+    case array([AnyJSON])
+    case object([String: AnyJSON])
+
+    init(from decoder: any Decoder) throws {
+        if let container = try? decoder.container(keyedBy: AnyKey.self) {
+            var members: [String: AnyJSON] = [:]
+            for key in container.allKeys {
+                members[key.stringValue] = try container.decode(AnyJSON.self, forKey: key)
+            }
+            self = .object(members)
+            return
+        }
+        if var container = try? decoder.unkeyedContainer() {
+            var items: [AnyJSON] = []
+            while !container.isAtEnd {
+                items.append(try container.decode(AnyJSON.self))
+            }
+            self = .array(items)
+            return
+        }
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() {
+            self = .null
+        } else if let text = try? value.decode(String.self) {
+            self = .string(text)
+        } else if let flag = try? value.decode(Bool.self) {
+            self = .bool(flag)
+        } else if let whole = try? value.decode(Int64.self) {
+            self = .integer(whole)
+        } else {
+            self = .number(try value.decode(Double.self))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        switch self {
+        case .null:
+            var container = encoder.singleValueContainer()
+            try container.encodeNil()
+        case let .bool(flag):
+            var container = encoder.singleValueContainer()
+            try container.encode(flag)
+        case let .integer(whole):
+            var container = encoder.singleValueContainer()
+            try container.encode(whole)
+        case let .number(number):
+            var container = encoder.singleValueContainer()
+            try container.encode(number)
+        case let .string(text):
+            var container = encoder.singleValueContainer()
+            try container.encode(text)
+        case let .array(items):
+            var container = encoder.unkeyedContainer()
+            for item in items {
+                try container.encode(item)
+            }
+        case let .object(members):
+            var container = encoder.container(keyedBy: AnyKey.self)
+            for (name, member) in members {
+                try container.encode(member, forKey: AnyKey(name))
+            }
+        }
+    }
+
+    private struct AnyKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+
+        init(_ name: String) {
+            stringValue = name
+        }
+
+        init?(stringValue: String) {
+            self.stringValue = stringValue
+        }
+
+        init?(intValue: Int) {
+            nil
+        }
     }
 }
 

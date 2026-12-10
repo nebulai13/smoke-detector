@@ -34,19 +34,28 @@ extension LocalDate {
     /// The day and the month of a moment (`2026-12-04T12:00:00Z`) in `timeZone` (an IANA name; one this device does
     /// not know falls back to UTC). `nil` when `instant` is no instant.
     public static func dayAndMonth(at instant: String, timeZone: String, language: Language) -> String? {
+        guard let parts = moment(instant, timeZone: timeZone) else {
+            return nil
+        }
+        return dayAndMonth("\(padded(parts.year, 4))-\(padded(parts.month, 2))-\(padded(parts.day, 2))", language: language)
+    }
+
+    /// The calendar parts of a moment (an ISO 8601 instant, with or without fractions of a second) in `timeZone`; a
+    /// zone this device does not know is UTC. `nil` when `instant` is no instant.
+    static func moment(_ instant: String, timeZone: String) -> (year: Int, month: Int, day: Int, hour: Int, minute: Int)? {
         let withFraction = ISO8601DateFormatter()
         withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let plain = ISO8601DateFormatter()
         plain.formatOptions = [.withInternetDateTime]
-        guard let moment = plain.date(from: instant) ?? withFraction.date(from: instant) else {
+        guard let date = plain.date(from: instant) ?? withFraction.date(from: instant) else {
             return nil
         }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: timeZone) ?? TimeZone(identifier: "UTC") ?? calendar.timeZone
-        let parts = calendar.dateComponents([.year, .month, .day], from: moment)
-        guard let year = parts.year, let month = parts.month, let day = parts.day else {
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        guard let year = parts.year, let month = parts.month, let day = parts.day, let hour = parts.hour, let minute = parts.minute else {
             return nil
         }
-        return dayAndMonth("\(padded(year, 4))-\(padded(month, 2))-\(padded(day, 2))", language: language)
+        return (year, month, day, hour, minute)
     }
 }

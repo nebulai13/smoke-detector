@@ -98,7 +98,13 @@ public struct PushSetup: Sendable {
 /// `AppModel.openNotification(type:)`, which applies the guards (`show(_:)`).
 public enum PushTarget {
     public static func route(forType type: String?) -> Route {
-        .loading // NOT BUILT YET
+        switch type {
+        case "duel_invitation", "duel_started", "duel_result": .duels
+        case "league_overtaken": .leagues
+        case "reaction": .feed
+        case "badge_earned": .progress
+        default: .home
+        }
     }
 }
 

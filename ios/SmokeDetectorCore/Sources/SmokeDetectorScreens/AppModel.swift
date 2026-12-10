@@ -147,8 +147,9 @@ public final class AppModel {
             route = .onboarding
             return
         }
-        // With a plan: the screens of the main menu; anything of a guest or the onboarding is the home screen.
-        route = Route.mainMenu.contains(asked) ? asked : .home
+        // With a plan: the screens of the main menu and the pages behind "More"; anything of a guest or the onboarding
+        // is the home screen.
+        route = Route.mainMenu.contains(asked) || Route.morePages.contains(asked) ? asked : .home
     }
 
     public func logOut() async {

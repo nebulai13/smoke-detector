@@ -49,7 +49,10 @@ public enum Route: Hashable, Sendable {
     /// The entry of the main menu that is current on this screen (the selected tab); `nil` where the menu is not shown
     /// (the screens of a guest, the onboarding, the start).
     public var menuEntry: Route? {
-        Route.mainMenu.contains(self) ? self : nil
+        if Route.morePages.contains(self) {
+            return .more
+        }
+        return Route.mainMenu.contains(self) ? self : nil
     }
 
     /// The words of an entry of the main menu (`nav.today`, `nav.friends`, …); `nil` for any other route.
@@ -64,7 +67,7 @@ public enum Route: Hashable, Sendable {
         }
     }
 
-    // MARK: - slice 4: the pages behind "More" (NOT BUILT YET)
+    // MARK: - slice 4: the pages behind "More"
     //
     // `.more` lists them (`MoreModel`); each is a page of its own whose back button leads to "More" (`parent`), and on
     // each the main menu marks "More" (`menuEntry` is `.more`). The guards are those of `.home`: `AppModel.show(_:)` opens
@@ -81,6 +84,12 @@ public enum Route: Hashable, Sendable {
     /// Where the back button of this page leads: `.more` for the feed, the progress and the settings; `nil` for a page
     /// without one (the entries of the main menu, the screens of a guest, the start).
     public var parent: Route? {
-        nil // NOT BUILT YET
+        switch self {
+        case .feed, .progress, .settings: .more
+        default: nil
+        }
     }
+
+    /// The pages behind "More".
+    public static let morePages: Set<Route> = [.feed, .progress, .settings]
 }

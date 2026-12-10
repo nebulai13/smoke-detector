@@ -6,7 +6,6 @@ import SmokeDetectorCore
 /// screen"; web: `web/src/app/useFeed.ts`, `web/src/screens/FeedScreen.tsx`, `web/src/screens/feed/*`). The screen of
 /// `Route.feed`. The view makes it when `AppModel.route` is `.feed`, for `app.account` (a new one for every visit and
 /// every account), and calls `open()` once. The tests in `FeedTests` and `FeedAuditTests` say exactly what it must do.
-/// NOT BUILT YET: the bodies below are placeholders.
 ///
 /// Everything goes through `app.services.api(for: accountId)`. Words come from the app (`Phrase`), never from the
 /// server. Of a friend the model keeps what a card says and nothing else: no time of anything (an entry has none), no
@@ -55,30 +54,173 @@ public final class FeedModel {
     /// The action on its way; `nil` when none is.
     public private(set) var working: FeedWork?
 
+    /// The number of the newest load, and of the reactions taken over since the feed was shown: an answer asked
+    /// before either is not shown.
+    @ObservationIgnored private var newestLoad = 0
+    @ObservationIgnored private var changes = 0
+
     /// `nil` when no account is loaded (`app.account`).
     public init?(app: AppModel) {
-        // NOT BUILT YET: `nil` without `app.account`, the account's id otherwise.
+        guard let account = app.account else {
+            return nil
+        }
         self.app = app
-        accountId = ""
+        accountId = account.id
     }
 
     /// Something is on its way: every reaction is disabled.
     public var isBusy: Bool {
-        false // NOT BUILT YET
+        working != nil
     }
 
     public func open() async {
-        // NOT BUILT YET
+        await load()
     }
 
     /// "Try again" after the feed could not be loaded.
     public func tryAgain() async {
-        // NOT BUILT YET
+        guard working == nil else {
+            return
+        }
+        await load()
     }
 
     /// A reaction button of the entry `entryId`.
     public func react(entryId: String, _ reaction: ReactionKey) async {
-        // NOT BUILT YET
+        guard working == nil, let index = entries.firstIndex(where: { $0.id == entryId }), !entries[index].mine else {
+            return
+        }
+        // The reaction chosen already is not sent again.
+        guard entries[index].chosen != reaction else {
+            return
+        }
+        working = .react(entryId: entryId, reaction: reaction)
+        defer { working = nil }
+        message = nil
+        clearEarned()
+        do {
+            let result = try await api.send(Endpoint(.post, "/feed/reactions", body: ReactionRequest(entryId: entryId, reaction: reaction), as: ReactionResult.self))
+            guard let current = entries.firstIndex(where: { $0.id == entryId }) else {
+                return
+            }
+            if isLoaded {
+                changes += 1
+            }
+            // What the server stored; one this version does not know marks nothing.
+            entries[current].chosen = ReactionKey(rawValue: result.reaction)
+            entries[current].earned = result.xp > 0 ? Phrase(.feedEarned, .number(result.xp)) : nil
+        } catch let problem as APIProblem where problem.status == 429 {
+            // The daily limit of reactions and nudges, not a wait in minutes.
+            message = Phrase(.socialLimit)
+        } catch let problem as APIProblem where problem.type == "feed_entry_not_found" {
+            message = Phrase(.feedProblemEntryGone)
+            await load(inLane: false)
+        } catch let problem as APIProblem where problem.type == "own_feed_entry" {
+            message = Phrase(.feedProblemOwnEntry)
+        } catch {
+            message = Problems.explain(error).message ?? Phrase(.problemUnexpected)
+        }
+    }
+
+    // MARK: - Inside
+
+    private var api: API {
+        app.services.api(for: accountId)
+    }
+
+    private func clearEarned() {
+        for index in entries.indices where entries[index].earned != nil {
+            entries[index].earned = nil
+        }
+    }
+
+    /// `GET /feed`; only the newest load is shown, and not one asked before a reaction was taken over.
+    private func load(inLane: Bool = true) async {
+        newestLoad += 1
+        let number = newestLoad
+        let changesBefore = changes
+        let started = inLane && working == nil
+        if started {
+            working = .load
+        }
+        defer {
+            if started, working == .load {
+                working = nil
+            }
+        }
+        do {
+            let feed = try await api.send(Endpoint(.get, "/feed", as: Feed.self))
+            guard number == newestLoad else {
+                return
+            }
+            loadProblem = []
+            guard changesBefore == changes else {
+                return
+            }
+            // Turned into what the screen says at once: nothing else of an entry is kept (no time, no other id).
+            entries = feed.entries.compactMap(Self.card(of:))
+            isLoaded = true
+        } catch {
+            guard number == newestLoad else {
+                return
+            }
+            if !isLoaded {
+                loadProblem = [Phrase(.feedLoadFailed)] + [Problems.explain(error).message ?? Phrase(.problemUnexpected)]
+            }
+        }
+    }
+
+    /// The card of an entry, `nil` for one this version cannot tell.
+    private static func card(of entry: FeedEntry) -> FeedCard? {
+        guard let sentence = sentence(of: entry) else {
+            return nil
+        }
+        let reactedBy: [ReactionLine] = entry.mine ? entry.reactions.compactMap { reacted in
+            ReactionKey(rawValue: reacted.reaction).map { ReactionLine(reaction: $0, words: Phrase($0.reactedKey, .text(reacted.user.displayName))) }
+        } : []
+        return FeedCard(
+            id: entry.id,
+            sentence: sentence,
+            mine: entry.mine,
+            offers: entry.mine ? [] : ReactionKey.allCases,
+            chosen: entry.myReaction.flatMap(ReactionKey.init(rawValue:)),
+            reactedBy: reactedBy,
+            earned: nil
+        )
+    }
+
+    private static func sentence(of entry: FeedEntry) -> Phrase? {
+        let name = PhraseArgument.text(entry.user.displayName)
+        let mine = entry.mine
+        switch entry.type {
+        case "level_up":
+            guard let level = entry.level else {
+                return nil
+            }
+            return mine ? Phrase(.feedLevelUpMine, .number(level)) : Phrase(.feedLevelUp, name, .number(level))
+        case "badge_earned":
+            guard let badge = entry.badge.flatMap(BadgeKey.init(rawValue:)) else {
+                return nil
+            }
+            return mine ? Phrase(.feedBadgeMine, .key(badge.nameKey)) : Phrase(.feedBadge, name, .key(badge.nameKey))
+        case "duel_won":
+            if let opponent = entry.opponent?.displayName {
+                return mine ? Phrase(.feedDuelWonMine, .text(opponent)) : Phrase(.feedDuelWon, name, .text(opponent))
+            }
+            return mine ? Phrase(.feedDuelWonAnonymousMine) : Phrase(.feedDuelWonAnonymous, name)
+        case "duel_draw":
+            if let opponent = entry.opponent?.displayName {
+                return mine ? Phrase(.feedDuelDrawMine, .text(opponent)) : Phrase(.feedDuelDraw, name, .text(opponent))
+            }
+            return mine ? Phrase(.feedDuelDrawAnonymousMine) : Phrase(.feedDuelDrawAnonymous, name)
+        case "health_milestone":
+            guard let milestone = entry.milestone.flatMap(HealthMilestoneKey.init(rawValue:)) else {
+                return nil
+            }
+            return mine ? Phrase(.feedMilestoneMine, .key(milestone.nameKey)) : Phrase(.feedMilestone, name, .key(milestone.nameKey))
+        default:
+            return nil
+        }
     }
 }
 

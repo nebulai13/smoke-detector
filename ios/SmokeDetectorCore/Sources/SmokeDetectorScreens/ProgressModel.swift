@@ -6,7 +6,7 @@ import SmokeDetectorCore
 /// "The progress screen"; web: `web/src/app/useProgress.ts`, `achievements.ts`, `shownBadges.ts`,
 /// `web/src/screens/ProgressScreen.tsx`, `web/src/screens/progress/*`). The screen of `Route.progress`. The view makes it
 /// when `AppModel.route` is `.progress`, for `app.account` (a new one for every visit), calls `open()` once and `close()`
-/// when it goes away. The tests in `ProgressTests` say exactly what it must do. NOT BUILT YET.
+/// when it goes away. The tests in `ProgressTests` say exactly what it must do.
 ///
 /// Two parts, each loaded by itself in its own lane (`GET /me/badges`, `GET /me/health-milestones`, together at
 /// `open()`, which returns once both answered or failed); one that fails says so (`badgesProblem`:
@@ -64,36 +64,164 @@ public final class ProgressModel {
     /// The milestones this version knows, in the contract's order.
     public private(set) var milestones: [MilestoneCard] = []
 
+    /// `false` after `close()`: an answer that arrives later is dropped.
+    @ObservationIgnored private var open_ = true
+    /// The number of the newest load of each part: only its answer is shown.
+    @ObservationIgnored private var newestBadges = 0
+    @ObservationIgnored private var newestHealth = 0
+
     /// `nil` when no account is loaded (`app.account`).
     /// - Parameter now: The device's clock, read only to tell whether a badge is new (14 days).
     public init?(app: AppModel, shownBadges: any ShownBadgesStore, now: @escaping @Sendable () -> Date = { Date() }) {
-        // NOT BUILT YET: `nil` without `app.account`, the account's id otherwise.
+        guard let account = app.account else {
+            return nil
+        }
         self.app = app
         self.shownBadges = shownBadges
         self.now = now
-        accountId = ""
+        accountId = account.id
     }
 
     /// `progressScreen.earnedCount`: the badges earned that this version knows, of 17; `nil` until loaded.
     public var earnedCount: Phrase? {
-        nil // NOT BUILT YET
+        guard badgesLoaded else {
+            return nil
+        }
+        return Phrase(.progressScreenEarnedCount, .number(badges.filter { $0.state != Phrase(.progressScreenNotYet) }.count), .number(BadgeKey.allCases.count))
     }
 
     public func open() async {
-        // NOT BUILT YET
+        open_ = true
+        async let badges: Void = loadBadges()
+        async let health: Void = loadHealth()
+        _ = await (badges, health)
     }
 
     /// The view went away: an answer that arrives later is dropped (and its badges are not remembered as shown).
     public func close() {
-        // NOT BUILT YET
+        open_ = false
     }
 
     public func tryAgainBadges() async {
-        // NOT BUILT YET
+        await loadBadges()
     }
 
     public func tryAgainHealth() async {
-        // NOT BUILT YET
+        await loadHealth()
+    }
+
+    // MARK: - Inside
+
+    private var api: API {
+        app.services.api(for: accountId)
+    }
+
+    /// The account's zone, for every date of this screen.
+    private var zone: String {
+        app.account?.timeZone ?? "UTC"
+    }
+
+    private func loadBadges() async {
+        newestBadges += 1
+        let number = newestBadges
+        do {
+            let list = try await api.send(Endpoint(.get, "/me/badges", as: BadgeList.self))
+            guard open_, number == newestBadges else {
+                return
+            }
+            take(list)
+        } catch {
+            guard open_, number == newestBadges else {
+                return
+            }
+            badgesProblem = [Phrase(.progressScreenBadgesFailed), Problems.explain(error).message ?? Phrase(.problemUnexpected)]
+        }
+    }
+
+    private func take(_ list: BadgeList) {
+        var awarded: [BadgeKey: String] = [:]
+        for badge in list.badges {
+            if let key = BadgeKey(rawValue: badge.key), awarded[key] == nil {
+                awarded[key] = badge.awardedAt
+            }
+        }
+        // New: not shown on this device to this account, and awarded in the last 14 days (the one place the device's
+        // clock is read: a device that has shown nothing must not celebrate badges of years ago).
+        let shown = shownBadges.shown(of: accountId)
+        let since = now().addingTimeInterval(-14 * 24 * 60 * 60)
+        let parser = ISO8601DateFormatter()
+        let fractions = ISO8601DateFormatter()
+        fractions.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func isNew(_ key: BadgeKey) -> Bool {
+            guard !shown.contains(key), let at = awarded[key], let date = parser.date(from: at) ?? fractions.date(from: at) else {
+                return false
+            }
+            return date >= since
+        }
+        let language = app.language
+        badges = BadgeKey.allCases.map { key in
+            let state: Phrase
+            if let at = awarded[key] {
+                state = Phrase(.progressScreenEarnedOn, .text(LocalDate.dayMonthAndYear(at: at, timeZone: zone, language: language) ?? ""))
+            } else {
+                state = Phrase(.progressScreenNotYet)
+            }
+            return BadgeCard(key: key, name: key.nameKey, about: key.aboutKey, state: state, isNew: isNew(key))
+        }
+        celebration = badges.filter(\.isNew).map { Phrase(.progressScreenNewBadge, .key($0.name)) }
+        badgesProblem = []
+        badgesLoaded = true
+        // Shown now: remembered, so that the next visit does not celebrate them again.
+        if !awarded.isEmpty {
+            shownBadges.remember(Set(awarded.keys), of: accountId)
+        }
+    }
+
+    private func loadHealth() async {
+        newestHealth += 1
+        let number = newestHealth
+        do {
+            let health = try await api.send(Endpoint(.get, "/me/health-milestones", as: HealthMilestones.self))
+            guard open_, number == newestHealth else {
+                return
+            }
+            take(health)
+        } catch {
+            guard open_, number == newestHealth else {
+                return
+            }
+            healthProblem = [Phrase(.progressScreenHealthFailed), Problems.explain(error).message ?? Phrase(.problemUnexpected)]
+        }
+    }
+
+    private func take(_ health: HealthMilestones) {
+        let language = app.language
+        vaping = health.vapingOnly ? Phrase(.progressScreenVaping) : nil
+        if let last = health.since, let moment = LocalDate.dateAndTime(at: last, timeZone: zone, language: language) {
+            since = Phrase(.progressScreenSince, .text(moment.date), .text(moment.time))
+            // The server's word only: the app works out no milestone and reads no clock for them.
+            var states: [HealthMilestoneKey: HealthMilestoneState] = [:]
+            for state in health.milestones {
+                if let key = HealthMilestoneKey(rawValue: state.key), states[key] == nil {
+                    states[key] = state
+                }
+            }
+            milestones = HealthMilestoneKey.allCases.compactMap { key in
+                guard let state = states[key] else {
+                    return nil
+                }
+                let words = state.reached
+                    ? Phrase(.progressScreenReached)
+                    : Phrase(.progressScreenDue, .text(LocalDate.dayMonthAndYear(at: state.reachedAt, timeZone: zone, language: language) ?? ""))
+                return MilestoneCard(key: key, heading: key.afterKey, summary: key.summaryKey, state: words)
+            }
+        } else {
+            // Nothing to count from: no milestones.
+            since = Phrase(.progressScreenNothingYet)
+            milestones = []
+        }
+        healthProblem = []
+        healthLoaded = true
     }
 }
 
@@ -139,37 +267,42 @@ public struct MilestoneCard: Equatable, Sendable {
 extension BadgeKey {
     /// `badges.about.<key>`.
     public var aboutKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        TextKey(rawValue: "badges.about.\(rawValue)") ?? .commonLoading
     }
 }
 
 extension HealthMilestoneKey {
     /// `milestones.name.<key>`: the time since the last session ("12 hours since the last session"), for the feed.
     public var nameKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        TextKey(rawValue: "milestones.name.\(rawValue)") ?? .commonLoading
     }
 
     /// `milestones.after.<key>`: the heading on the progress screen.
     public var afterKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        TextKey(rawValue: "milestones.after.\(rawValue)") ?? .commonLoading
     }
 
     /// `milestones.summary.<key>`: what studies found (SRS Appendix C), nothing about the user's own body.
     public var summaryKey: TextKey {
-        .commonLoading // NOT BUILT YET
+        TextKey(rawValue: "milestones.summary.\(rawValue)") ?? .commonLoading
     }
 }
 
 extension LocalDate {
     /// The date and the time (24 hours, `08:00`) of a moment in `timeZone` (an IANA name; one this device does not
     /// know falls back to UTC): ("1 December 2026", "08:00"), ("1. Dezember 2026", "08:00"). `nil` when `instant` is no
-    /// instant. NOT BUILT YET.
+    /// instant.
     public static func dateAndTime(at instant: String, timeZone: String, language: Language) -> (date: String, time: String)? {
-        nil // NOT BUILT YET
+        guard let parts = moment(instant, timeZone: timeZone),
+              let date = dayMonthAndYear("\(padded(parts.year, 4))-\(padded(parts.month, 2))-\(padded(parts.day, 2))", language: language)
+        else {
+            return nil
+        }
+        return (date, "\(padded(parts.hour, 2)):\(padded(parts.minute, 2))")
     }
 
-    /// The day, month and year of a moment in `timeZone`: "22 November 2026", "1. Dezember 2026". NOT BUILT YET.
+    /// The day, month and year of a moment in `timeZone`: "22 November 2026", "1. Dezember 2026".
     public static func dayMonthAndYear(at instant: String, timeZone: String, language: Language) -> String? {
-        nil // NOT BUILT YET
+        dateAndTime(at: instant, timeZone: timeZone, language: language)?.date
     }
 }
