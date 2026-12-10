@@ -1,8 +1,8 @@
 # Smoke Detector — Android client
 
 Step 10 of the build plan (`docs/HLD.md` §10), first part: the core without screens (`docs/HLD.md` §6.4). **Built:**
-`:core` is implemented and 128 of its 130 test runs pass; the two that fail are tests of the auto sync that cannot pass
-as written (see "State of the core" below). The Android parts (token storage, Room, WorkManager, screens) come next.
+`:core` is implemented. Its suite has 158 test runs: 135 pass, and 23 fail on purpose, the tests of the second audit
+(see "Second audit" below) that the code does not meet yet. The Android parts (token storage, Room, WorkManager, screens) come next.
 **In progress:** the screens, slice 1 (the start and the account screens): the module `:screens` with its declarations
 and tests, the models not built yet (see "The screens" below).
 
@@ -334,7 +334,8 @@ What is built, and the decisions the tests do not pin down:
   runs in a scope of the session (`SupervisorJob` + `Dispatchers.IO`), not in its caller: once sent, its rotated token
   must be stored even when the caller is gone. A logout is noted as owed **before** it is sent, so an app killed in the
   middle still delivers it; when the note cannot be written and the logout was not delivered, the refresh token is
-  removed instead. A login answer that arrives too late returns without signing in (no exception; the status tells).
+  removed instead. A login answer that arrives too late signs nobody in. (Changed by the second audit: its caller now
+gets a `CancellationException`, as on iOS; the code does not do that yet.)
 - **Logbook** (`logging/StoreLogbook.kt`): `LogbookStore` got a `syncLock` (a `Mutex`): two logbooks over one store
   object take turns on it, so the app must keep one store object per user and process. A sync runs in a scope of the
   logbook, shared by overlapping callers. `InMemoryLogbookStore` works on a copy per transaction, so a transaction that
@@ -366,4 +367,30 @@ the Android parts are built:
 - A captive portal Wi-Fi (hotel, train): logging works offline, a logout there stays owed and is delivered later.
 - Logcat shows no token, no refresh token and no password at any log level (`adb logcat | grep -i -E 'token|password'`).
 - Two accounts on one phone, one after the other: the second never sees or sends the first one's pending logs.
+
+## Second audit (tests written, code not changed yet)
+
+Two audits of the built core (Sonnet and Copilot) found behaviour that is wrong or untested. The tests are in
+`SessionSecondAuditTest.kt`, `BaseUrlTest.kt`, and at the end of `ApiTest.kt` and `LogbookTest.kt`; they fail until
+the code is changed (23 runs). In short:
+
+- At the start, a login adopted between the check of an owed logout and the reading of its token is left alone: its
+  token never goes to `/auth/logout`.
+- `clear` through one logbook keeps the answer of another logbook's sync over the same store out of the cleared store
+  (the store keeps an epoch that `clear` raises, `LogbookTransaction.epoch()`).
+- A login over an owed logout whose note cannot be cleared fails (the note is cleared before the new token is written),
+  so no later refresh or start logs the new login out.
+- A listener that throws breaks nothing; its exception goes to the logger by class name only.
+- The base URL must be https, except plain http to `localhost`, `127.0.0.1` and `10.0.2.2`, each with or without a port
+  (`IllegalArgumentException` when the session, the API or the services are made). The fake server uses
+  `http://127.0.0.1:<port>`.
+- A logout whose token cannot be read and whose note cannot be written still removes the token.
+- A rotated token the store could not take is written before the next API request (`Session.writeHeldToken()`).
+- A rejection for an item removed or corrected while its batch was in the air is not kept.
+- An answer larger than 1 MiB (`MAX_ANSWER_BYTES`) is `unexpected_response`.
+- A request that failed on a stale pooled connection (closed by the server while idle, and the server saw nothing of it)
+  goes out on a fresh connection. A refresh that OkHttp repeats after 408 or 503 with `Retry-After: 0` ends signed in
+  with the right token (this one passes: it documents what OkHttp still repeats).
+- A login or confirmation whose answer is dropped throws `CancellationException` to its caller (as on iOS). The three
+  tests in `SessionNativeTest.kt` about late and concurrent logins now expect it.
 
