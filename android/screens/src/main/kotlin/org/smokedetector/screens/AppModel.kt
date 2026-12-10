@@ -316,4 +316,22 @@ public class AppModel(
     private fun showOnly(route: Route) = show(listOf(route))
 
     private fun unexpectedAnswer() = ApiProblem(200, "unexpected_response", "Unexpected response")
+
+    // --- slice 2: the dashboard ---
+
+    /**
+     * The dashboard of the account loaded, for [Route.Home]: the UI makes one when it shows [Route.Home] (in a
+     * `ViewModel`, [scope] its `viewModelScope`), calls [DashboardModel.start], and [DashboardModel.close] when it goes.
+     * Its logout is this app's [logOut]; its `plan_required` is [accountHasNoPlan]. The logs the offline start left in
+     * the account's logbook go out with the dashboard's first sync.
+     *
+     * @param triggers the connection coming back and the app coming to the front (`:app`): the auto sync's, and the
+     *   dashboard loads again when the app comes to the front.
+     * @throws IllegalStateException when no account with a plan is loaded.
+     */
+    public fun dashboard(
+        scope: CoroutineScope,
+        triggers: org.smokedetector.core.logging.SyncTriggers,
+        lastProduct: LastProductStore,
+    ): DashboardModel = TODO("not built yet")
 }
