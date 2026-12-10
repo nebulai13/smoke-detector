@@ -94,6 +94,11 @@ cannot fire early.
 | `web/src/core/logging/logbook.test.ts` | `core/.../logging/LogbookTest.kt` | 24 | 20 | 4 | 0 | 1 |
 | `web/src/core/logging/autosync.test.ts` | `core/.../logging/AutoSyncTest.kt` | 3 | 2 | 1 | 0 | 0 |
 | `web/src/app/account-guard.test.ts` | `core/.../AccountGuardTest.kt` | 8 (one with 9 cases) | 7 | 1 | 0 | 0 |
+| — (audit of the iOS port) | `core/.../session/SessionNativeTest.kt` | — | — | — | — | 18 (29 runs) |
+| — (audit of the iOS port) | in `ApiTest.kt` and `LogbookTest.kt` | — | — | — | — | 1 + 3 |
+
+`./gradlew :core:test` runs 127 tests (parameterized cases counted one by one); all of them fail with
+`kotlin.NotImplementedError` until the core is built.
 
 "Ported as is" may still add a check of the refresh token store. "Adapted" means the meaning is the same but what is checked is the native counterpart. In detail:
 
@@ -152,3 +157,39 @@ cannot fire early.
 
 - *a token that becomes somebody else's while a request is renewed*: same check; on a phone the cause is another
   account signing in on the device, not another tab. The 9 cases of `it.each` are one `@ParameterizedTest`.
+
+**Tests from the audit of the iOS port** (not in the web tests; every rule from `api/openapi.yaml`, see the KDoc of
+`Session` and `Logbook`):
+
+- `SessionNativeTest.kt`: a refresh whose answer was lost is sent again at once with the same token (at most twice,
+  only within 8 s of the first send, with its own time limit of 2.5 s), and its answer is adopted; a rotated token the
+  store cannot write is kept in memory and written later; a store or flags that cannot be read mean "cannot tell"; a
+  store that refuses the token makes the login fail; `logOut` and `end` never throw; late login and confirmation answers
+  (after `logOut`, `end` or a newer login) are dropped, and of two logins the one started last wins; an owed logout is
+  delivered with its own token and leaves a login in between alone; 400 and 422 give it up, only 204 delivers it; only
+  401 `invalid_refresh_token` removes the stored token; a session answer that breaks the contract (token type, expiry,
+  empty tokens) signs nobody in; no auth request follows a redirect; the requests do not print the password.
+- `ApiTest.kt`: no HTTP cache; the redirect test now requires that a 3xx is `unexpected_response` and nothing is sent
+  to the other host.
+- `LogbookTest.kt`: a sync after `clear` starts its own run; a log made after `clear` never goes out with the run of
+  before; values this version does not know in a sync answer do not block the outbox (an unknown item status leaves
+  that item pending, an unknown reason is `Unknown`, a day it cannot read is left out, unknown members are ignored; the
+  sync answer holds no product type).
+
+## What to check on a real device
+
+The JVM tests cannot see these; check them on a phone (an emulator is not enough for the first two) once the core and
+the Android parts are built:
+
+- The refresh token survives a restart of the app and of the phone, and is gone after logout, after the account was
+  deleted, and after "clear storage" of the app. It is not in a backup (`allowBackup="false"`) and not readable without
+  root (EncryptedSharedPreferences or DataStore with Tink, keys in the Android Keystore).
+- A locked or reset Keystore (screen lock removed, phone restored) makes the token store fail: the app must say "cannot
+  tell" and offer a new login, never lose logs.
+- Flight mode while logging, then back online: the outbox goes out once, nothing twice (check the day count on the
+  server), also when the app was killed in between and the sync ran in WorkManager.
+- A refresh while the connection drops (lift, train): the user stays signed in afterwards.
+- A captive portal Wi-Fi (hotel, train): logging works offline, a logout there stays owed and is delivered later.
+- Logcat shows no token, no refresh token and no password at any log level (`adb logcat | grep -i -E 'token|password'`).
+- Two accounts on one phone, one after the other: the second never sees or sends the first one's pending logs.
+
