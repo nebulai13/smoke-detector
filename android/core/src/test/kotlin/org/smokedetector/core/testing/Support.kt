@@ -42,36 +42,76 @@ suspend fun eventually(condition: () -> Boolean) {
     }
 }
 
-/** The refresh token store of the device, in memory. Notes every write, to check what was ever stored. */
+/** What a broken store throws (the Android keystore is locked, the disk is full). */
+class StorageBroken(what: String) : java.io.IOException("The device storage failed: $what")
+
+/**
+ * The refresh token store of the device, in memory. Notes every write, to check what was ever stored. Each
+ * operation can be made to fail: set [readFails], [writeFails] or [clearFails] to the number of calls that throw
+ * [StorageBroken] (`Int.MAX_VALUE`: all of them).
+ */
 class MemoryTokenStore(initial: String? = null) : TokenStore {
     @Volatile
     var token: String? = initial
 
-    /** Every value ever written, in order. */
+    /** Every value written successfully, in order. */
     val written = CopyOnWriteArrayList<String>()
 
-    override suspend fun read(): String? = token
+    @Volatile var readFails = 0
+    @Volatile var writeFails = 0
+    @Volatile var clearFails = 0
+
+    override suspend fun read(): String? {
+        if (readFails > 0) { readFails--; throw StorageBroken("read") }
+        return token
+    }
 
     override suspend fun write(refreshToken: String) {
+        if (writeFails > 0) { writeFails--; throw StorageBroken("write") }
         written += refreshToken
         token = refreshToken
     }
 
     override suspend fun clear() {
+        if (clearFails > 0) { clearFails--; throw StorageBroken("clear") }
         token = null
     }
 }
 
-/** The flags of the device, in memory. Shared by the sessions of one "device" in a test, like `localStorage`. */
+/**
+ * The flags of the device, in memory. Shared by the sessions of one "device" in a test, like `localStorage`. Reading or
+ * writing can be made to fail like [MemoryTokenStore].
+ */
 class MemoryDeviceFlags(owed: Boolean = false) : DeviceFlags {
     @Volatile
     var owed: Boolean = owed
 
-    override suspend fun logoutOwed(): Boolean = owed
+    @Volatile var readFails = 0
+    @Volatile var writeFails = 0
+
+    override suspend fun logoutOwed(): Boolean {
+        if (readFails > 0) { readFails--; throw StorageBroken("read flag") }
+        return owed
+    }
 
     override suspend fun setLogoutOwed(owed: Boolean) {
+        if (writeFails > 0) { writeFails--; throw StorageBroken("write flag") }
         this.owed = owed
     }
+}
+
+/** True when this is a [StorageBroken] or has one in its chain of causes: "the error is passed on", wrapped or not. */
+fun Throwable.comesFromStorage(): Boolean = generateSequence(this) { it.cause }.take(10).any { it is StorageBroken }
+
+/** A clock in milliseconds that only moves when the test moves it. */
+class FakeClock(start: Long = 1_000_000L) {
+    private val now = java.util.concurrent.atomic.AtomicLong(start)
+
+    fun advance(millis: Long) {
+        now.addAndGet(millis)
+    }
+
+    fun millis(): Long = now.get()
 }
 
 /** A logger that keeps every line. */
