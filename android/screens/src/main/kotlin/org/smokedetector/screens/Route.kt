@@ -72,3 +72,8 @@ public interface SignedInArea {
      */
     public fun logOut(): Job
 }
+
+// slice 2: [Route.Home] is the dashboard. The UI shows the [DashboardModel] that [AppModel.dashboard] makes for the
+// account loaded; its logout is [SignedInArea.logOut], and a `plan_required` of the server leads to [Route.Onboarding]
+// through [AppModel.accountHasNoPlan]. The logs the offline start left in the account's logbook are sent when the
+// dashboard opens (its first sync), not by the start of the app.
