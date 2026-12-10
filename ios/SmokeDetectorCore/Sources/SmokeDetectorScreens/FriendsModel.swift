@@ -277,6 +277,12 @@ public final class FriendsModel {
         guard let asked = question else {
             return
         }
+        await confirm(asked)
+    }
+
+    /// The answer that acts, for the question the alert showed. The view takes the question when its button is
+    /// tapped (the alert's binding may already have cleared `question` by the time a task runs).
+    public func confirm(_ asked: FriendsQuestion) async {
         question = nil
         switch asked {
         case let .remove(userId, _):
