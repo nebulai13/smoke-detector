@@ -1,7 +1,8 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built.
-// The first build on a Mac (`cd ios/App && xcodegen generate`, then build in Xcode) is its first check.
+// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built, and
+// its accessibility code (focus, announcements) has never run. The first build on a Mac is its first check.
 //
-// Asking for a password reset (`ForgotPasswordModel`). The link of the mail opens the web page.
+// Asking for a password reset (`ForgotPasswordModel`). The link of the mail opens the web page. NFR-09: after "Send
+// the link" VoiceOver goes to the notice that heads the screen now; after "Ask again" the focus is on the address.
 
 import SmokeDetectorScreens
 import SwiftUI
@@ -9,6 +10,12 @@ import SwiftUI
 struct ForgotPasswordView: View {
     @State private var model: ForgotPasswordModel
     @Environment(\.words) private var words
+    @FocusState private var addressFocused: Bool
+    @AccessibilityFocusState private var voiceOver: Target?
+
+    private enum Target: Hashable {
+        case heading, address, message
+    }
 
     init(app: AppModel) {
         _model = State(initialValue: ForgotPasswordModel(app: app))
@@ -20,6 +27,8 @@ struct ForgotPasswordView: View {
                 Section {
                     if let notice = model.notice {
                         Text(words(notice))
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityFocused($voiceOver, equals: .heading)
                     }
                     Text(words(.forgotLinkOpensWeb))
                 }
@@ -36,6 +45,8 @@ struct ForgotPasswordView: View {
                         }
                         Button(words(.forgotAskAgain)) {
                             model.askAgain()
+                            addressFocused = true
+                            voiceOver = .address
                         }
                     }
                 }
@@ -47,15 +58,26 @@ struct ForgotPasswordView: View {
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($addressFocused)
+                        .accessibilityFocused($voiceOver, equals: .address)
                     FieldProblem(model.fieldErrors[.email])
                     AsyncButton(words(.forgotSubmit), busy: model.busy) {
                         await model.send()
+                        if model.sent {
+                            voiceOver = .heading
+                        } else if model.fieldErrors[.email] != nil {
+                            addressFocused = true
+                            voiceOver = .address
+                        } else if model.message != nil {
+                            voiceOver = .message
+                        }
                     }
                 }
             }
             if let message = model.message {
                 Section {
                     Text(words(message))
+                        .accessibilityFocused($voiceOver, equals: .message)
                 }
             }
             Section {
@@ -65,5 +87,11 @@ struct ForgotPasswordView: View {
             }
         }
         .navigationTitle(words(.forgotTitle))
+        .onChange(of: model.notice) { _, notice in
+            // `forgot.sent` gets the focus itself; `login.resent` (asked from "Nothing arrived?") is announced.
+            if let notice, notice != Phrase(.forgotSent) {
+                announce(words(notice))
+            }
+        }
     }
 }

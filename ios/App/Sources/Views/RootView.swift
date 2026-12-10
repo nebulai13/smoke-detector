@@ -1,4 +1,5 @@
 // NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built.
+// (The placeholder home screen of slice 1 is gone: `.home` is the dashboard.)
 // The first build on a Mac (`cd ios/App && xcodegen generate`, then build in Xcode) is its first check.
 //
 // The root of the app: shows the screen of `AppModel.route` (HLD §6.2 "Routes and guards", in the app's terms) in the
@@ -42,7 +43,9 @@ struct RootView: View {
         case .onboarding:
             OnboardingView(app: app)
         case .home:
-            HomeView(app: app)
+            // A new dashboard for every account (and every visit of `.home`).
+            DashboardView(app: app)
+                .id(app.account?.id)
         }
     }
 }
@@ -55,6 +58,7 @@ struct LoadingView: View {
             ProgressView()
             Text(words(.commonLoading))
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -75,27 +79,6 @@ struct StartFailedView: View {
                 await app.tryAgain()
             }
             .buttonStyle(.borderedProminent)
-        }
-        .padding()
-    }
-}
-
-/// The dashboard comes in a later slice: until then the home screen offers "Log out" and nothing else.
-struct HomeView: View {
-    let app: AppModel
-    @Environment(\.words) private var words
-    @State private var loggingOut = false
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Text(verbatim: "Smoke Detector")
-                .font(.largeTitle)
-                .accessibilityAddTraits(.isHeader)
-            AsyncButton(words(.accountLogOut), busy: loggingOut) {
-                loggingOut = true
-                await app.logOut()
-                loggingOut = false
-            }
         }
         .padding()
     }

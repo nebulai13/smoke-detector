@@ -1,7 +1,9 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built.
-// The first build on a Mac (`cd ios/App && xcodegen generate`, then build in Xcode) is its first check.
+// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built, and
+// its accessibility code (focus) has never run. The first build on a Mac is its first check.
 //
-// The onboarding (`OnboardingModel`): the plan, once, and the health disclaimer (LEG-04).
+// The onboarding (`OnboardingModel`): the plan, once, and the health disclaimer (LEG-04). The number pad has no
+// return key: "Done" above it ends the editing. "Log out" is disabled while the plan is being saved. After a check
+// that failed the focus goes to the first field with a problem, or VoiceOver to the message.
 
 import SmokeDetectorCore
 import SmokeDetectorScreens
@@ -10,6 +12,13 @@ import SwiftUI
 struct OnboardingView: View {
     @State private var model: OnboardingModel
     @Environment(\.words) private var words
+    @FocusState private var field: Field?
+    @AccessibilityFocusState private var voiceOver: Field?
+    @State private var loggingOut = false
+
+    private enum Field: Hashable {
+        case baseline, target, message
+    }
 
     init(app: AppModel) {
         _model = State(initialValue: OnboardingModel(app: app))
@@ -23,6 +32,8 @@ struct OnboardingView: View {
             Section {
                 TextField(words(.onboardingBaseline), text: $model.baseline)
                     .keyboardType(.numberPad)
+                    .focused($field, equals: .baseline)
+                    .accessibilityFocused($voiceOver, equals: .baseline)
                 Text(words(.onboardingBaselineHint))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -36,6 +47,8 @@ struct OnboardingView: View {
                 if model.showsTarget {
                     TextField(words(.onboardingTarget), text: $model.target)
                         .keyboardType(.numberPad)
+                        .focused($field, equals: .target)
+                        .accessibilityFocused($voiceOver, equals: .target)
                     Text(words(.onboardingTargetHint))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -63,17 +76,39 @@ struct OnboardingView: View {
             if let message = model.message {
                 Section {
                     Text(words(message))
+                        .accessibilityFocused($voiceOver, equals: .message)
                 }
             }
             Section {
                 AsyncButton(words(.onboardingSubmit), busy: model.busy) {
+                    field = nil
                     await model.save()
+                    moveFocus()
                 }
-                AsyncButton(words(.accountLogOut)) {
+                AsyncButton(words(.accountLogOut), busy: loggingOut) {
+                    loggingOut = true
                     await model.logOut()
+                    loggingOut = false
                 }
+                // Not while the plan is on its way: its answer would arrive for an account that logged out.
+                .disabled(model.busy)
             }
         }
         .navigationTitle(words(.onboardingTitle))
+        .toolbar {
+            NumberPadDone { field = nil }
+        }
+    }
+
+    private func moveFocus() {
+        if model.fieldErrors[.startingBaseline] != nil {
+            field = .baseline
+            voiceOver = .baseline
+        } else if model.fieldErrors[.target] != nil {
+            field = .target
+            voiceOver = .target
+        } else if model.message != nil {
+            voiceOver = .message
+        }
     }
 }
