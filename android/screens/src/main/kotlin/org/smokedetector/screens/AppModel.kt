@@ -35,7 +35,9 @@ import org.smokedetector.core.session.SessionStatus
  *   account the session is; another account than the remembered one replaces it, and the offline logs stay in the first
  *   account's logbook (its API refuses another user's token). Signed out: [Route.Login], the remembered account removed.
  * - **Following the session** (`Session.onChange`): a session that ends while the app is open (a refused renewal, a
- *   logout) leads to [Route.Login] and removes the remembered account; a login loads the account as at the start. A
+ *   logout) leads to [Route.Login] and removes the remembered account; one that ends by itself also ends this device's
+ *   push registration of the account (the token deleted, the account forgotten, no request; the logs that wait stay,
+ *   [PushDevice.sessionEnded]); a login loads the account as at the start. A
  *   logout still owed at the start never reaches the offline start: `restore` answers signed out then.
  *
  * Language: [language] is the account's `locale` while an account is loaded, `null` otherwise (signed out, and the
@@ -150,7 +152,10 @@ public class AppModel(
         show(listOf(Route.Onboarding))
     }
 
-    override fun open(route: Route): Unit = locked {
+    override fun open(route: Route): Unit = locked { openLocked(route) }
+
+    /** Holding [lock]. */
+    private fun openLocked(route: Route) {
         val me = _account.value
         val guest = route == Route.Login || route == Route.Register || route == Route.ForgotPassword
         when {
@@ -284,7 +289,11 @@ public class AppModel(
             _offlineStart.value = null
             offlineFor = null
             setAccount(me)
-            show(entryStack(me))
+            // A notification tapped while the account was loading opens its screen now (instead of where the account
+            // opens: no screen flashes in between).
+            val target = pushTarget
+            pushTarget = null
+            if (target != null) openPushLocked(target) else show(entryStack(me))
         }
     }
 
@@ -330,6 +339,8 @@ public class AppModel(
             // what that change showed stands (the login for a signed-out device), never the offline start or
             // "cannot start" for a device nobody is signed in on.
             if (sessionEvents != seen) return
+            // A tapped notification waits for an account, which this start did not load.
+            pushTarget = null
             if (remembered == null) {
                 _offlineStart.value = null
                 offlineFor = null
@@ -348,14 +359,23 @@ public class AppModel(
     private fun sessionChanged(status: SessionStatus) {
         when (status) {
             SessionStatus.SignedOut -> {
+                var ended: Pair<PushDevice, String>? = null
                 val wasSignedIn = synchronized(lock) {
                     sessionEvents += 1
                     val guest = _route.value == Route.Login || _route.value == Route.Register || _route.value == Route.ForgotPassword
+                    val pushDevice = push
+                    val loaded = _account.value?.id
+                    if (pushDevice != null && loaded != null) ended = pushDevice to loaded
                     if (!guest) toSignedOut()
                     !guest
                 }
                 publishInviteLater()
                 if (wasSignedIn) scope.launch { forgetLastAccount() }
+                // slice 4: a session that ends by itself (a refused renewal, `Session.end()`) ends this device's push
+                // registration of the account that was loaded: the token deleted and the account forgotten, with no
+                // request (the session is gone; the server deletes the device when FCM calls the token gone). The logs
+                // that wait stay. After a logout of the user's, [logOutNow] has done it already (nothing is left then).
+                ended?.let { (pushDevice, userId) -> scope.launch { pushDevice.sessionEnded(userId) } }
             }
             SessionStatus.SignedIn -> {
                 synchronized(lock) {
@@ -408,6 +428,8 @@ public class AppModel(
     // --- the state; every function below is called holding [lock] ---
 
     private fun toSignedOut() {
+        // A tapped notification was nobody's: dropped.
+        pushTarget = null
         setAccount(null)
         _offlineStart.value = null
         offlineFor = null
@@ -503,7 +525,10 @@ public class AppModel(
      * (the stack is `[Home, that screen]`, so the back button leads to "Today" and from there out of the app). The
      * guards hold: signed out it leads to the login, without a plan to the onboarding.
      */
-    public fun openMain(tab: MainTab): Unit = locked {
+    public fun openMain(tab: MainTab): Unit = locked { openMainLocked(tab) }
+
+    /** Holding [lock]. */
+    private fun openMainLocked(tab: MainTab) {
         val me = _account.value
         when {
             me == null -> show(listOf(Route.Login))
@@ -646,6 +671,9 @@ public class AppModel(
     // outside it (read first, then the lock for the change), as everywhere in this model.
 
     private var push: PushDevice? = null
+
+    // A notification tapped while the start was still loading the account: opened once it is loaded.
+    private var pushTarget: Route? = null
     private val _deletedNote = MutableStateFlow<TextIn?>(null)
 
     /**
@@ -710,11 +738,26 @@ public class AppModel(
      * ([routeOfPush]) with the guards of [open] (signed out: the login; without a plan: the onboarding). [Route.Home]
      * stands alone; [Route.Duels] and [Route.Leagues] right above "Today"; [Route.Feed] and [Route.Progress] above
      * "More". Nothing else of the push is taken: no id is shown or kept.
+     *
+     * While the start (or the load of the account after a login) is still running ([Route.Loading]) the target waits and
+     * is opened once the account is loaded; when nobody turns out to be signed in it is dropped (the login, then
+     * "Today"). At the offline start and at "cannot start" nothing changes.
      */
-    public fun openFromPush(type: String?) {
-        val route = routeOfPush(type)
+    public fun openFromPush(type: String?): Unit = locked {
+        when (_route.value) {
+            // The start (or the load after a login) is still running: the target waits for the account it loads, and
+            // is dropped when nobody turns out to be signed in. No login flashes for somebody who is signed in.
+            Route.Loading -> pushTarget = routeOfPush(type)
+            // The offline start and "cannot start" are no account's screens yet: nothing changes.
+            is Route.OfflineStart, is Route.CannotStart -> Unit
+            else -> openPushLocked(routeOfPush(type))
+        }
+    }
+
+    /** Holding [lock]: opens [route] as a tapped notification does (a screen of the main menu, or with [open]'s guards). */
+    private fun openPushLocked(route: Route) {
         val tab = MainTab.entries.firstOrNull { it.route == route }
-        if (tab != null) openMain(tab) else open(route)
+        if (tab != null) openMainLocked(tab) else openLocked(route)
     }
 
     /**
