@@ -319,8 +319,8 @@ class ApiTest {
     }
 
     // Adapted: the web test checks `credentials: 'same-origin'` (cookies and the token go to the app's own origin
-    // only). A native app has no origin and no cookies: the token goes to the API root and nowhere else, also not
-    // when an answer redirects to another host, and no cookie is kept and sent back.
+    // only). A native app has no origin and no cookies: the token goes to the API root and nowhere else (an
+    // answer that redirects to another host is not followed: a 3xx is unexpected_response), and no cookie is kept.
     @Test
     fun `NFR-05 sends the token to the API only and keeps no cookies`() = realTime {
         val elsewhere = MockWebServer()
@@ -336,17 +336,34 @@ class ApiTest {
             val api = signedIn().api
 
             api.get("/me")
-            runCatching { api.get("/me") }
-            val redirected = runCatching { api.get("/me/dashboard") }.exceptionOrNull()
-            if (redirected is NotImplementedError) throw redirected
+            api.get("/me")
+            val redirected = failure<ApiProblem> { api.get("/me/dashboard") }
 
             assertEquals(listOf(null, null), server.received.filter { it.path == "/api/v1/me" }.map { it.header("Cookie") })
-            // Whether the redirect is followed or refused: the token never reaches the other host.
-            val atTheOtherHost = elsewhere.takeRequest(200, java.util.concurrent.TimeUnit.MILLISECONDS)
-            assertNull(atTheOtherHost?.getHeader("Authorization"))
+            // No redirect is followed: a 3xx is no answer of the contract, and nothing reaches the other host.
+            assertEquals(302, redirected.status)
+            assertEquals("unexpected_response", redirected.type)
+            assertEquals(0, elsewhere.requestCount)
         } finally {
             elsewhere.shutdown()
         }
+    }
+
+    // Not in the web tests (the browser decides about caching there): found by the audit of the iOS port.
+    @Test
+    fun `NFR-05 keeps no HTTP cache, every call reaches the server`() = realTime {
+        val asked = AtomicInteger()
+        server.on("GET", "/me") {
+            asked.incrementAndGet()
+            json(ME, headers = mapOf("Cache-Control" to "max-age=3600", "ETag" to "\"v1\""))
+        }
+        val api = signedIn().api
+
+        api.get("/me")
+        api.get("/me")
+
+        assertEquals(2, asked.get())
+        assertTrue(server.received.none { it.header("If-None-Match") != null })
     }
 
     @Test

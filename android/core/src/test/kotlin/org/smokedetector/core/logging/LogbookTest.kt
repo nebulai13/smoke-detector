@@ -565,4 +565,109 @@ class LogbookTest {
             assertTrue(millis in before..after, "$made was not made between $before and $after")
         }
     }
+
+    // Not in the web tests: found by the audit of the iOS port of the same core.
+
+    @Test
+    fun `FR-ACC-08 a sync after clear starts a run of its own instead of joining the one of before`() = realTime {
+        // Logout while a sync is in the air, then a new login and a new log: the next sync must send that log.
+        val firstAsked = Gate()
+        val release = Gate()
+        val requests = AtomicInteger()
+        val given = givenALogbook { items ->
+            if (requests.incrementAndGet() == 1) {
+                firstAsked.open()
+                release.await()
+            }
+            acceptAll(items)
+        }
+        val logbook = given.logbook
+        logbook.log(LogInput(ProductType.Cigarette))
+        val stale = async(Dispatchers.Default) { logbook.sync() }
+        kotlinx.coroutines.withContext(Dispatchers.IO) { firstAsked.await() }
+
+        logbook.clear()
+        val fresh = logbook.log(LogInput(ProductType.Vape))
+        val next = async(Dispatchers.Default) { logbook.sync() }
+        release.open()
+        stale.await()
+        val outcome = next.await()
+
+        assertEquals(SyncStatus.Synced, outcome.status)
+        assertEquals(1, outcome.accepted)
+        assertTrue(batches.any { batch -> batch.any { (it as JsonObject).id() == fresh.id } }, "the new log was never sent")
+        assertEquals(0, logbook.pending())
+    }
+
+    @Test
+    fun `FR-ACC-08 a log made after clear never goes out with the run of before`() = realTime {
+        val firstAsked = Gate()
+        val release = Gate()
+        val requests = AtomicInteger()
+        val given = givenALogbook { items ->
+            if (requests.incrementAndGet() == 1) {
+                firstAsked.open()
+                release.await()
+            }
+            acceptAll(items)
+        }
+        val logbook = given.logbook
+        // Two batches: the second would be taken after the clear.
+        repeat(SYNC_BATCH_SIZE + 1) { logbook.log(LogInput(ProductType.Cigarette)) }
+        val stale = async(Dispatchers.Default) { logbook.sync() }
+        kotlinx.coroutines.withContext(Dispatchers.IO) { firstAsked.await() }
+
+        logbook.clear()
+        val afterClear = logbook.log(LogInput(ProductType.Vape))
+        release.open()
+        stale.await()
+
+        assertEquals(1, batches.size)
+        assertTrue(batches.none { batch -> batch.any { (it as JsonObject).id() == afterClear.id } })
+        assertEquals(1, logbook.pending())
+    }
+
+    // What this version does not know, it tolerates as follows (decided here, HLD §6.4):
+    // - an item status it does not know: that item stays pending and is sent again (the server stores by id, so this
+    //   is harmless); the other items of the batch are taken as answered;
+    // - a refusal reason it does not know: the item is refused with RejectReason.Unknown;
+    // - a day whose status (or anything else) it cannot read: that day is left out of SyncOutcome.days;
+    // - members it does not know: ignored.
+    // The answer of /logs/sync holds no product type, so an unknown product type cannot reach the logbook from there.
+    @Test
+    fun `NFR-03 an answer with values this version does not know does not block the outbox`() = realTime {
+        val answers = AtomicInteger()
+        val logbook = givenALogbook { items ->
+            if (answers.incrementAndGet() == 1) {
+                json(
+                    """{"results":[
+                        {"id":"${id(1)}","status":"accepted","hint":"new member"},
+                        {"id":"${id(2)}","status":"deferred"},
+                        {"id":"${id(3)}","status":"rejected","reason":"too_many_friends"}
+                       ],
+                       "days":[
+                        {"date":"2026-11-16","count":1,"limit":9,"remaining":8,"checkedIn":false,"status":"archived"},
+                        $DAY
+                       ],
+                       "serverVersion":"2"}""",
+                )
+            } else {
+                acceptAll(items)
+            }
+        }.logbook
+        repeat(3) { logbook.log(LogInput(ProductType.Cigarette)) }
+
+        val outcome = logbook.sync()
+
+        assertEquals(SyncStatus.Synced, outcome.status)
+        assertEquals(1, outcome.accepted)
+        assertEquals(listOf(RejectReason.Unknown), outcome.rejected.map { it.reason })
+        assertEquals(listOf(id(3)), outcome.rejected.map { it.id })
+        assertEquals(listOf(DAY_MODEL), outcome.days)
+        assertEquals(1, logbook.pending())
+
+        logbook.sync()
+        assertEquals(listOf(id(2)), batches[1].map { (it as JsonObject).id() })
+        assertEquals(0, logbook.pending())
+    }
 }
