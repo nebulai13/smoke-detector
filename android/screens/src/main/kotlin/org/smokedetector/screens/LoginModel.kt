@@ -2,8 +2,17 @@ package org.smokedetector.screens
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.smokedetector.core.Services
+import java.util.concurrent.atomic.AtomicBoolean
+import org.smokedetector.core.api.ApiProblem
+import org.smokedetector.core.session.LogInRequest
 
 /**
  * The login screen's state. The UI's labels are static ([StringKey.LoginTitle], [StringKey.CommonEmail], …).
@@ -52,20 +61,91 @@ public class LoginModel(
     private val navigator: Navigator,
     private val scope: CoroutineScope,
 ) {
-    public val state: StateFlow<LoginState>
-        get() = TODO("not built yet")
+    private val _state = MutableStateFlow(LoginState())
 
-    public fun setEmail(email: String): Unit = TODO("not built yet")
+    // Set before the job is launched, so that a second tap while the answer is on its way sends nothing.
+    private val sending = AtomicBoolean(false)
+    private val resendingLink = AtomicBoolean(false)
 
-    public fun setPassword(password: String): Unit = TODO("not built yet")
+    public val state: StateFlow<LoginState> = _state.asStateFlow()
 
-    public fun submit(): Job = TODO("not built yet")
+    public fun setEmail(email: String) {
+        _state.update { it.copy(email = email, emailError = null) }
+    }
 
-    public fun resendLink(): Job = TODO("not built yet")
+    public fun setPassword(password: String) {
+        _state.update { it.copy(password = password, passwordError = null) }
+    }
+
+    public fun submit(): Job {
+        if (!sending.compareAndSet(false, true)) return Job().apply { complete() }
+
+        return scope.launch {
+            try {
+                val typed = _state.value
+                val emailError = if (typed.email.isBlank()) words(StringKey.FieldEmailRequired) else null
+                val passwordError = if (typed.password.isEmpty()) words(StringKey.FieldPasswordRequired) else null
+                if (emailError != null || passwordError != null) {
+                    // The message of the last try is gone: the fields say what is wrong now.
+                    _state.update { it.copy(emailError = emailError, passwordError = passwordError, message = null, offerReset = false) }
+                    return@launch
+                }
+                _state.update { it.copy(busy = true, message = null, offerReset = false, resent = false) }
+                // The password exactly as typed: nothing is trimmed.
+                request(::failed) { services.session.logIn(LogInRequest(typed.email.trim(), typed.password)) }
+                // Signed in: the app model follows the session and leads on.
+            } finally {
+                _state.update { it.copy(busy = false) }
+                sending.set(false)
+            }
+        }
+    }
+
+    public fun resendLink(): Job {
+        if (!resendingLink.compareAndSet(false, true)) return Job().apply { complete() }
+
+        return scope.launch {
+            try {
+                _state.update { it.copy(resending = true, resent = false) }
+                val email = _state.value.email.trim()
+                // The answer is the same for every address: it tells nothing.
+                request({ error -> _state.update { it.copy(message = explain(error).message) } }) {
+                    services.api.post("/auth/resend-verification", buildJsonObject { put("email", email) })
+                    _state.update { it.copy(resent = true) }
+                }
+            } finally {
+                _state.update { it.copy(resending = false) }
+                resendingLink.set(false)
+            }
+        }
+    }
 
     /** "Forgot your password?" and "Set a new password": [Route.ForgotPassword]. */
-    public fun forgotPassword(): Unit = TODO("not built yet")
+    public fun forgotPassword() {
+        navigator.open(Route.ForgotPassword)
+    }
 
     /** "Create an account": [Route.Register]. */
-    public fun createAccount(): Unit = TODO("not built yet")
+    public fun createAccount() {
+        navigator.open(Route.Register)
+    }
+
+    private fun failed(error: Throwable) {
+        if (isAddressLocked(error)) {
+            val minutes = minutesToWait((error as ApiProblem).retryAfterSeconds ?: DEVICE_LIMIT_SECONDS)
+            _state.update { it.copy(message = words(StringKey.LoginLockedForEverybody, minutes), offerReset = true) }
+            return
+        }
+        val explained = explain(error, setOf("email", "password"))
+        val refused = error is ApiProblem && error.type == "invalid_credentials"
+        _state.update {
+            it.copy(
+                message = explained.message,
+                emailError = explained.fields["email"] ?: it.emailError,
+                passwordError = explained.fields["password"] ?: it.passwordError,
+                // An unknown address, a wrong password and an unconfirmed registration look the same: the link is offered.
+                offerResend = it.offerResend || refused,
+            )
+        }
+    }
 }

@@ -2,8 +2,20 @@ package org.smokedetector.screens
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.smokedetector.core.Services
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.putJsonObject
+import org.smokedetector.core.api.ApiProblem
 
 /** The three consents of the registration (FR-ACC-02), in the order the screen shows them. */
 public enum class ConsentKey(public val contractName: String, public val text: StringKey) {
@@ -108,26 +120,159 @@ public class RegisterModel(
     private val language: Language,
     private val timeZone: String,
 ) {
-    public val state: StateFlow<RegisterState>
-        get() = TODO("not built yet")
+    private val _state = MutableStateFlow(RegisterState())
+    private val sending = AtomicBoolean(false)
+    private val resending = AtomicBoolean(false)
 
-    public fun load(): Job = TODO("not built yet")
+    public val state: StateFlow<RegisterState> = _state.asStateFlow()
 
-    public fun setDisplayName(displayName: String): Unit = TODO("not built yet")
+    public fun load(): Job = scope.launch {
+        _state.update { it.copy(versions = ConsentVersions.Loading) }
+        val versions = try {
+            val inForce = services.api.get("/legal/consents") as? JsonObject
+            // Compared as opaque text: the form only for exactly the texts this build shows.
+            val same = inForce != null && CONSENT_TEXT_VERSIONS.all { (key, version) -> inForce.text(key.contractName) == version }
+            if (same) ConsentVersions.Ready else ConsentVersions.Outdated
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ConsentVersions.Failed(explain(e).message ?: words(StringKey.ProblemUnexpected))
+        }
+        _state.update { it.copy(versions = versions) }
+    }
 
-    public fun setEmail(email: String): Unit = TODO("not built yet")
+    public fun setDisplayName(displayName: String) {
+        _state.update { it.copy(displayName = displayName, displayNameError = null) }
+    }
 
-    public fun setPassword(password: String): Unit = TODO("not built yet")
+    public fun setEmail(email: String) {
+        _state.update { it.copy(email = email, emailError = null) }
+    }
 
-    public fun setConsent(consent: ConsentKey, given: Boolean): Unit = TODO("not built yet")
+    public fun setPassword(password: String) {
+        _state.update { it.copy(password = password, passwordError = null) }
+    }
 
-    public fun submit(): Job = TODO("not built yet")
+    public fun setConsent(consent: ConsentKey, given: Boolean) {
+        _state.update {
+            it.copy(
+                consents = it.consents + (consent to given),
+                missingConsents = if (given) it.missingConsents - consent else it.missingConsents,
+            )
+        }
+    }
+
+    public fun submit(): Job {
+        if (!sending.compareAndSet(false, true)) return Job().apply { complete() }
+
+        return scope.launch {
+            try {
+                val typed = _state.value
+                if (!checked(typed)) return@launch
+                _state.update { it.copy(busy = true, message = null) }
+                val email = typed.email.trim()
+                val body = buildJsonObject {
+                    put("email", email)
+                    // As typed: the server counts and keeps exactly what the user chose.
+                    put("password", typed.password)
+                    put("displayName", typed.displayName.trim())
+                    put("avatar", DEFAULT_AVATAR)
+                    put("locale", if (language == Language.De) "de" else "en")
+                    put("timeZone", timeZone)
+                    putJsonObject("consents") {
+                        for (key in ConsentKey.entries) {
+                            putJsonObject(key.contractName) {
+                                put("accepted", true)
+                                put("version", CONSENT_TEXT_VERSIONS.getValue(key))
+                            }
+                        }
+                    }
+                }
+                request(::failed) {
+                    services.api.post("/auth/register", body)
+                    _state.update { it.copy(inbox = InboxState(email = email, sentTo = words(StringKey.InboxSentTo, email))) }
+                }
+            } finally {
+                _state.update { it.copy(busy = false) }
+                sending.set(false)
+            }
+        }
+    }
 
     /** Opens or closes "Nothing arrived?" of the inbox. */
-    public fun toggleNothingArrived(): Unit = TODO("not built yet")
+    public fun toggleNothingArrived() {
+        _state.update { state -> state.copy(inbox = state.inbox?.let { it.copy(nothingArrivedOpen = !it.nothingArrivedOpen) }) }
+    }
 
-    public fun resend(): Job = TODO("not built yet")
+    public fun resend(): Job {
+        val email = _state.value.inbox?.email ?: return Job().apply { complete() }
+        if (!resending.compareAndSet(false, true)) return Job().apply { complete() }
+
+        return scope.launch {
+            try {
+                updateInbox { it.copy(busy = true, resent = false, message = null) }
+                request({ error -> updateInbox { it.copy(message = explain(error).message) } }) {
+                    services.api.post("/auth/resend-verification", buildJsonObject { put("email", email) })
+                    updateInbox { it.copy(resent = true) }
+                }
+            } finally {
+                updateInbox { it.copy(busy = false) }
+                resending.set(false)
+            }
+        }
+    }
 
     /** "I already have an account": [Route.Login]. */
-    public fun haveAccount(): Unit = TODO("not built yet")
+    public fun haveAccount() {
+        navigator.open(Route.Login)
+    }
+
+    private fun updateInbox(change: (InboxState) -> InboxState) {
+        _state.update { state -> state.copy(inbox = state.inbox?.let(change)) }
+    }
+
+    /** The checks before anything is sent; `false` (with the words at each field) when one fails. */
+    private fun checked(typed: RegisterState): Boolean {
+        val displayNameError = if (typed.displayName.isBlank()) words(StringKey.FieldDisplayNameRequired) else null
+        val emailError = if (typed.email.isBlank()) words(StringKey.FieldEmailRequired) else null
+        // Counted in code points, as the contract counts: an emoji is one character, not two UTF-16 units.
+        val length = typed.password.codePointCount(0, typed.password.length)
+        val passwordError = when {
+            typed.password.isEmpty() -> words(StringKey.FieldPasswordRequired)
+            length < MIN_PASSWORD_LENGTH -> words(StringKey.CommonPasswordTooShort)
+            length > MAX_PASSWORD_LENGTH -> words(StringKey.CommonPasswordTooLong)
+            else -> null
+        }
+        val missing = typed.consents.filterValues { !it }.keys
+        _state.update {
+            it.copy(displayNameError = displayNameError, emailError = emailError, passwordError = passwordError, missingConsents = missing)
+        }
+
+        return displayNameError == null && emailError == null && passwordError == null && missing.isEmpty()
+    }
+
+    private fun failed(error: Throwable) {
+        // The texts in force changed between the look and the registration: the same answer as at the look (LEG-03).
+        if (error is ApiProblem && error.errors.orEmpty().any { it.field.startsWith("consents.") && it.code == "outdated_version" }) {
+            _state.update { it.copy(versions = ConsentVersions.Outdated) }
+            return
+        }
+        val explained = explain(error, setOf("displayName", "email", "password"))
+        _state.update {
+            it.copy(
+                message = explained.message,
+                displayNameError = explained.fields["displayName"] ?: it.displayNameError,
+                emailError = explained.fields["email"] ?: it.emailError,
+                passwordError = explained.fields["password"] ?: it.passwordError,
+            )
+        }
+    }
+
+    private companion object {
+        const val MIN_PASSWORD_LENGTH = 10
+        const val MAX_PASSWORD_LENGTH = 200
+    }
 }
+
+/** A member that is JSON text. */
+private fun JsonObject.text(name: String): String? = (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
