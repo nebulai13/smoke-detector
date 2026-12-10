@@ -3071,6 +3071,25 @@ The core follows the web core (§6.1) rule for rule. Where a native app differs:
 - **Calls are not typed yet.** The API takes and gives JSON; a client generated from the contract can replace that later.
 - No tabs: the web's "logout in one tab signs the other tabs out" has no counterpart.
 
+Rules a native client needs beyond the web core (from the audit of the iOS port; tests in `SessionNativeTest.kt` and at
+the end of `LogbookTest.kt`):
+
+- **A lost refresh answer must not cost the login.** The server has rotated; the old token is answered with the same new
+  one for 10 seconds only. A refresh without an answer is sent again at once with the same token, at most twice and only
+  within 8 seconds of the first send; a refresh has its own time limit (2.5 s).
+- **Storage that fails** never signs the user out: a rotated token that cannot be written is kept in memory and written
+  later; a store that cannot be read means "cannot tell". A login whose token cannot be stored fails. `logOut` and `end`
+  never throw.
+- **Late answers are dropped:** a login answer after a logout, `end` or a newer login signs nobody in.
+- **Owed logout:** sent with the token it was owed for; only 204 delivers it; 400 and 422 give it up; anything else keeps
+  it owed. Only 401 `invalid_refresh_token` removes the stored token after a refresh.
+- **The session answer is checked** against the contract (`Bearer`, `expiresIn` at least 1, tokens not empty).
+- **No redirect, no cookie jar, no HTTP cache** in the HTTP client: a 3xx is `unexpected_response`.
+- **Logbook:** a sync after `clear` starts its own run, and the run of before takes nothing made after the clear. In a
+  sync answer, an unknown item status leaves the item pending, an unknown reason is "unknown", an unreadable day is left
+  out, and unknown members are ignored.
+- Nothing prints a token or a password, including `toString()` of the request types.
+
 ---
 
 ## 7. Cross-cutting concerns
