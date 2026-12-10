@@ -37,6 +37,8 @@ import java.time.temporal.ChronoUnit
  *   their ids, but wasted). The run ends by itself: every request has a time limit.
  * - [lock] guards the generation and the run in the air. [clear] raises the generation: a run of before keeps nothing
  *   of an answer that arrives later and takes no further batch, and the next [sync] starts a run of its own.
+ * - The store's epoch covers a [clear] through another logbook over the same store, which this logbook's generation
+ *   cannot see: an answer is written back only in a transaction that still sees the epoch its batch was read in.
  */
 internal class StoreLogbook(
     private val api: Api,
@@ -131,9 +133,11 @@ internal class StoreLogbook(
         while (after < upTo && stillCurrent(started)) {
             // Read and marked as sent in one step: once the request is in the air, the server may know the log, and
             // remove() must send a deletion for it instead of only forgetting it here.
-            val batch = store.transaction {
-                if (!stillCurrent(started)) return@transaction emptyList<OutboxRecord>()
-                outbox(after, upTo, SYNC_BATCH_SIZE).onEach { markSent(it.id) }
+            // With the epoch of the store: a clear through another logbook while the batch is in the air shows as a
+            // new epoch when the answer is written back.
+            val (epoch, batch) = store.transaction {
+                if (!stillCurrent(started)) return@transaction 0L to emptyList<OutboxRecord>()
+                epoch() to outbox(after, upTo, SYNC_BATCH_SIZE).onEach { markSent(it.id) }
             }
             if (batch.isEmpty()) break
             after = batch.last().seq
@@ -148,8 +152,9 @@ internal class StoreLogbook(
             // The only success of POST /logs/sync is 200; the body is not what the contract says.
             val answer = readAnswer(response) ?: throw unexpectedResponse(200)
 
-            val (acceptedHere, rejectedHere) = store.transaction {
-                if (!stillCurrent(started)) return@transaction 0 to emptyList<Rejected>()
+            val written = store.transaction {
+                // Cleared meanwhile, through this logbook or another over the same store: nothing of it is kept.
+                if (!stillCurrent(started) || epoch() != epoch) return@transaction null
                 var acceptedInBatch = 0
                 val rejectedInBatch = mutableListOf<Rejected>()
                 for (record in batch) {
@@ -162,6 +167,10 @@ internal class StoreLogbook(
                             acceptedInBatch += 1
                         }
                         "rejected" -> {
+                            // Removed or corrected while the batch was in the air: the user deleted it or sees the new
+                            // version, and the deletion or the correction is still on its way. A refusal of the old one
+                            // would only confuse; it is not kept.
+                            if (pendingFor(record.id)?.seq != record.seq) continue
                             deleteFromOutbox(record.seq)
                             val rejection = rejectedFrom(record.item, result.reason)
                             rejectedInBatch += rejection
@@ -172,7 +181,8 @@ internal class StoreLogbook(
                     }
                 }
                 acceptedInBatch to rejectedInBatch
-            }
+            } ?: return nothing
+            val (acceptedHere, rejectedHere) = written
             accepted += acceptedHere
             rejected += rejectedHere
             for (day in answer.days) days[day.date] = day

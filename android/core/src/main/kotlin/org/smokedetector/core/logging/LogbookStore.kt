@@ -105,8 +105,10 @@ public class InMemoryLogbookStore : LogbookStore {
         val rejections: LinkedHashMap<String, Rejected> = LinkedHashMap(),
         /** The last seq given. Never goes back, also not at [LogbookTransaction.clear], as IndexedDB's key generator. */
         var lastSeqGiven: Long = 0,
+        /** How often it was cleared; raised by [LogbookTransaction.clear], never reset. */
+        var epoch: Long = 0,
     ) {
-        fun copy(): State = State(java.util.TreeMap(outbox), HashMap(seqById), HashSet(sent), LinkedHashMap(rejections), lastSeqGiven)
+        fun copy(): State = State(java.util.TreeMap(outbox), HashMap(seqById), HashSet(sent), LinkedHashMap(rejections), lastSeqGiven, epoch)
     }
 
     private class Transaction(private val state: State) : LogbookTransaction {
@@ -151,13 +153,14 @@ public class InMemoryLogbookStore : LogbookStore {
             state.rejections.remove(id)
         }
 
-        override suspend fun epoch(): Long = TODO("not built yet")
+        override suspend fun epoch(): Long = state.epoch
 
         override suspend fun clear() {
             state.outbox.clear()
             state.seqById.clear()
             state.sent.clear()
             state.rejections.clear()
+            state.epoch += 1
         }
     }
 }
