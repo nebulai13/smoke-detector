@@ -148,6 +148,8 @@ public final class FriendsModel {
     // MARK: - Actions
 
     public func open() async {
+        // A new visit: a link kept unanswered on the last one may ask again (see `keep()`).
+        app.inviteAnswered()
         await load()
         // The invite link the app was opened with, once: asked about, never sent without a yes (I3).
         askAboutHeldInvite()
@@ -162,7 +164,7 @@ public final class FriendsModel {
         guard begin(.accept(userId: userId)) else {
             return
         }
-        defer { working = nil }
+        defer { endWork() }
         do {
             let added = try await api.send(Endpoint(.post, "/friends/requests/accept", body: UserReference(userId: userId), as: Friend.self))
             change {
@@ -200,7 +202,7 @@ public final class FriendsModel {
         guard begin(.nudge(userId: userId)) else {
             return
         }
-        defer { working = nil }
+        defer { endWork() }
         let name = nameOf(userId)
         do {
             _ = try await api.send(Endpoint(.post, "/friends/nudge", body: UserReference(userId: userId), as: NoContent.self))
@@ -247,12 +249,14 @@ public final class FriendsModel {
     }
 
     /// The safe answer to `question` ("Keep Bob", "Do not block", "Keep the code"), also when it is dismissed.
+    ///
+    /// Not sending drops the invite, and its code is put nowhere. Until the screen is opened again the same link
+    /// delivered once more asks nothing: SwiftUI's alert clears the question through its binding BEFORE the button that
+    /// sends runs (`confirm(_:)`), and a second delivery of the link in between must not ask twice (G8). An invite
+    /// that arrived while another question was open is asked about now.
     public func keep() {
-        if case .sendInvite = question {
-            // Not sent: the invite is dropped, and its code is not put anywhere.
-            app.inviteAnswered()
-        }
         question = nil
+        askAboutHeldInvite()
     }
 
     /// Sets the question (only `askAboutHeldInvite` and the `ask…` actions do).
@@ -293,7 +297,7 @@ public final class FriendsModel {
             guard begin(.block(userId: userId)) else {
                 return
             }
-            defer { working = nil }
+            defer { endWork() }
             do {
                 _ = try await api.send(Endpoint(.post, "/friends/block", body: UserReference(userId: userId), as: NoContent.self))
                 change {
@@ -311,7 +315,7 @@ public final class FriendsModel {
             guard begin(.renew) else {
                 return
             }
-            defer { working = nil }
+            defer { endWork() }
             do {
                 let renewed = try await api.send(Endpoint(.post, "/me/invite", as: Invite.self))
                 change { invite = renewed }
@@ -342,7 +346,7 @@ public final class FriendsModel {
         guard begin(.send) else {
             return
         }
-        defer { working = nil }
+        defer { endWork() }
         do {
             let sent = try await api.send(Endpoint(.post, "/friends/requests", body: InviteCodeRequest(code: normalized), as: FriendRequestSent.self))
             let name = sent.user.displayName
@@ -373,6 +377,12 @@ public final class FriendsModel {
         return true
     }
 
+    /// Ends the action on its way; an invite link that arrived meanwhile is asked about now (G8).
+    private func endWork() {
+        working = nil
+        askAboutHeldInvite()
+    }
+
     /// A change of the lists after an answer that says what changed.
     private func change(_ body: () -> Void) {
         if isLoaded {
@@ -386,7 +396,7 @@ public final class FriendsModel {
         guard begin(work) else {
             return
         }
-        defer { working = nil }
+        defer { endWork() }
         let name = nameOf(userId)
         do {
             _ = try await api.send(Endpoint(.post, path, body: UserReference(userId: userId), as: NoContent.self))
