@@ -36,6 +36,25 @@ public sealed interface Route {
 
     /** The start of the signed-in app (the dashboard, built in a later slice). */
     public data object Home : Route
+
+    // slice 3: the screens of the main menu besides "Today" ([Home]); see [MainTab] and [AppModel.openMain]. Like
+    // every screen of the signed-in area they are for an account with a plan only (the guards of [Navigator]).
+
+    /** Friends ([FriendsModel], made by [AppModel.friends]). An invite link that was opened leads here. */
+    public data object Friends : Route
+
+    /** Duels ([DuelsModel], made by [AppModel.duels]). */
+    public data object Duels : Route
+
+    /** Leagues ([LeaguesModel], made by [AppModel.leagues]). */
+    public data object Leagues : Route
+
+    /**
+     * "More": links to the feed, the progress and the settings, each with a line on what is there ([StringKey.MoreTitle],
+     * [StringKey.NavFeed] with [StringKey.MoreFeed], …). Those three screens are not in this slice: the page shows its
+     * links and they open nothing yet.
+     */
+    public data object More : Route
 }
 
 /**
@@ -77,3 +96,10 @@ public interface SignedInArea {
 // account loaded; its logout is [SignedInArea.logOut], and a `plan_required` of the server leads to [Route.Onboarding]
 // through [AppModel.accountHasNoPlan]. The logs the offline start left in the account's logbook are sent when the
 // dashboard opens (its first sync), not by the start of the app.
+
+// slice 3: the main menu (HLD §6.2 "The main menu"). The UI shows the menu on [Route.Home], [Route.Friends],
+// [Route.Duels], [Route.Leagues] and [Route.More] and calls [AppModel.openMain] for an entry, which puts that screen
+// right above "Today" (the system back button leads from any entry to "Today", and from "Today" out of the app, as
+// Android's bottom navigation does); [AppModel.mainTab] is the entry of the screen shown, for the current entry's mark.
+// [Navigator.open] keeps its rules for the other screens. An invite link the app was opened with goes to
+// [AppModel.inviteLinkOpened] (the app module receives the link; see android/README.md, slice 3).

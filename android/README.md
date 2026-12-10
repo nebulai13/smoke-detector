@@ -682,3 +682,146 @@ New:
   shows the new day only once the server's today is the new date; yesterday's nudges are gone.
 - Flight mode: logging counts at once and waits; turning it off sends without a tap; "Log out" with logs waiting asks
   first.
+
+## The screens, slice 3: friends, duels, leagues and the main menu (tests written, models not built yet)
+
+**State:** declarations and tests written, the models are not built yet. New in `:screens`: `SocialContract.kt` (the
+contract shapes of `/me/invite`, `/friends…`, `/friends/nudge`, `/friends/block`, `/friends/unblock`,
+`/friends/blocked`, `/duels…`, `/leagues`, `/leagues/xp`), `Social.kt` (`Amount`, `DayMonthAndYear`, `Ordinal`,
+`MainTab`, `HeldInvite`, `BadgeKey`, `HealthMilestoneKey`), `FriendsModel.kt`, `DuelsModel.kt`, `LeaguesModel.kt` (the
+models with their states), and in marked "slice 3" blocks of existing files: the keys in `Text.kt`, `Route.Friends`,
+`Duels`, `Leagues`, `More` and a note in `Route.kt`, in `AppModel` `mainTab`, `openMain`, `friends`, `duels`, `leagues`,
+`inviteLinkOpened`, `heldInvite`, `loginNote`; three app-only words in `tools/native-strings.json`; the `%` rule in
+`tools/gen_strings.py` with its test `tools/test_gen_strings.py`. All new model tests fail with `NotImplementedError`
+until the models are built; the strings tests pass.
+
+**For `:app`** (not done here): `ui/Words.kt` needs a case for every new key (the `when` does not compile without them),
+the screens, the menu (a bottom bar on the five routes), the `Ordinal`, `Amount` and `DayMonthAndYear` arguments (see
+their KDoc), and the invite link: an App Link intent filter for `https://<app host>/invite` (`autoVerify`) that hands the
+whole link to `AppModel.inviteLinkOpened`, at a cold start and in `onNewIntent`. Verifying the App Link needs
+`/.well-known/assetlinks.json` on the web host with the app's signing certificate: a deployment change (a hot zone),
+for the owner to decide. Without it Android asks the user which app opens the link.
+
+### Design
+
+- **The main menu** is `AppModel.openMain(MainTab)`: "Today" is `Route.Home` alone, every other entry stands right above
+  it, so the back button goes from any entry to "Today" and from there out of the app (Android's bottom navigation).
+  `mainTab` is the entry of the screen shown, `null` where there is no menu. The guards hold (signed out: the login;
+  without a plan: the onboarding).
+- **One model per screen**, made by `AppModel` for the account loaded, as the dashboard: state in a `StateFlow`, every
+  action returns its `Job`, one change at a time for the friends and the duels screens (`working`, `locked`; another
+  action meanwhile does nothing), questions as state (`FriendsState.question`, answered with `keep` (also the back
+  button) or `confirm`). Statuses after a change ("request sent", "removed", "new code", "challenged", …) are the
+  state's `status` (a live notice), refusals its `message`.
+- **What a state holds of another user** is what the screen may show, and no more (HLD §4.7 to §4.9): no time of
+  anything on the friends screen; of a running duel only who is ahead and the friend's counted days; of a running
+  league no rank and no percentage of a friend, even when the server sends one. The contract classes keep what the
+  server sends; the states are view classes built from them.
+- **Words:** numbers a user reads that pass a thousand (XP) are an `Amount` the UI groups for its language ("1,250" /
+  "1.250"), as the web groups them; counts inside sentences stay `%d`. A rank in the award is an `Ordinal`: the UI picks
+  `leagues_ordinalOne/Two/Few/Other` by `android.icu.text.PluralRules` of type ORDINAL for its language (the web's
+  `Intl.PluralRules`; German has "other" only: "2."). Dates with a year are `DayMonthAndYear`; `periodEnds` (the start
+  with its year only when the years differ) is the model's. `duels.counted` is the one plural with a name in it:
+  `Text.Plural` carries the count alone, so it is two strings (`duels_counted_one`, `_other`) chosen by `count == 1`, the
+  rule of English and German. "You can answer until …" is the day of `expiresAt` in the account's time zone.
+- **A bare `%`** ("40 % less"): the generator writes `%%` into a text with arguments (formatted, the UI's `%` again);
+  a text without arguments and with a `%` stops the generator, because it would be shown as it is (or taken by aapt for
+  a broken placeholder). `tools/test_gen_strings.py` checks both; `SocialStringsTest` the result.
+
+Where the app does what the web does not (decided for this slice):
+
+- **The invite link.** The web reads `/invite#<code>` from its address; the app receives the link (`inviteLinkOpened`).
+  Any app or web page can fire the app's link, so a friend request from a link is never sent without the user's yes:
+  the friends screen asks "Send a friend request with this invite code?" (`friends_confirmInvite`, app-only words,
+  English and German), sends on "Send the request", drops the invite on "Do not send". A code the user typed or pasted
+  needs no question; a whole link pasted into the field counts as its code. A link that arrives while the friends
+  screen is shown is asked about then; a link delivered twice is one question and one request. The held invite is in
+  memory only and belongs to whoever signs in next: a logout, an ended session or another account drops it.
+- **Sharing the own code:** the model holds the server's link; copying it and the share sheet ("Share the link",
+  `friends_share`, app-only) are the UI's. The web's fallback "copy it by hand" is not needed.
+- **"More"** is a route with its three links (feed, progress, settings); those screens are not in this slice.
+
+### The tests, ported from the web
+
+| Web test file | Kotlin test file | Web tests | Ported | Adapted | Dropped | New |
+|---|---|---|---|---|---|---|
+| `web/src/app/friends.test.tsx` | `FriendsTest.kt` | 27 (two with 5 and 4 cases) | 19 | 7 | 1 | 0 |
+| `web/src/app/friends.audit.test.tsx` | `FriendsAuditTest.kt` | 6 | 3 | 2 | 1 | 0 |
+| `web/src/app/friends.seen.test.tsx` | `FriendsSeenTest.kt` | 12 | 12 | 0 | 0 | 0 |
+| `web/src/app/nudges.test.tsx` (nudging a friend) | `FriendsNudgesTest.kt` | 7 | 7 | 0 | 0 | 0 |
+| `web/src/app/duels.test.tsx` | `DuelsTest.kt` | 21 (five with cases) | 17 | 4 | 0 | 0 |
+| `web/src/app/leagues.test.tsx` | `LeaguesTest.kt` | 14 (three with cases) | 12 | 2 | 0 | 0 |
+| `web/src/app/leagues.audit.test.tsx` | `LeaguesAuditTest.kt` | 12 (one with 2 cases) | 10 | 2 | 0 | 0 |
+| — | `SocialNativeTest.kt` | — | — | — | — | 14 |
+| — | `SocialStringsTest.kt` | — | — | — | — | 6 (22 runs) |
+| — | `tools/test_gen_strings.py` | — | — | — | — | 6 |
+
+139 new model test runs (all `NotImplementedError` now) and 22 string runs (passing). The second part of
+`nudges.test.tsx` (who nudged the user) is the dashboard's (slice 2).
+
+Dropped, with the reason:
+
+- *friends:* "a browser that does not let the app copy shows the link to copy by hand": Android's clipboard does not
+  refuse the app in front, and the share sheet is offered too.
+- *friends.audit:* "NFR-09: after a new code the focus is on the button that got it": the focus is the UI's (that the
+  screen is free again is in "a new code replaces the old one").
+
+Adapted (the model's part of the same meaning; changed in meaning where marked):
+
+- *friends:* "the dashboard and the friends screen lead to each other" and "nobody who is signed out sees the friends
+  screen": `openMain`, `mainTab`, and `friends()` refuses without an account. "shows the invite code and copies the
+  link": the model holds the code and the server's link. **Changed in meaning:** "the invite link asks its owner as soon
+  as it is opened by somebody who is signed in" and "… leads through the login and then asks": the request goes out
+  after the user confirms the question. "the address no longer holds the code …, and the back button asks nobody
+  again": the invite is taken once; a friends screen opened again and the back button ask nobody. "in German": the words
+  of `values-de` for the model's texts and the keys the UI shows.
+- *friends.audit:* **changed in meaning:** "the code of an invite link that could not be sent is in the field": after the
+  confirmed question. "a question holds the keyboard …": the dialog is the UI's; the model's part is that nothing behind
+  it starts and `keep` (the back button) closes it without a change. "spaces and dashes": also a non-breaking hyphen, an
+  en dash, a minus sign and a non-breaking space.
+- *duels:* "the main menu leads to the duels", "nobody who is signed out sees the duels" (as for friends); "without
+  friends …, and the way to the friends": the link is the menu's `openMain(Friends)`; "the days of a duel are shown as
+  levels, on request": `aria-expanded` is whether `days[id]` is there, "the focus is back on it" is the UI's.
+- *leagues:* the menu and signed-out tests, as for friends.
+- *leagues.audit:* the two NFR-09 tests of the live region: the region is the UI's; the model's part is the one value
+  `announcement` (the dates or "no league in this period"), empty while loading.
+
+New (`SocialNativeTest`, the lessons of the audit of the iOS port):
+
+- Privacy with sentinels, by reflection over the state and its `toString()`: the friends screen holds no time
+  (`since`, `requestedAt`, `blockedAt`) after the first load, an accept, a block and its reload; a running duel holds
+  none of the friend's percentage (83), smoke-free days (47), check-ins (59), nor its `createdAt`/`expiresAt`, also with
+  the days table open; a running league holds no rank (41) or percentage (77) of a friend that the server sent. No id
+  of a person or a duel is in any URL.
+- The invite link: sent only after the yes, "Do not send" drops it; a typed or pasted code (also a whole link) needs no
+  question; a link that arrives while the screen is shown is asked about then; a link delivered twice is one question
+  and one request; a held invite is dropped when an account in the onboarding logs out, and when an account logs out
+  before the friends screen took it (no request goes out as the next account); without a plan the onboarding comes
+  first, then the question.
+- The main menu: every entry stands right above "Today", back goes there and then out of the app; without a plan the
+  menu leads to the onboarding.
+- The day until which a challenge can be answered is the account's (23:30 UTC on 4 December is 5 December in Vienna).
+- `SocialStringsTest`: the app-only words in German of their own, the `%` through strings.xml, the ordinals (1st … 103rd,
+  "2."), grouped XP, the years of a period.
+
+### What only a person with a device can check for these screens
+
+- The main menu: a bottom bar with five equal entries, 48 dp high, the current one marked by more than colour; the
+  words fit ("Freunde", "Leagues") at 200 % font scale or end in "…"; it stays out of the gesture area; the back button
+  from any entry leads to "Today", from "Today" out of the app.
+- TalkBack: each screen's title as pane title and heading; the lists as headed sections; buttons read their names with
+  the person ("Accept Carol", "Nudge Bob", "Show the days of the duel with Bob") while showing the verb; the status after
+  a change is a polite live region, a refusal an alert; a friend's badges and milestones are read as two named lists; the
+  standings mark the user's own row; the leagues' toggles are read as toggles with their state; the dates of a league
+  are one polite region read when the period changes.
+- The focus: on a question's safe answer, back to the button that asked; on the list's heading when the button that
+  had it goes with its line; on the nudge's sentence after a nudge; back on "Show the days" after the table opens.
+- The invite link: tapping a link in a chat opens the app (cold and while it runs) and asks before anything is sent;
+  without `assetlinks.json` Android offers a chooser; signed out the login says why and the question follows the login;
+  the link never shows up in logcat.
+- Copying and sharing the link: the clipboard has the server's link (Android 13+ confirms the copy itself); the share
+  sheet offers the link as text.
+- Numbers and dates: "1,250 XP" / "1.250 XP", "You finished 2nd of 3" / "Du bist 2. von 3 geworden", "40 % less" with
+  the sign on the same line as the number, "28 December 2026 to 3 January 2027".
+- Font scaling up to 200 % and a narrow phone: a friend's card with many badges wraps, the days table of a half-year
+  duel scrolls, buttons at least 48 dp.
