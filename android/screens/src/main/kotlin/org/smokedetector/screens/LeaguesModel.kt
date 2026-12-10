@@ -51,7 +51,10 @@ public data class StandingRow(
     val rank: Text?,
     val facts: List<Text>,
     val result: Text,
-)
+) {
+    /** Keys, numbers of entries and flags only (NFR-06): no name. */
+    override fun toString(): String = "StandingRow(you=$you, name=${name != null}, rank=$rank, facts=${facts.size}, result=$result)"
+}
 
 /**
  * The leagues screen's state. Static words (the title, the toggles' names and their group "Which league", "Standings",
@@ -117,10 +120,12 @@ public class LeaguesModel internal constructor(
     // How it keeps its state: one question at a time, the newest ([newest], raised under [lock] by every question);
     // an answer or a failure is shown only when its question is still the newest. The state is built from the answer at
     // once: of a running league no rank and no percentage of a friend are kept, even when the server sent them. The work
-    // runs in [own], a child job of the caller's scope that [close] cancels.
+    // runs in [own], a child job of the caller's scope that [close] cancels. Nothing escapes and nothing stays "loading":
+    // an exception nobody expected, and a request that ends with neither an answer nor an error (the core dropped it),
+    // show "something unexpected" with "Try again" for the question that is the newest.
     private val lock = Any()
     private val job = SupervisorJob(scope.coroutineContext[Job])
-    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, _ -> })
+    private val own = CoroutineScope(scope.coroutineContext + job + nothingEscapes(null))
     private val api = services.apiFor(me.id)
 
     // Guarded by `lock`.
@@ -185,32 +190,61 @@ public class LeaguesModel internal constructor(
             ++newest
         }
 
-        return own.launch {
-            val type = kind.type
-            val answer = attempt {
-                if (type == null) {
-                    xpState(api.get("/leagues/xp").decodeAs(XpLeague.serializer()))
-                } else {
-                    try {
-                        leagueState(kind, period ?: "current", api.get("/leagues", query = mapOf("type" to type, "period" to (period ?: "current"))).decodeAs(League.serializer()))
-                    } catch (e: ApiProblem) {
-                        // A period that has not begun for the user: an answer, not a failure.
-                        if (e.type != "league_not_found") throw e
-                        Shown(LeaguesState(kind = kind, period = period, loading = false, announcement = words(StringKey.LeaguesNotFound), canGoCurrent = period != "current"), null)
-                    }
-                }
-            } ?: return@launch
-            synchronized(lock) {
-                // An older question's answer, or failure, that arrives late is thrown away.
-                if (!alive || number != newest) return@launch
-                answer.fold(
-                    onSuccess = { shown ->
-                        shownStartsOn = shown.startsOn
-                        _state.value = shown.state
-                    },
-                    onFailure = { _state.value = LeaguesState(kind = kind, period = period, loading = false, loadError = explainLeagues(it)) },
-                )
+        return own.launch(nothingEscapes(number)) {
+            // Whatever ends this coroutine, the question it asked does not stay "loading".
+            try {
+                answer(number, kind, period)
+            } finally {
+                unexpected(number)
             }
+        }
+    }
+
+    /** What catches an exception nobody expected in the work for question [number] (`null`: the newest). */
+    private fun nothingEscapes(number: Long?) = CoroutineExceptionHandler { _, error ->
+        ScreensLog.caught("LeaguesModel", error)
+        unexpected(number)
+    }
+
+    /**
+     * The newest question still "loading" (the one numbered [number], or whichever is the newest for `null`): its
+     * request ended with neither an answer nor an error, or something unexpected went wrong. "Something unexpected",
+     * with "Try again".
+     */
+    private fun unexpected(number: Long?) {
+        synchronized(lock) {
+            val now = _state.value
+            if (!alive || (number != null && number != newest) || !now.loading) return
+            _state.value = LeaguesState(kind = now.kind, period = now.period, loading = false, loadError = words(StringKey.ProblemUnexpected))
+        }
+    }
+
+    /** Asks the server, and shows the answer or the failure when [number] is still the newest question. */
+    private suspend fun answer(number: Long, kind: LeagueKind, period: String?) {
+        val type = kind.type
+        val answer = attempt {
+            if (type == null) {
+                xpState(api.get("/leagues/xp").decodeAs(XpLeague.serializer()))
+            } else {
+                try {
+                    leagueState(kind, period ?: "current", api.get("/leagues", query = mapOf("type" to type, "period" to (period ?: "current"))).decodeAs(League.serializer()))
+                } catch (e: ApiProblem) {
+                    // A period that has not begun for the user: an answer, not a failure.
+                    if (e.type != "league_not_found") throw e
+                    Shown(LeaguesState(kind = kind, period = period, loading = false, announcement = words(StringKey.LeaguesNotFound), canGoCurrent = period != "current"), null)
+                }
+            }
+        } ?: return
+        synchronized(lock) {
+            // An older question's answer, or failure, that arrives late is thrown away.
+            if (!alive || number != newest) return
+            answer.fold(
+                onSuccess = { shown ->
+                    shownStartsOn = shown.startsOn
+                    _state.value = shown.state
+                },
+                onFailure = { _state.value = LeaguesState(kind = kind, period = period, loading = false, loadError = explainLeagues(it)) },
+            )
         }
     }
 
