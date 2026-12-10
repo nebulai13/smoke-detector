@@ -1,13 +1,14 @@
 # Smoke Detector — Android client
 
-Step 10 of the build plan (`docs/HLD.md` §10), first part: the core without screens (`docs/HLD.md` §6.4). **Built:**
-`:core` is implemented, with the rules of the second audit: all 158 of its test runs pass. **Built:** the screens of
-slice 1 (the start and the account screens), slice 2 (the dashboard) and slice 3 (friends, duels, leagues, the main
-menu, the invite link) in `:screens`, with the rules of both audits: 385 of its 386 test runs pass; the one that fails
-counts the start's own `POST /auth/refresh` wrongly (see slice 3). **Built, untested:** the Android app in `:app`
-(Compose UI with the dashboard, the main menu and the screens of slice 3, Keystore token store, Room logbook; see "The
-app" below), which compiles, passes Lint and shrinks with R8 for release; no test of the Android classes is written yet,
-and nothing has run on a device. No FCM and no WorkManager yet.
+Step 10 of the build plan (`docs/HLD.md` §10): the Android client. **Built:** `:core`, with the rules of both audits
+and a larger limit for the data export: all 161 of its test runs pass. **Built:** the screens of slice 1 (the start and
+the account screens), slice 2 (the dashboard), slice 3 (friends, duels, leagues, the main menu, the invite link) and
+slice 4 (the feed, the progress, the settings, "More", deleting the account, notifications on this device, the
+background sync) in `:screens`: all 594 of its test runs pass. **Built, untested:** the Android app in `:app` (Compose
+UI for all four slices, Keystore token store, Room logbook, WorkManager background sync, the export through a
+FileProvider; see "The app" below), which compiles, passes Lint and shrinks with R8 for release; no test of the Android
+classes is written yet, and nothing has run on a device. **Not built:** FCM (there is no Firebase project; see "First
+run on a real phone").
 
 ## Modules
 
@@ -424,13 +425,52 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
   is declared, and no host is named. The link is never logged.
 - **The dashboard's day receiver** is registered while the dashboard is in front only (`ON_RESUME` to `ON_PAUSE`,
   `LifecycleResumeEffect`); a day change in the background is caught by the call on resume.
-- **Lint warnings left (20):** `UseKtx` twice (see above), `MissingApplicationIcon` (no icon yet), `OldTargetApi` and
-  `GradleDependency` (compileSdk 37 is not installed here), `UnusedResources` on the generated `placeholder` (no longer
-  used; removing it is a change of `tools/native-strings.json`), and on generated words that may not be changed here:
-  `Typos` ten times on the German "in Folge" (correct German), `PluralsCandidate` on `login_lockedForEverybody`, on
-  `duels_counted_one` / `duels_counted_other` (two strings by design, see `Text.kt`) and on `leagues_award`.
-- **Not yet:** WorkManager (nothing is sent while the app is closed), FCM, an app icon, sounds and animations, a
-  show/hide toggle for passwords and a spoken label for the "+1" button (no string keys for them yet).
+- **Lint warnings left (29, 0 errors):** `UseKtx` twice (see above), `OldTargetApi` and `GradleDependency` (compileSdk 37
+  is not installed here), `ObsoleteSdkInt` on `mipmap-anydpi-v26` (unneeded with minSdk 26; renaming the folder broke
+  the resource merge here, so it stays), `UnusedResources` on the generated `placeholder` (removing it is a change of
+  `tools/native-strings.json`), and on generated words that may not be changed here: `Typos` 18 times on the German
+  "in Folge" (correct German) and `PluralsCandidate` five times (`login_lockedForEverybody`, `duels_counted_one` /
+  `_other` by design, `leagues_award`, and one of slice 4). `MissingApplicationIcon` is gone (the placeholder icon).
+- **The screens of slice 4:** "More" is the three links of `MoreModel` (the feed, the progress, the settings), each a
+  button with its line; each screen stands right above "More", and the logout is the dashboard's only (the web has none
+  on "More"; last round's `MoreViewModel` is gone). The feed shows each entry's sentence; on an own entry who reacted, on
+  another's the three reactions as toggles in a group named with the entry (the emoji silent), the earned XP as a polite
+  status. The progress shows the badges (earned or not in words, a gold edge only adding to them, "New", the
+  celebration as one polite status, after which `celebrationShown()` is called) and the health milestones between the
+  disclaimer and the sources. The settings are seven regions with their own buttons; a region that could not be loaded
+  shows its problem and "Try again" only. Long choices (the time zone, the 96 quarter hours) open a dialog with a radio
+  list that scrolls, the zones with a filter. `OneDecimal` is written for the language ("7.4" / "7,4" / "7").
+- **The export:** written to the one file `cache/export/smoke-detector-data.json`, served by a `FileProvider`
+  (`${applicationId}.export`, not exported, `grantUriPermissions`) limited to that folder (`res/xml/export_paths.xml`),
+  handed to the share sheet with a read grant on the intent and the chooser, deleted when the sheet comes back and at
+  every start (`Application.onCreate`). The model is told at once (`handedOver`, or `handOverFailed` when the file cannot
+  be written or no app takes it). The bytes are never logged.
+- **Deleting the account:** `RoomLogbooks.erase` marks the account as erased (the process never opens that logbook
+  again), closes and drops its database under its lock, and deletes the database file with its `-journal`, `-shm` and
+  `-wal` files (checked afterwards; an `IOException` if one is left). The badges shown live with the other per-account
+  notes (`<userId>.shown-badges`) and are forgotten with them. The login says the word about the deletion in the deleted
+  account's language, in a polite region that was there first.
+- **Notifications:** `POST_NOTIFICATIONS` is declared and asked only from the button (Android 13 and later, through the
+  activity's launcher; before 13 the system switch decides; "refused for good" is noted when the system stops offering
+  the question). There is no Firebase project: `NoPushTokens` says "not available", and the region says the device
+  cannot get notifications yet. A tapped notification's `type` extra goes to `AppModel.openFromPush`, once per intent
+  (the activity is exported, so any app could start it with that extra; the worst is opening one of the app's own
+  screens, behind the app model's guards). The push memory (device id, the account that turned them on) is a file of
+  its own: a logout and a deletion clear the owner through `PushDevice`; only clearing the app's data forgets the
+  device id.
+- **Background sync:** WorkManager 2.12.0 (`work-runtime-ktx`, the newest stable; it needs compileSdk 35 and AGP 8.6 at
+  least) runs `syncInBackground` in a `CoroutineWorker`: one unique one-time request (`KEEP`: one run sends everything
+  that waits and asks for a retry while anything still does; `REPLACE` would cancel a sync in the middle), only with a
+  connection, retried with an exponential backoff from 30 s. It is enqueued when the dashboard says logs wait and when
+  the app goes to the background with logs of the remembered account waiting (there is no "a log is left waiting" hook
+  in the models), and cancelled when the account goes (logout, deletion, ended session). WorkManager starts with its
+  default initializer; its own database holds no user data and is kept out of backups. The worker shows and logs
+  nothing; its class keeps its name in the release build through WorkManager's own R8 rules. No periodic work: a
+  one-time request with retries covers "logs left waiting" without a job every 15 minutes for ever.
+- **Icon:** a placeholder adaptive icon (`mipmap-anydpi-v26`: a white detector on the brand's air green `#12A07C`, also
+  the monochrome layer) until the artwork exists.
+- **Not yet:** FCM, sounds and animations, focus handling, a show/hide toggle for passwords, a spoken label for the "+1"
+  button, a "Close" word for the picker dialogs and a label for the zone filter (no string keys for these yet).
 
 ### What is not protected, and what pins what
 
@@ -480,6 +520,48 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
   the voice); the recents screen with `FLAG_SECURE` (expected blank).
 - The dashboard: the date receivers on a real day change and a change of zone; R8's shrunk release app as a whole (only
   the R8 step ran here); the `VACUUM` at logout on a large logbook (it holds the store's lock while it runs).
+
+## First run on a real phone (checklist for the owner)
+
+One ordered list for the first run of the debug build on a real phone, against a local server (the debug build talks to
+`http://10.0.2.2:8080/api/v1`; on a real phone give it the computer's address with
+`-Psmokedetector.apiBaseUrl=http://<address>:8080/api/v1` only if that address is allowed: the core takes plain http
+for `localhost`, `127.0.0.1` and `10.0.2.2` only, so `adb reverse tcp:8080 tcp:8080` with `http://127.0.0.1:8080` is
+the simple way). The detailed hand checks of each slice are in its section; this list is the order to go through them.
+
+1. Install the debug build (`./gradlew :app:installDebug`). The launcher icon (round and themed) and the name.
+2. Register in the app; the confirmation mail's link opens the web page; confirm there; log in in the app.
+3. Onboarding: the plan, the disclaimer, the number keyboard. TalkBack on for this and every later step once.
+4. The dashboard: log, undo, "Something else", the count read as a whole. Flight mode: log, then back online: sent
+   without a tap. The check-in and its words.
+5. Kill the app while logs wait in flight mode, turn flight mode off, wait (Doze may delay it): the logs reach the
+   server without opening the app (WorkManager). Nothing in logcat (`adb logcat | grep -i -E 'token|password'`).
+6. Restart the app and the phone: still signed in (the Keystore token). Then "clear storage": signed out, nothing left.
+7. Offline start: flight mode, cold start: only "+1" and undo, nothing of the account shown.
+8. Friends with a second account on another phone: the invite link `smokedetector://invite#<code>` (from the share
+   sheet), the question before the request, nudges; a duel; the leagues.
+9. "More": the feed (reactions), the progress (badges, milestones), the settings: German and the whole app switches at
+   once; the time zone with its filter and "Use this device's time zone"; the plan; privacy; the notification
+   settings.
+10. Notifications on this device: without Firebase the region says the device cannot get notifications yet, and no
+    system question appears.
+11. The export: the share sheet offers the JSON file; afterwards `adb shell run-as org.smokedetector.app ls
+    cache/export` is empty, also after the app was killed while the sheet was open.
+12. The recents screen shows no picture of the app (`FLAG_SECURE`); screenshots are refused.
+13. Log out with logs waiting: the question; "Log out anyway": nothing is sent afterwards, and a second account on the
+    same phone sees nothing of the first.
+14. Delete the account with the password: the login says so in the account's language; `run-as … ls databases/` lists
+    no logbook of that id; `shared_prefs/smoke-detector-account-data.xml` has no key of that id.
+15. 200 % font and a narrow phone on every screen; the back button through every screen.
+16. A release build (`-Psmokedetector.releaseApiBaseUrl=…`, R8 on): open every screen once (only the R8 step ran here).
+17. **Needs Firebase (an owner decision):** create the Firebase project, add `google-services.json`, the Google services
+    plugin, `firebase-messaging` and a `FirebaseMessagingService` (`onNewToken` → `PushDevice.tokenChanged()`; a tap →
+    `MainActivity` with the extra `type`), replace `NoPushTokens` (see its NOTE), and give the server its FCM
+    credentials. Then: the Android 13+ question only after the button; "Don't allow" twice gives "denied"; a
+    notification of each type; a tap from a cold start and while running; nothing after a logout or a deletion; a
+    second account inherits nothing; a token renewal is registered again.
+18. **Needs the web host (an owner decision):** an https App Link for invites needs `/.well-known/assetlinks.json` with
+    the app's signing certificate; until then only the custom scheme works.
 
 ## State of the core
 
@@ -574,8 +656,7 @@ the Android parts are built:
   starts signed out and offers the login, and the logs stay. A Keystore that does not answer for the moment makes the
   token store fail: the app must say "cannot tell" (and "Try again" must work once it answers), never lose logs.
 - Flight mode while logging, then back online: the outbox goes out once, nothing twice (check the day count on the
-  server), also when the app was killed in between (WorkManager is not built yet: the outbox goes out at the next visit
-  of the home screen).
+  server), also when the app was killed in between (the WorkManager sync sends it; Doze may delay it).
 - A refresh while the connection drops (lift, train): the user stays signed in afterwards.
 - A captive portal Wi-Fi (hotel, train): logging works offline, a logout there stays owed and is delivered later.
 - Logcat shows no token, no refresh token and no password at any log level (`adb logcat | grep -i -E 'token|password'`).
@@ -978,9 +1059,10 @@ delete the database and its `-wal`/`-shm`, refuse `logbookFor` of that account a
 `areNotificationsEnabled()`), `PushTokens` (a "not available" one now, Firebase later), `PushMemory` (SharedPreferences,
 not per account, never forgotten by a logout), the one `PushDevice` given to `AppModel.usePush` before `start`; a
 notification's tap handing its `type` alone to `AppModel.openFromPush`; the export handed to the share sheet (see
-`ExportFile`); the WorkManager worker over `syncInBackground` (unique periodic work with a network constraint, and a
-one-time run when the app goes to the background with logs waiting; `Done` is `Result.success()`, `Retry`
-`Result.retry()`); the login screen's region for `AppModel.deletedNote`.
+`ExportFile`); the WorkManager worker over `syncInBackground` (built as one unique one-time request with a network
+constraint and backoff, enqueued when logs wait and when the app goes to the background with logs waiting, instead of a
+periodic work; `Done` is `Result.success()`, `Retry` `Result.retry()`); the login screen's region for
+`AppModel.deletedNote`.
 
 ### Design
 

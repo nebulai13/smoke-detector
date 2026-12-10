@@ -3038,7 +3038,7 @@ light and of dark mode, one per colour scheme.
   gets the new version at its next navigation or reload).
 - Artwork for the icons (see above), and an `apple-touch-icon`.
 
-### 6.4 Android client: the core, the screens of slices 1 to 3, the app (step 10)
+### 6.4 Android client: the core, the screens of slices 1 to 4, the app (step 10)
 
 **Built.** The core (`:core`, all 158 test runs pass, with the rules of the second audit), the screens of slice 1 (the
 start and the account screens), slice 2 (the dashboard) and slice 3 (friends, duels, leagues, the main menu, the invite
@@ -3203,8 +3203,31 @@ account deletion on Android yet, so nothing calls it); a key that is unusable fo
 replaced at the next write; the day receiver is registered only while the dashboard is in front; a screen whose account
 is gone in that instant shows "Loading…" instead of crashing.
 
-**Not built yet:** WorkManager (nothing is sent while the app is closed), FCM, an app icon, sounds and animations, focus
-handling (the app moves the focus nowhere yet), the "More" page's screens (feed, progress, settings).
+**Slice 4: the feed, the progress, the settings, "More", deleting the account, notifications, the background sync.**
+The screen models follow the same rules (one monitor per model or settings region, the whole state built in one step,
+work in a child job that `close()` cancels, answers mapped at once and contract classes never kept, the lock rule of the
+second audit). The export's bytes live in the state only until they are handed over; the password is emptied after
+every answer. Deleting the account runs in the app's scope: after a 204 the device is cleaned step by step in a part
+that cannot be cancelled (the logbook erased for good, the per-account notes, the remembered account, the push
+device), then `Session.end()` only while the session is still that account's. Push (`PushDevice`, one per process): the
+permission is asked from the button only, nobody inherits a registration, a logout removes it from the server first,
+and a registration checks after every suspension that the account is still the one that asked. The background sync
+sends only the logbook of the account last signed in, with that account's own session.
+
+The core reads `GET /me/export` up to 16 MiB (`MAX_EXPORT_BYTES`, with a test of its own); every other answer keeps
+1 MiB.
+
+The app: the export goes to one file in `cache/export/`, served by a `FileProvider` limited to that folder (not
+exported, a read grant per intent) and deleted when the share sheet returns and at the next start. `Logbooks.erase`
+closes the account's Room database under its lock and deletes its files (`-journal`, `-shm`, `-wal`); the process never
+opens it again. `POST_NOTIFICATIONS` is asked from the button only; `PushTokens` answers "not available" until a
+Firebase project exists (an owner decision: `google-services.json`, `firebase-messaging`, the server's FCM
+credentials). The background sync is a WorkManager 2.12 `CoroutineWorker` over `syncInBackground`: one unique one-time
+request (`KEEP`) with a network constraint and exponential backoff, enqueued when logs wait, cancelled when the account
+goes. A placeholder adaptive launcher icon in the brand's colour.
+
+**Not built yet:** FCM, sounds and animations, focus handling (the app moves the focus nowhere yet). The owner's first
+run on a real phone: the ordered checklist in `android/README.md` ("First run on a real phone").
 
 **What only a device can show** (`android/README.md` "What to check on a real device" and the lists of the screens, of
 the dashboard and of the app; from the audit also: process death with typed input, the stale-connection probe on a
