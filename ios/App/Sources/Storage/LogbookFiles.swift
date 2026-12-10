@@ -40,6 +40,12 @@ enum LogbookFiles {
             LoggerStorageReporter().report(.logsLost)
         }
     }
+
+    /// Deletes the logbook files of `userId` without opening them (`AppModel.eraseLogbookFiles`, G1): the file, the
+    /// ones moved aside and a temporary one left by a write. Throws only when one of them stays.
+    static func erase(userId: String) throws {
+        try FileLogbookStore.erase(userId: userId, directory: directory())
+    }
 }
 
 /// What the app logs about its storage (`AppModel.storageReporter`): the fixed line of the report and nothing else.

@@ -71,14 +71,19 @@ struct SmokeDetectorApp: App {
             owner: DefaultsPushOwner()
         )
         model.storageReporter = LoggerStorageReporter()
+        // A logbook that cannot be opened is deleted all the same at a logout and after a deletion (G1).
+        model.eraseLogbookFiles = { userId in
+            try LogbookFiles.erase(userId: userId)
+        }
         _app = State(initialValue: model)
     }
 
     var body: some Scene {
         WindowGroup {
             RootView(app: app)
-                .task {
-                    // A tapped notification leads by its type alone, through the guards.
+                .task { @MainActor in
+                    // A tapped notification leads by its type alone, through the guards (held by the model while the
+                    // account is not known yet, G6). Set on the main actor, where the delegate reads it.
                     appDelegate.openNotification = { [app] type in
                         app.openNotification(type: type)
                     }
