@@ -74,7 +74,7 @@ public class SettingsModel internal constructor(
     public val delete: DeleteAccountModel = DeleteAccountModel(services, me, app, device, pushDevice, appScope)
 
     private val job = SupervisorJob(scope.coroutineContext[Job])
-    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, _ -> })
+    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, error -> ScreensLog.caught("SettingsModel", error) })
     private val lock = Any()
     private var started = false
 
@@ -104,10 +104,13 @@ public class SettingsModel internal constructor(
  * that [close] cancels. Nothing but the state is changed under the monitor (no request, no store, no other model).
  * [unexpected] is the state after something that is not a failure of a request went wrong in the region's work.
  */
-internal class Region<S>(scope: CoroutineScope, initial: S, private val unexpected: (S) -> S) {
+internal class Region<S>(scope: CoroutineScope, initial: S, private val where: String, private val unexpected: (S) -> S) {
     private val lock = Any()
     private val job = SupervisorJob(scope.coroutineContext[Job])
-    val own: CoroutineScope = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, _ -> change(unexpected) })
+    val own: CoroutineScope = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, error ->
+        ScreensLog.caught(where, error)
+        change(unexpected)
+    })
     private var alive = true
     private val _state = MutableStateFlow(initial)
 
@@ -196,7 +199,7 @@ public class ProfileModel internal constructor(
     scope: CoroutineScope,
     private val saved: (Me) -> Unit,
 ) {
-    private val region = Region(scope, formOf(me, deviceZone.id())) { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) }
+    private val region = Region(scope, formOf(me, deviceZone.id()), "ProfileModel") { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) }
 
     // The account the form compares with (the app's, as this region last saw it). Read and written only inside the
     // region's `change`/`decide` (its monitor), except the id, which never changes.
@@ -388,7 +391,7 @@ public class PlanSettingsModel internal constructor(
     scope: CoroutineScope,
     private val saved: (Me) -> Unit,
 ) {
-    private val region = Region(scope, formOf(me.plan)) { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) }
+    private val region = Region(scope, formOf(me.plan), "PlanSettingsModel") { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) }
 
     // The account whose plan the form shows (the app's, as this region last saw it). Read and written only inside the
     // region's `change`/`decide` (its monitor), except the id, which never changes.
@@ -575,7 +578,7 @@ public class PrivacyModel internal constructor(
     me: Me,
     scope: CoroutineScope,
 ) {
-    private val region = Region(scope, PrivacyState()) { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) }
+    private val region = Region(scope, PrivacyState(), "PrivacyModel") { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) }
     private val userId = me.id
 
     public val state: StateFlow<PrivacyState> = region.state
@@ -719,7 +722,7 @@ public class NotificationSettingsModel internal constructor(
     me: Me,
     scope: CoroutineScope,
 ) {
-    private val region = Region(scope, NotificationSettingsState()) { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) }
+    private val region = Region(scope, NotificationSettingsState(), "NotificationSettingsModel") { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) }
     private val userId = me.id
 
     public val state: StateFlow<NotificationSettingsState> = region.state
@@ -919,7 +922,10 @@ public class DataExportModel internal constructor(
     // The bytes live in the state only (one copy), from the answer until they are handed over or the region goes.
     private val lock = Any()
     private val job = SupervisorJob(scope.coroutineContext[Job])
-    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, _ -> change { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) } })
+    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, error ->
+        ScreensLog.caught("DataExportModel", error)
+        change { it.copy(working = false, message = words(StringKey.ProblemUnexpected)) }
+    })
     private var alive = true
     private val _state = MutableStateFlow(DataState())
 

@@ -220,7 +220,7 @@ public class ProgressModel internal constructor(
     // in [own], a child job of the caller's scope that [close] cancels.
     private val lock = Any()
     private val job = SupervisorJob(scope.coroutineContext[Job])
-    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, _ -> })
+    private val own = CoroutineScope(scope.coroutineContext + job + CoroutineExceptionHandler { _, error -> ScreensLog.caught("ProgressModel", error) })
     private val api = services.apiFor(me.id)
     private val zone: ZoneId = zoneOf(me.timeZone)
 
