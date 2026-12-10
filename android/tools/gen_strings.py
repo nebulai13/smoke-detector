@@ -120,6 +120,12 @@ def android_text(text, args):
 
     if args:
         text = text.replace("%", "%%")
+    # slice 3: a bare `%` (the web's "40 % less"). With arguments it was escaped as `%%` just above: the UI formats the
+    # text, which makes it `%` again. Without arguments it is refused, because the UI shows such a text as it is (no
+    # formatting turns `%%` back into `%`) and aapt would take a lone `%` for a broken placeholder: a key whose words
+    # have a `%` must declare its arguments, or get words of its own. test_gen_strings.py checks both.
+    elif "%" in text:
+        raise SystemExit(f"A % in a text without arguments; give the key its arguments or other words: {text}")
     text = re.sub(r"\{\{([^}]+)\}\}", placeholder, text)
     if len(names) != len(args):
         raise SystemExit(f"Placeholders {names} do not match the declared {args}: {text}")
