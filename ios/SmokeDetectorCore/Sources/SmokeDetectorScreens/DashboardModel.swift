@@ -165,6 +165,9 @@ public final class DashboardModel {
     @ObservationIgnored private var nudgesAsked = 0
     /// "Log out" is trying to send what waits.
     private var leaving = false
+    /// How many items waited when `open()` began, before anything was sent or asked: taken over by the next run of the
+    /// sync as items that waited before it (see `runSync()`).
+    @ObservationIgnored private var waitedAtOpen = 0
 
     /// How often one sync goes round again while the outbox empties.
     private static let maxRounds = 10
@@ -275,6 +278,10 @@ public final class DashboardModel {
 
     public func open() async {
         alive = true
+        // Counted before the dashboard is asked for. The account gate may be sending these very logs already: should
+        // its sync empty the outbox after the dashboard was answered but before this visit's sync looks, that sync
+        // must still know that logs waited, and ask for the dashboard again (the answer may not count them).
+        waitedAtOpen = (try? await logbook().pending()) ?? 0
         async let dashboard: Void = loadDashboard()
         async let nudged: Void = loadNudges()
         async let refused: Void = loadRejections()
@@ -659,7 +666,8 @@ public final class DashboardModel {
         let book = try logbook()
         // Items that wait now and are gone afterwards without this run sending them were sent by somebody else (the
         // account gate, a visit before): the server's day changed all the same.
-        let before = try await book.pending()
+        let before = max(try await book.pending(), waitedAtOpen)
+        waitedAtOpen = 0
         var day: Day?
         var sent = false
         var refused = false
