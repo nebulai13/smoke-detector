@@ -3200,14 +3200,49 @@ challenge is said in the account's time zone, not the device's. Universal links 
 `apple-app-site-association` and the app's Associated Domains entitlement: a deployment step, not done. The SwiftUI
 views of slice 3 are written and never compiled.
 
-**What was checked where.** The package and its 485 tests build and run on Linux (Docker image `swift:6.1-noble`):
-three full runs in a row, all pass, no warnings. Not checked yet, because it needs a Mac: that the package builds
-for iOS and macOS and its tests pass there (Apple's Foundation differs from the Linux one in details such as
-`URLSession` and JSON decoding), `URLSessionTransport` against the real server (no cookie sent or kept,
-cancellation), and everything in `ios/App` (an XcodeGen `project.yml`, no committed `.xcodeproj`): the views and their
-accessibility code (written, never run), the Keychain, the install marker before the first unlock, the string catalog
-and its plurals, the privacy manifest, the connection watch. `ios/README.md` ends with the checklist for the first
-build on a Mac. Not written yet: the background refresh and APNs.
+**The third audit (the dashboard round and slice 3): fixed.** The logbook's storage: a file that cannot be READ is left
+alone and opening the logbook fails (its logs may be fine; the next open tries again), only a file that cannot be
+DECODED is moved aside, and the dashboard then says once that logs were lost (`dashboard.logsLost`); writes go through
+a temporary file of the store renamed over the file; `erase()` deletes the user's file, the files moved aside and
+leftover temporary files, and the logout and the account deletion erase (a failure is reported and stops nothing);
+settled ids leave `known`; what the app logs about its storage is a fixed line without a file name or an id. The
+dashboard: the earlier days are asked again after a failed request, dropped at once when the server's date changes,
+and only the two days before the server's today are ever open; an older dashboard answer replaces neither the day nor
+the progress; a closed dashboard asks nothing; a new day takes the celebration, "Undo" and the optimistic logs of the
+old day away; a failed undo can be tried again; a sync never takes a day for today before a dashboard answer said
+which date today is; a sync cut off after some batches settles the items the server took, so a reload counts none
+twice. The invite link: it belongs to the session it was opened in and is dropped when that session ends or changes
+owner (one opened signed out waits for the next login); a request from a LINK is asked first and sent only after the
+user's yes (a typed code is not asked); the same link delivered twice is one question and one request; a link that
+arrives while the friends screen is shown is answered then; statuses stay shown until the next action.
+
+**The screens, slice 4 (feed, progress, settings, "More", notifications): built.** `FeedModel` (one sentence per entry
+this version can tell, reactions one at a time with what the server stored, no time of anything kept),
+`ProgressModel` (the 17 badges with the day each was earned in the account's zone; a badge is new when this device
+has not shown it to the account and it was awarded in the last 14 days, the one place the device's clock is read;
+the health milestones only as the server says them), `SettingsModel` with seven parts each loaded and saved by itself
+(profile, plan, what friends see, notification settings, push on this device, the export, deleting the account),
+`MoreModel` and the pages behind "More" (`Route.parent`). Push on the device: the system's permission is asked on the
+button only; the owner of a registration (an account id in `UserDefaults`) is remembered right before
+`POST /devices {deviceId, platform: "ios", token}`; nobody inherits a registration (another account's or nobody's is
+ended at the start and in the settings without a request); the start renews the own registration in the background
+once, and a logout removes the device first (`POST /devices/remove`), ends the registration and overtakes a renewal
+still on its way; a tapped notification leads by its `type` alone (`PushTarget`). The export is kept in memory and
+handed to the share sheet, never written to a file. Deleting the account: on 204 the device erases the logbook,
+forgets what it keeps for the account and its push registration (no request: the server deleted the devices), and,
+while the session is still the account's, the login gets its word in the account's language and the session ends with
+`Session.end()` (no logout sent, none owed). The app side of slice 4 (the views, push with `UNUserNotificationCenter`
+and an app delegate, the `UserDefaults` stores) is written and never compiled; push needs the `aps-environment`
+entitlement, which only the paid Apple Developer Program can sign (noted in `project.yml`). No server is named in the
+code: the API root comes from the build setting `SMOKE_DETECTOR_API_BASE_URL` (`ios/README.md`).
+
+**What was checked where.** The package and its 683 tests build and run on Linux (Docker image `swift:6.1-noble`):
+three full runs in a row, all pass, no warnings. Not checked yet, because it needs a Mac: that the package builds for
+iOS and macOS and its tests pass there, `URLSessionTransport` against the real server, and everything in `ios/App`:
+the views and all their accessibility code (written, never run), the Keychain, the install marker before the first
+unlock, push, the share sheet, the string catalog and its plurals, the privacy manifest, the connection watch.
+`ios/README.md` ends with the checklist for the first build on a Mac, in the order to go through it. Not written yet:
+the background refresh.
 
 ---
 

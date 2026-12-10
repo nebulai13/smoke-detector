@@ -1,19 +1,34 @@
 # iOS client
 
-Step 9 of the build plan. **Everything in the package is built, and all 485 of its tests pass on Linux** (Docker,
+Step 9 of the build plan. **Everything in the package is built, and all 683 of its tests pass on Linux** (Docker,
 `swift:6.1-noble`, three full runs in a row with the same result, no warnings). The tests were not changed to get
-there (the test authors corrected three screen tests of slice 1 to answer a session the server ended with the
-contract's `401 invalid_refresh_token`).
+there.
 
 - **The core** (session, API, logbook, auto-sync, the logbook's file store; ported from the web core, HLD §6.1,
-  §6.5), including what two audits and a second audit of the built code found.
-- **The screens, slice 1** (start and account gate, login, registration, asking for a password reset, onboarding,
-  offline start, logout) and **slice 2, the dashboard** (counting, logging, undo, refused logs, the check-in and its
-  celebration, earlier open days, nudges, the progress, logging out with logs waiting) and **slice 3, friends, duels
-  and leagues** (with the main menu and the invite link): the screen models.
-- **The SwiftUI side** (`App/Sources`) is written and **has never been compiled** (no Xcode on Linux). Its
-  accessibility code (VoiceOver focus, announcements) is written but **was never run**. See "A Mac's first build: the
-  checklist".
+  §6.5), including what three audits of the built code found.
+- **The screens**: slice 1 (start and account gate, login, registration, asking for a password reset, onboarding,
+  offline start, logout), slice 2 (the dashboard), slice 3 (friends, duels, leagues, the main menu, the invite link)
+  and slice 4 (the feed, the progress, the settings with push on the device, the data export and deleting the account,
+  "More"): the screen models, with what the audits found.
+- **The SwiftUI side** (`App/Sources`) is written and **has never been compiled** (no Xcode on Linux).
+
+**What was never run** (it cannot be on Linux): every line under `ios/App` (the views, the tab bar, the Keychain, the
+`UserDefaults` stores, the install marker, push with `UNUserNotificationCenter` and APNs, the app delegate, the share
+sheet, the connection watch), and with it **all accessibility code of the views** (VoiceOver focus, announcements,
+labels, selected states): it is written, it was never heard. Also never run: the package on an Apple platform. The
+checklist at the end ("A Mac's first build: the checklist") is the order in which to find out.
+
+## The server address (`SMOKE_DETECTOR_API_BASE_URL`)
+
+No server is named in the code. The app reads its API root from the Info.plist key `APIBaseURL`, which `project.yml`
+fills from the build setting `SMOKE_DETECTOR_API_BASE_URL`:
+
+- **Debug** builds: `http://localhost:8080/api/v1` (the simulator reaches the Mac as localhost; the core accepts plain
+  http only for `localhost` and `127.0.0.1`).
+- **Release** builds: no default. Give it on the command line
+  (`xcodebuild … SMOKE_DETECTOR_API_BASE_URL=https://<host>/api/v1`) or in an untracked `.xcconfig`. Without it the app
+  stops at its first start with "This build names no server: set SMOKE_DETECTOR_API_BASE_URL (see ios/README.md)."
+  Any address that is not https (other than localhost) makes every request fail with `InsecureBaseURL`.
 
 ## Layout
 
@@ -57,11 +72,14 @@ ios/
     project.yml                 XcodeGen spec: no hand-written .xcodeproj is committed
     Sources/SmokeDetectorApp.swift   puts the parts together; install marker; NWPathMonitor → `.connectionRestored`
     Sources/Storage/            KeychainTokenStore; DeviceDefaults (the UserDefaults notes: DeviceFlags, LastAccountStore,
-                                LastProductStore, AccountDeviceData); InstallMarker; LogbookFiles (the directory of the
-                                package's FileLogbookStore, excluded from backups, and the report of a corrupt file)
-    Sources/Views/              RootView (switches on Route), MainTabs (the tab bar of Route.mainMenu, MoreView), one thin
-                                view per screen model (DashboardView, FriendsView, DuelsView, LeaguesView, …), Words
-                                (Phrase → text, plurals through LocalizedStringResource)
+                                LastProductStore, ShownBadgesStore, PushOwnerStore, DeviceIdentity, AccountDeviceData);
+                                InstallMarker; LogbookFiles (the directory of the package's FileLogbookStore, excluded
+                                from backups) and LoggerStorageReporter (fixed log lines, never a file name or an id)
+    Sources/Push/               SystemPush: the system's permission, APNs registration, the app delegate (token, tap)
+    Sources/Views/              RootView (switches on Route), MainTabs (the tab bar of Route.mainMenu, More and the pages
+                                behind it), one thin view per screen model (DashboardView, FriendsView, DuelsView,
+                                LeaguesView, FeedView, ProgressScreenView, SettingsView, …), Words (Phrase → text,
+                                plurals through LocalizedStringResource, numbers grouped in the app's language)
     Resources/Localizable.xcstrings  the string catalog: English and German for every TextKey (generated)
     Resources/PrivacyInfo.xcprivacy  the privacy manifest
   tools/make_catalog.py         writes the catalog from TextKey and the web's words (see "The catalog")
@@ -69,8 +87,15 @@ ios/
 
 The app target holds everything that needs Apple frameworks: the SwiftUI views (thin: they bind to the screen
 models), the Keychain `TokenStore`, `DeviceFlags`, `LastAccountStore`, `LastProductStore` and `AccountDeviceData` on
-`UserDefaults`, the install marker, where the logbook files live, the connection watch (`NWPathMonitor`), the scene
-phase and the device's midnight (both fed to the dashboard). Not written yet: `BGAppRefreshTask` and APNs.
+`UserDefaults`, the badges shown, the push owner and the device id on `UserDefaults`, the install marker, where the
+logbook files live, the connection watch (`NWPathMonitor`), the scene phase and the device's midnight (both fed to the
+dashboard), push (`UNUserNotificationCenter`, APNs, the app delegate). Not written yet: `BGAppRefreshTask`.
+
+**What the device keeps in `UserDefaults`, and what a logout forgets**: per account the product logged last and the
+badges shown (forgotten by `AccountDeviceData.forget` at a logout and an account deletion); the push owner (forgotten
+by the logout itself, before the session ends, and when push is turned off); the account last signed in (removed
+whenever the session ends). Kept across logouts: the device id (it names the installation, not a user), the install
+marker, and the core's note "a logout is owed" (cleared once the logout is delivered).
 
 **The logbook is a file, not SwiftData**: `FileLogbookStore` of the package (tested on Linux against the same store
 contract as the in-memory store, and for what a file adds): one JSON file per user, with a `version`, written whole
@@ -472,76 +497,8 @@ meets it.
 
 Not covered by tests (Apple-only code in `ios/App`, written, never compiled or run): the install marker does nothing
 before the first unlock; VoiceOver focus and announcements in the views; "Done" above the number pad; "Log out"
-disabled while the plan is saved; `.task` loads that do not reset a form; the privacy manifest. The words "Done" are
-not in the catalog (no `common.done`): until `make_catalog.py` has them, the button shows the system's keyboard symbol
-and VoiceOver says the English word.
-
-## A Mac's first build: the checklist
-
-For the owner, in this order. Everything in `App/` was written on Linux and never compiled; expect a handful of
-compile errors in the views, none in the package. The accessibility code in the views (focus, announcements) is
-written but was never run: check it with VoiceOver, not by reading it.
-
-1. `cd ios/SmokeDetectorCore && swift test`: the package on macOS. Expect all 485 to pass. Then open `Package.swift` in
-   Xcode, pick an iOS simulator, ⌘U: the same on iOS (the file store's permission tests may be skipped there).
-2. `brew install xcodegen && cd ios/App && xcodegen generate && open SmokeDetector.xcodeproj`. In the project's Info
-   tab check that German is a localization next to English; if not, add it (it is in the catalog). Check that
-   `PrivacyInfo.xcprivacy` is in the app's Copy Bundle Resources.
-3. Build. Where the first build is most likely to complain (fix in the app, not in the package):
-   - `Words`: the `LocalizedStringResource(_:defaultValue:locale:)` lines (a `StaticString` key, the interpolated
-     default value giving the arguments) and `String(localized:)`; `[any CVarArg]` is gone.
-   - `RegisterView.consentBinding` and `DashboardContent.questionShown`: `Binding(get:set:)` closures that touch a
-     `@MainActor` model under Swift 6.
-   - `@AccessibilityFocusState` with an optional enum and `.accessibilityFocused(_:equals:)`; `AccessibilityNotification.
-     Announcement(…).post()`; `ToolbarContent` of `NumberPadDone`.
-   - `ConnectionWatch` (`NWPathMonitor.pathUpdateHandler` as `@Sendable`, `OSAllocatedUnfairLock`), the
-     `.onReceive` of `NotificationCenter` publishers (Combine), `UIApplication.significantTimeChangeNotification`.
-   - `InstallMarker` (`UIApplication.shared.isProtectedDataAvailable` on the main actor, `errSecInteractionNotAllowed`),
-     `KeychainTokenStore` (`[String: Any]` to `CFDictionary`), `LogbookFiles` (`Logger` interpolation with `privacy:`).
-   - `SmokeDetectorApp.init`: `State(initialValue:)` of an `@Observable` model, the `@Sendable` closure given to
-     `Services`.
-   - Xcode may add or mark keys of the generated catalog when it builds (`SWIFT_EMIT_LOC_STRINGS`): do not keep such
-     changes; the catalog comes from `ios/tools/make_catalog.py`.
-4. Run on a simulator and a device:
-   - **Plural forms and numbers**: "1 minute" / "9 minutes", "1 Minute" / "9 Minuten" (`problem.rateLimited`),
-     "1 log waiting to be sent" / "2 logs waiting", "1 day" / "3 days", "1 Tag" / "3 Tage"; XP "12,500" / "12.500".
-     German must show German also when the device is English and the account German (`AppModel.language`).
-   - **The number pad** of the onboarding: "Done" above it ends the editing; VoiceOver reads it (in English for now).
-   - Without an account: the login; register (the three toggles off, the inbox screen); forgot password.
-   - Log in (a confirmed account): the onboarding ("Log out" greyed while "Save" is busy), then the dashboard: log,
-     "Something else", undo, the count, check in (the celebration; the sounds are TODO), log out (with a log waiting
-     in flight mode: the alert "Log out anyway?", whose cancel is "Stay logged in").
-   - **The install marker, early launch**: log in, restart the phone and do not unlock it; wait a few minutes (or
-     trigger a background launch); unlock and open the app: still signed in, no logout sent. Then the reinstall
-     checks: log in, delete the app, reinstall: it starts signed out and sends no refresh; log in, go offline, log
-     out, delete and reinstall: the same.
-   - **A corrupt logbook**: with the app stopped, write garbage into `Application Support/Logbooks/logbook-<id>.json`
-     (Xcode's container download, or the simulator's folder); start: the app works with an empty logbook, the file is
-     kept as `…json.corrupt`, and the console shows one report of it.
-   - The offline start: log in, flight mode, end and reopen the app: "No connection", log and undo; flight mode off:
-     the app goes on by itself and the logs go out. Without a remembered account in flight mode: "cannot start".
-   - The dashboard over midnight (or change the time zone): it shows the server's new today.
-   - VoiceOver: focus on the first field with a problem after a failed check, on the problem after a refusal, on the
-     heading after "Send the link" and the inbox screen; notices announced (`login.resent`, `offline.logged`, the
-     waiting logs, a refused log, the celebration); the busy indicator says "Loading"; after "Undo" disappears the
-     focus is on the big button.
-   - **The privacy manifest**: Product > Archive, then the Organizer's privacy report: no tracking, the four data
-     types, UserDefaults (CA92.1) and file timestamps (C617.1). Compare with the App Store privacy label and the
-     privacy policy when it exists (LEG-01).
-   - **Slice 3**: the tab bar (Today, Friends, Duels, Leagues, More) in both languages; More's "Log out" asks "Log out
-     anyway?" when logs wait. Friends: share the invite link (the share sheet), paste a code (capitals, no
-     autocorrection), accept, decline, take back, remove and block (alerts whose cancel is the safe answer), unblock,
-     nudge. Duels: challenge (the picker and the four periods), accept, decline, take back, the days as a table.
-     Leagues: the five toggles (VoiceOver says which is selected), the one before and back, the XP of the week.
-     `%%` shown as one `%` with the number on the same line ("40 % less"); "Bob: 1 day counted" / "3 days counted"
-     (`duels.counted`, whose number is the second argument: if Xcode does not pick the plural form by it, the catalog
-     entry needs a substitution); `1,250 XP` / `1.250 XP`.
-   - **Invite links**: `xcrun simctl openurl booted "smokedetector://invite#K7M2QX9RTB"` signed in (to the friends
-     screen, the request is sent once), signed out (the login says why, after the login the friends screen), without a
-     plan (the onboarding first). A broken link (`#not-a-code`) says so and sends nothing. Universal links need the
-     Associated Domains entitlement (`applinks:<the app's host>`) and the server's `apple-app-site-association` for
-     `/invite`: a deployment step, not done (no host is written into the project).
-5. The hand checks of "What only a person with a Mac can check" (the screens, the dashboard, slice 3) above.
+disabled while the plan is saved; `.task` loads that do not reset a form; the privacy manifest. ("Done" is the
+catalog's `common.done` since slice 4.)
 
 ## Slice 3: friends, duels, leagues
 
@@ -553,9 +510,6 @@ from the web's 127, 7 new) pass, and so do the 353 before them. The SwiftUI view
 keeps nothing else of another user. The friends screen keeps no time of anything, no longest streak and not when a
 friendship began; a running duel keeps of the friend only the counted days; a running league keeps of a friend neither
 a rank nor a percentage, also when the server sent one. The tests check it by reflection (`held(by:)`).
-
-**Still missing in the catalog: `common.done`** (the "Done" above the number pad, slice 2): the button shows the
-system's keyboard symbol and VoiceOver says the English word until `make_catalog.py` has the key.
 
 ### What is declared, and where
 
@@ -663,13 +617,34 @@ helpers `openFriends`, `openDuels`, `openLeagues` stop a test whose screen shows
 - Dynamic Type at the largest sizes (the cards, the chips of badges and milestones, the standings), the colours of
   BRAND.md in light and dark mode.
 
-## Slice 4: the feed, the progress, the settings, "More", notifications; and the audits (tests and declarations; not built)
+## Slice 4: the feed, the progress, the settings, "More", notifications; and the audits
 
-The last screens of the app and what three audits found are declared with placeholder bodies (`NOT BUILT YET`) and
-pinned by tests that compile and fail until they are built. One run (Docker, `swift:6.1-noble`, through the shared
-lock): **683 tests, 366 pass, 317 fail**: the 131 tests of slice 3 that wait for their build (four of them changed,
-below), the one changed file-store test, and 185 of the 198 new ones. The 13 new tests that pass are guards of what
-already holds (listed in the tables). The 353 tests that passed before still pass (the 354th is the changed one).
+Built: all 683 tests pass (when the tests were merged, 366 passed and 317 failed; the merged state did not compile
+until `FriendsModel` knew the new question `.sendInvite`). The views of slice 4 (`FeedView`, `ProgressScreenView`,
+`SettingsView`, `MainTabs` with "More" and its pages) and push (`Push/SystemPush.swift`) are written and never compiled.
+`common.done` is in the catalog now ("Done"/"Fertig"), and `NumberPadDone` uses it.
+
+How the app side meets what the audits left to it (no tests can see it):
+
+- **Alerts**: an alert's binding setter does nothing; each button says what happens, and the acting button takes the
+  question synchronously (`FriendsModel.confirm(_:)`), so the dismissal cannot clear it before the button's task runs
+  (friends, the dashboard's and "More"'s logout question).
+- **A link delivered twice** (`onOpenURL` and `onContinueUserActivity`): `AppModel.openLink` makes it one question and
+  one request (I4, tested in the model).
+- **Statuses are shown as text** (friends, duels: a line at the bottom; the settings' parts: under their button), and
+  announced.
+- **Numbers in sentences** are grouped in the app's language (`Words`: "1,250 XP", "1.250 XP"; plural keys through
+  `LocalizedStringResource` with the locale).
+- **`LogbookFiles`** logs `StorageReport.logLine` only, never a file name or an id.
+- **The privacy manifest** declares `UserDefaults` (CA92.1) only: no file-timestamp API is used.
+- **`ITSAppUsesNonExemptEncryption`** is `false` (only the system's TLS and Keychain).
+- **Known regions**: XcodeGen offers no setting for them that I could rely on; the checklist says how to check and add
+  German.
+- **Push** needs the `aps-environment` entitlement, which only the paid Apple Developer Program can sign (the owner's
+  issue): it is noted, commented out, in `project.yml`. Without it the app runs, and the settings say that this device
+  could not get notifications.
+- **The export** goes to the share sheet from memory (`ShareLink` with a `Transferable` of the data). `ShareLink` says
+  nothing when the sheet closes, so the document is dropped when the settings page goes away.
 
 ### What is declared, and where
 
@@ -699,11 +674,10 @@ already holds (listed in the tables). The 353 tests that passed before still pas
   `…the_invite_link_of_somebody_who_is_signed_out…and_then_asks` (renamed `…and_then_asks_once_confirmed`),
   `…the_invite_is_taken_once…` and `FriendsAuditTests…the_code_of_an_invite_link_that_could_not_be_sent…` now expect
   the question `.sendInvite` and send on `confirm()` (I3).
-- For the code agent: `AppModel.show(_:)` must open `.more`, `.feed`, `.progress`, `.settings` (the guards of `.home`);
-  `menuEntry` of the three pages is `.more`; the app's `RootView` needs the three cases; the app target implements the
-  protocols of `DeviceParts.swift`, sets `app.push` and `app.storageReporter` once at its start, and its
-  `AccountDeviceData` must forget the badges shown (`ShownBadgesStore`) with the other keys; `LogbookFiles` logs
-  `StorageReport.logLine`, never the file's name (it does today: A5).
+- Done for the app: `AppModel.show(_:)` opens `.more`, `.feed`, `.progress`, `.settings`; `menuEntry` of the three pages
+  is `.more`; `RootView`/`MainTabs` show them; the app implements the protocols of `DeviceParts.swift`, sets
+  `app.push` and `app.storageReporter` once at its start; `AccountDeviceData` forgets the badges shown; `LogbookFiles`
+  logs `StorageReport.logLine`.
 
 ### The catalog
 
@@ -740,7 +714,7 @@ The 141 Swift tests of the ports and 5 new fail until built, but these guards: `
 
 ### The audits: finding → test
 
-| Finding | Test file | Tests (state today) |
+| Finding | Test file | Tests (state when merged; all pass now) |
 |---|---|---|
 | B1: earlier days asked again at the next reload; dropped at once when the server's date changes; only today−1 and today−2 | `DashboardThirdAuditTests.swift` | 4 (fail) |
 | B2: an older dashboard answer never replaces newer progress | `DashboardThirdAuditTests.swift` | 1 (fail) |
@@ -803,3 +777,69 @@ The 141 Swift tests of the ports and 5 new fail until built, but these guards: `
 - The word after an account deletion announced on the login, in the account's language.
 - `NumberPadDone` showing "Done"/"Fertig" from the catalog (`common.done`).
 - `LogbookFiles` logging `StorageReport.logLine` and the dashboard's `dashboard.logsLost` after a corrupt file.
+
+## A Mac's first build: the checklist
+
+For the owner, in this order. Nothing under `ios/App` was ever compiled or run; expect a handful of compile errors in
+the views, none in the package. The accessibility code is written but was never run: check it with VoiceOver, not by
+reading it.
+
+**1. The package on a Mac.** `cd ios/SmokeDetectorCore && swift test`: expect all 683 to pass. Then open `Package.swift`
+in Xcode, pick an iOS simulator, ⌘U (the file store's permission tests may be skipped there).
+
+**2. Generate the project.** `brew install xcodegen && cd ios/App && xcodegen generate && open SmokeDetector.xcodeproj`.
+Check in the project's Info tab that German is a localization next to English (add it if not: it is in the catalog);
+that `PrivacyInfo.xcprivacy` is in Copy Bundle Resources; that the generated `Info.plist` has `APIBaseURL`,
+`CFBundleURLTypes` (`smokedetector`) and `ITSAppUsesNonExemptEncryption` = NO.
+
+**3. Build (Debug, a simulator). The compiler errors to expect**, fixed in the app, not in the package:
+- `Words`: the `LocalizedStringResource(_:defaultValue:locale:)` lines (a `StaticString` key, the interpolated default
+  value giving the arguments), `String(localized:)`, the `[any CVarArg]` of the fallback.
+- `Binding(get:set:)` closures touching `@MainActor` models (settings toggles and pickers, `RegisterView`, alerts).
+- `@AccessibilityFocusState` with optional enums, `.accessibilityFocused(_:equals:)`, `AccessibilityNotification`.
+- `.alert(_:isPresented:presenting:actions:message:)` (`FriendsView`), `ToolbarContent` of `NumberPadDone` with an
+  `@Environment` inside, `ToolbarItem(placement: .topBarLeading)` in `MainTabs`.
+- `ShareLink(item:preview:)` with the `Transferable` `ExportItem` and `.suggestedFileName`.
+- `Push/SystemPush.swift`: `@UIApplicationDelegateAdaptor`, the async `UNUserNotificationCenterDelegate` methods under
+  Swift 6, `PushTokenBroker`'s continuations, `@MainActor` properties of `AppDelegate`.
+- `ConnectionWatch` (`NWPathMonitor`, `OSAllocatedUnfairLock`), `.onReceive` of `NotificationCenter` publishers,
+  `UIApplication.significantTimeChangeNotification`.
+- `InstallMarker` (`UIApplication.shared.isProtectedDataAvailable` on the main actor), `KeychainTokenStore`
+  (`[String: Any]` to `CFDictionary`), `Logger` interpolation with `privacy:`.
+- Xcode may add or mark keys of the generated catalog when it builds (`SWIFT_EMIT_LOC_STRINGS`): do not keep such
+  changes; the catalog comes from `ios/tools/make_catalog.py`.
+
+**4. A server.** Run the backend on the Mac at `http://localhost:8080/api/v1` for a Debug build (see "The server
+address"). For a device or a Release build set `SMOKE_DETECTOR_API_BASE_URL` to the https address.
+
+**5. Per screen, on a simulator and a device** (the details of each are in "What only a person with a Mac can check"
+of slices 1 to 4 above):
+- **Start and install marker**: log in, delete the app, reinstall: signed out, no refresh sent. Log in, go offline,
+  log out, delete and reinstall: the same. **Early launch**: log in, restart the phone, do not unlock, wait (or trigger
+  a background launch), unlock and open: still signed in, no logout sent.
+- **Login, registration, forgot password**: the three toggles off; content types and AutoFill; German when the device
+  prefers German; after deleting an account the login says so once, in the account's language.
+- **Onboarding**: the number pad with **"Done"/"Fertig"** above it; "Log out" greyed while saving.
+- **Dashboard**: log, "Something else", undo, the count announced as a whole, check in (sounds and haptics are TODO),
+  log out with a log waiting in flight mode ("Log out anyway?", cancel = "Stay logged in"); a new day (change the
+  time zone): yesterday's celebration and Undo are gone.
+- **Plural forms**: "1 minute"/"9 minutes", "1 Minute"/"9 Minuten"; "1 log waiting"/"2 logs waiting"; "1 day"/"3 days";
+  "Bob: 1 day counted"/"3 days counted"; the delete's and export's waits ("in 1 minute"/"in 30 minutes"); numbers
+  "1,250 XP"/"1.250 XP"; "40 % less" with one percent sign.
+- **Friends, duels, leagues**: the tab bar; share the invite link; paste a code; the questions as alerts (each button
+  does what it says, also after a fast double tap); statuses visible until the next action. **Invite links**:
+  `xcrun simctl openurl booted "smokedetector://invite#K7M2QX9RTB"` signed in (one question, one request on "Send"),
+  signed out (the login says why), with the friends screen open (the question comes at once).
+- **More, the feed, the progress, the settings**: More's entries and the back button; reactions (selected state, the
+  emoji silent, "+2 XP" shown and announced); new badges celebrated once; the milestones after the disclaimer; every
+  settings part saves by itself and shows its status; the language switches the app only after saving; the export in
+  the share sheet (afterwards no file of it in the app's container: Xcode's container download); deleting the account.
+- **Push** (needs the paid program's entitlement and a device): nothing asked when the settings open; "Turn on" asks
+  the system once; a push from the server opens the screen of its type (signed out: the login); a logout ends the
+  registration; a second account on the same phone gets nothing of the first.
+- **A corrupt logbook**: with the app stopped, write garbage into `Application Support/Logbooks/logbook-<id>.json`;
+  start: the dashboard says once that logs were lost, the file is kept as `….json.corrupt`, the console shows one fixed
+  line without a name. **An unreadable one** (`chmod 000` on the simulator's file): the app keeps the file and does not
+  start the logbook empty.
+- **The privacy manifest**: Product > Archive, the Organizer's privacy report: no tracking, the four data types,
+  `UserDefaults` (CA92.1) only.
