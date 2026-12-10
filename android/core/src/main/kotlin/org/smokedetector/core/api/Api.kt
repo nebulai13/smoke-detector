@@ -75,8 +75,9 @@ public interface Api {
  *   ("cannot tell" stops nothing).
  * @param timeoutMs how long a request may wait for its answer; then it fails as [NetworkError].
  * @param httpClient the OkHttp client to build on. Whatever is passed, the API sends each request once (no silent
- *   retry on a broken connection: the caller decides about repeats), keeps no cookies, and never sends the token to
- *   another host.
+ *   retry on a broken connection: the caller decides about repeats), follows no redirect (`followRedirects(false)`,
+ *   `followSslRedirects(false)`: a 3xx is `unexpected_response`), keeps no cookies and no HTTP cache, and so never
+ *   sends the token to another host.
  */
 public fun createApi(
     baseUrl: String,

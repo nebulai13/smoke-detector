@@ -20,7 +20,14 @@ import java.time.Instant
  *   also an answer that is not what the contract says) keeps everything pending and is thrown.
  * - A sync sends only what was pending when it started. Overlapping calls of one logbook are one sync. Two logbooks
  *   over the same store in this process (the app in front and a background worker) take turns, so an old item cannot
- *   overtake its correction. [clear] while a request is in the air: nothing of its answer is kept.
+ *   overtake its correction. [clear] while a request is in the air: nothing of its answer is kept, the run of before
+ *   takes no further batch (an item made after the clear never goes out with it), and a [sync] called after the clear
+ *   starts a run of its own instead of joining the one of before.
+ * - What this version does not know in an answer does not block the outbox: an item status it does not know leaves
+ *   that item pending (sent again later, harmless by its id) and the rest of the batch is taken as answered; an
+ *   unknown refusal reason is [RejectReason.Unknown]; a day it cannot read (an unknown status, say) is left out of
+ *   [SyncOutcome.days]; unknown members are ignored. Only an answer without the `results` and `days` arrays is
+ *   `unexpected_response`.
  *
  * Differences from the web core: the store is an interface (Room in `:app` later, [InMemoryLogbookStore] for tests)
  * instead of IndexedDB; "tabs" become logbooks over the same store; ids are UUIDv7 instead of v4.
