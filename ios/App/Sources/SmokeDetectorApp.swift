@@ -6,10 +6,11 @@
 // - The services of the core: `URLSessionTransport`, the Keychain `TokenStore`, `UserDefaults` flags, a file logbook
 //   per user.
 // - On the first launch after an install the Keychain item left by an earlier install is removed first
-//   (`InstallMarker`), before anything reads it.
-// - The connection: `NWPathMonitor` reports "the connection is back" to `AppModel.handle(_:)` (the offline start
-//   tries again by itself).
-// Not yet: `BGAppRefreshTask`, APNs and the scene phase (they come with the dashboard).
+//   (`InstallMarker`), before anything reads it, and never before the first unlock.
+// - The connection: `NWPathMonitor` posts `.connectionRestored`; `AppModel.handle(_:)` hears it (the offline start
+//   tries again by itself) and so does the dashboard (it sends what waits). The scene phase and the device's midnight
+//   are the dashboard's (`DashboardView`).
+// Not yet: `BGAppRefreshTask` and APNs.
 
 import Network
 import os
@@ -50,11 +51,14 @@ struct SmokeDetectorApp: App {
         WindowGroup {
             RootView(app: app)
                 .task {
-                    connection.start { [app] in
+                    connection.start {
                         Task { @MainActor in
-                            await app.handle(.connectionRestored)
+                            NotificationCenter.default.post(name: .connectionRestored, object: nil)
                         }
                     }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .connectionRestored)) { _ in
+                    Task { await app.handle(.connectionRestored) }
                 }
         }
     }
@@ -74,6 +78,11 @@ struct SmokeDetectorApp: App {
         }
         return .en
     }
+}
+
+extension Notification.Name {
+    /// The connection is back (`ConnectionWatch`), posted on the main thread.
+    static let connectionRestored = Notification.Name("smoke-detector.connection-restored")
 }
 
 /// Watches the network path and calls `onRestored` when it becomes `satisfied` after it was not. Started once, also

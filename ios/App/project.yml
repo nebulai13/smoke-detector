@@ -9,7 +9,7 @@ options:
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
-  # English is the development language; German must be a known region too (the catalog has both).
+  # English is the development language (the catalog has English and German).
   developmentLanguage: en
 packages:
   SmokeDetectorCore:
@@ -22,7 +22,8 @@ targets:
       # Sources/ (the app and its composition), Sources/Storage (Keychain, UserDefaults, the file logbook),
       # Sources/Views (the thin SwiftUI views of the screen models).
       - path: Sources
-      # The string catalog (English and German): the words of every screen model's `TextKey`.
+      # The string catalog (English and German): the words of every screen model's `TextKey`; and the privacy
+      # manifest (PrivacyInfo.xcprivacy), which must be copied into the app as a resource.
       - path: Resources
     dependencies:
       - package: SmokeDetectorCore
@@ -44,3 +45,11 @@ targets:
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES
         SWIFT_EMIT_LOC_STRINGS: YES
         SWIFT_STRICT_CONCURRENCY: complete
+        # A SwiftUI app: the scene manifest is generated, one window scene; portrait on the phone (the layout is not
+        # made for landscape yet).
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsMultipleScenes: NO
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+# Known regions: XcodeGen derives them from the .lproj folders it finds, and a string catalog has none. UNVERIFIED
+# whether German is then a known region of the generated project: the README checklist says how to check and add it.
