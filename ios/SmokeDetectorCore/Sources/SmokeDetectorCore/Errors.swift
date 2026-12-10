@@ -116,8 +116,7 @@ private struct ProblemDocument: Decodable {
 /// A request that got no answer: no connection, DNS failure, connection reset, or no answer within the time limit
 /// (30 seconds unless the caller says otherwise; NFR-03).
 public struct NetworkError: Error, Sendable {
-    /// NOT BUILT YET (declared; every `NetworkError` is `connectionFailed` so far). Why there was no answer: the
-    /// transport threw (no connection, DNS failure, connection reset), or the time limit ran out. Only a failed
+    /// Why there was no answer: the transport threw (no connection, DNS failure, connection reset), or the time limit ran out. Only a failed
     /// connection is worth asking again at once: a request that ran out of time may still have reached the server.
     public enum Kind: String, Sendable, Equatable {
         case connectionFailed
@@ -126,7 +125,7 @@ public struct NetworkError: Error, Sendable {
 
     /// What the transport threw, as text, for diagnosis. Never holds a token.
     public var reason: String
-    /// NOT BUILT YET: see `Kind`.
+    /// See `Kind`.
     public var kind: Kind
 
     public init(reason: String, kind: Kind = .connectionFailed) {
@@ -165,8 +164,9 @@ public struct InvalidPathParameter: Error, Equatable, Sendable {
     }
 }
 
-/// NOT BUILT YET (declared, never thrown so far). A base URL that is not `https` (NFR-05): a `Session` or an `API`
-/// made with one sends nothing and throws this from every call that would send. Plain `http` is allowed only for
+/// A base URL that is not `https` (NFR-05): a `Session` or an `API` made with one sends nothing and throws this from
+/// every call that would send (`Session.logOut()`, which never throws, sends nothing). The initialisers do not throw:
+/// "refused" means "made unusable", checked at every call. Plain `http` is allowed only for
 /// `localhost` and `127.0.0.1` (a server on the developer's machine).
 public struct InsecureBaseURL: Error, Equatable, Sendable {
     public var url: URL

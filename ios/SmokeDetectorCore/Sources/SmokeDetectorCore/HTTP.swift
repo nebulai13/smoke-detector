@@ -26,17 +26,20 @@ public struct HTTPRequest: Sendable, Equatable {
     }
 }
 
-extension HTTPRequest: CustomStringConvertible, CustomDebugStringConvertible {
+extension HTTPRequest: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     /// Method and URL, and the names of the headers. Never the value of `Authorization` and never the body: a
     /// request printed to a log must not carry a token or a password (NFR-06).
     public var description: String {
-        let names = headers.keys.sorted().joined(separator: ", ")
-        let size = body.map { "\($0.count) bytes" } ?? "none"
-        return "\(method) \(url.absoluteString) (headers: \(names.isEmpty ? "none" : names); body: \(size))"
+        "\(method) \(url.absoluteString) (headers: \(headerNames(headers)); body: \(bodySize(body)))"
     }
 
     /// The same as `description`.
     public var debugDescription: String { description }
+
+    /// What `dump`, `Mirror` and the debugger show: the same as `description`, never a header value or the body.
+    public var customMirror: Mirror {
+        Mirror(self, children: ["method": method, "url": url.absoluteString, "headers": headerNames(headers), "body": bodySize(body)])
+    }
 }
 
 /// An answer of the server, whatever its status.
@@ -51,6 +54,31 @@ public struct HTTPResponse: Sendable, Equatable {
         self.headers = headers
         self.body = body
     }
+}
+
+extension HTTPResponse: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    /// The status and the names of the headers. Never a header value (`Set-Cookie`) and never the body, which may
+    /// hold a session's tokens (NFR-06).
+    public var description: String {
+        "HTTPResponse(status: \(status), headers: \(headerNames(headers)), body: \(bodySize(body)))"
+    }
+
+    public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: ["status": status, "headers": headerNames(headers), "body": bodySize(body)])
+    }
+}
+
+/// The names of headers, sorted, without their values.
+private func headerNames(_ headers: [String: String]) -> String {
+    let names = headers.keys.sorted().joined(separator: ", ")
+    return names.isEmpty ? "none" : names
+}
+
+/// The size of a body, never its content.
+private func bodySize(_ body: Data?) -> String {
+    body.map { "\($0.count) bytes" } ?? "none"
 }
 
 extension HTTPResponse {
@@ -73,11 +101,14 @@ public protocol HTTPTransport: Sendable {
     func send(_ request: HTTPRequest) async throws -> HTTPResponse
 }
 
-/// The transport of the app: `URLSession`, without cookies (`httpShouldSetCookies = false`, no cookie storage) and
-/// without a cache (`urlCache = nil`; the server answers `Cache-Control: no-store` anyway).
+/// The transport of the app: `URLSession`, without cookies (`httpShouldSetCookies = false`, no cookie storage),
+/// without a cache (`urlCache = nil`; the server answers `Cache-Control: no-store` anyway), and without following
+/// redirects (NFR-05, NFR-06): a 3xx is returned as the answer and nothing is sent to where it points. Followed, a
+/// `POST /auth/refresh` would be sent again, with the refresh token in its body, to another host.
 ///
-/// Kept as small as it can be, because it is only compiled on Linux: it is exercised against a real server only on
-/// a Mac or a device. Redirects are followed as `URLSession` does by default; the API does not redirect.
+/// The redirect is refused by a delegate of the SESSION (`RefuseRedirects`): on Linux (`FoundationNetworking`) a
+/// delegate passed to `data(for:delegate:)` is not asked. Kept as small as it can be: it is exercised against a real
+/// server only by the loopback test and on a Mac or a device.
 public struct URLSessionTransport: HTTPTransport {
     private let session: URLSession
 
@@ -88,7 +119,7 @@ public struct URLSessionTransport: HTTPTransport {
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: configuration)
+        session = URLSession(configuration: configuration, delegate: RefuseRedirects(), delegateQueue: nil)
     }
 
     public func send(_ request: HTTPRequest) async throws -> HTTPResponse {
@@ -113,6 +144,32 @@ public struct URLSessionTransport: HTTPTransport {
     }
 }
 
+/// Answers every redirect with "do not follow": the task then completes with the 3xx itself.
+private final class RefuseRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+/// `InsecureBaseURL` for a base URL that is not https (NFR-05), `nil` for one that may be used. Plain `http` only to
+/// the developer's own machine: the host is exactly `localhost` or `127.0.0.1`.
+func insecurity(of baseURL: URL) -> InsecureBaseURL? {
+    switch baseURL.scheme?.lowercased() {
+    case "https":
+        return nil
+    case "http" where ["localhost", "127.0.0.1"].contains(baseURL.host?.lowercased() ?? ""):
+        return nil
+    default:
+        return InsecureBaseURL(url: baseURL)
+    }
+}
+
 /// Sends `request` and waits at most `timeout` for the answer (NFR-03). Everything without an answer becomes
 /// `NetworkError`: a throw of the transport, and the time limit. A cancelled caller gets `CancellationError`.
 ///
@@ -129,7 +186,7 @@ func perform(_ request: HTTPRequest, via transport: any HTTPTransport, timeout: 
                 do {
                     race.finish(.success(try await transport.send(request)))
                 } catch {
-                    race.finish(.failure(NetworkError(reason: NetworkError.reason(for: error))))
+                    race.finish(.failure(NetworkError(reason: NetworkError.reason(for: error), kind: .connectionFailed)))
                 }
             })
             race.add(Task {
@@ -137,7 +194,7 @@ func perform(_ request: HTTPRequest, via transport: any HTTPTransport, timeout: 
                 guard (try? await Task.sleep(for: timeout)) != nil else {
                     return
                 }
-                race.finish(.failure(NetworkError(reason: "no answer within \(timeout)")))
+                race.finish(.failure(NetworkError(reason: "no answer within \(timeout)", kind: .timedOut)))
             })
             if Task.isCancelled {
                 race.finish(.failure(CancellationError()))

@@ -63,10 +63,26 @@ public struct Endpoint<Response: Decodable & Sendable>: Sendable {
     }
 }
 
+extension Endpoint: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    /// The method and the path as the contract writes it, and whether there is a body: never the body itself, nor
+    /// the values of the parameters (a body may carry a password, `DeleteMeRequest`; NFR-06).
+    public var description: String {
+        "Endpoint(\(method.rawValue) \(path), body: \(body == nil ? "none" : redacted))"
+    }
+
+    public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: ["method": method.rawValue, "path": path, "body": body == nil ? "none" : redacted])
+    }
+}
+
 /// The API, sharing one `Session`. Every request carries `Accept: application/json, application/problem+json` and,
 /// while there is an access token, `Authorization: Bearer <token>`; never a cookie.
 public final class API: Sendable {
     private let root: String
+    /// Set for a base URL that is not https: then every call throws it and nothing is sent (NFR-05).
+    private let insecure: InsecureBaseURL?
     private let session: Session
     private let transport: any HTTPTransport
     private let timeout: Duration
@@ -87,13 +103,15 @@ public final class API: Sendable {
         asUser: String? = nil
     ) {
         root = apiRoot(of: baseURL)
+        insecure = insecurity(of: baseURL)
         self.session = session
         self.transport = transport
         self.timeout = timeout
         self.asUser = asUser
     }
 
-    /// Sends the request and decodes the success (200, 201, 202, 204). A success whose body does not decode is
+    /// Sends the request and decodes the success (200, 201, 202, 204). Throws `InsecureBaseURL`, and sends nothing,
+    /// when the API was made with a base URL that is not https. A success whose body does not decode is
     /// `APIProblem` `unexpected_response` with the status of the answer.
     ///
     /// On `401` with the type `unauthorized` (and no other type: a wrong password, `invalid_credentials`, is a 401
@@ -103,6 +121,9 @@ public final class API: Sendable {
     /// is thrown as it is. When the token cannot be renewed the first problem is thrown; when the renewal gets no
     /// answer, its `NetworkError` is thrown (a missing connection, as everywhere).
     public func send<Response>(_ endpoint: Endpoint<Response>) async throws -> Response {
+        if let insecure {
+            throw insecure
+        }
         // Before anything is read or sent: a path parameter must not lead the request elsewhere.
         let url = try url(of: endpoint)
         let body = try endpoint.body.map { try JSONEncoder().encode($0) }

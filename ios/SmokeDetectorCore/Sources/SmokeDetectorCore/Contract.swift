@@ -57,40 +57,64 @@ public struct SessionBody: Codable, Equatable, Sendable {
     }
 }
 
-extension SessionBody: CustomStringConvertible, CustomDebugStringConvertible {
+// What carries a password, a token or (at login) the e-mail address prints none of them (NFR-06): not by
+// `description` and `debugDescription`, and not by reflection either (`dump`, `Mirror`, the debugger's `po`, a crash
+// report), so a value printed while debugging cannot leak one.
+
+/// Shown in place of a secret.
+let redacted = "<redacted>"
+
+extension SessionBody: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     /// Names `tokenType` and `expiresIn`, and shows both tokens as `<redacted>` (NFR-06: never logged).
     public var description: String {
-        let refresh = refreshToken == nil ? "nil" : "<redacted>"
-        return "SessionBody(accessToken: <redacted>, tokenType: \(tokenType), expiresIn: \(expiresIn), refreshToken: \(refresh))"
+        "SessionBody(accessToken: \(redacted), tokenType: \(tokenType), expiresIn: \(expiresIn), refreshToken: \(refreshToken == nil ? "nil" : redacted))"
     }
 
     /// The same as `description`.
     public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: [
+            "accessToken": redacted,
+            "tokenType": tokenType,
+            "expiresIn": expiresIn,
+            "refreshToken": refreshToken == nil ? "nil" : redacted,
+        ])
+    }
 }
 
-// The bodies that carry a password or a token print neither (NFR-06), so that a request body printed while
-// debugging cannot leak one.
-
-extension LoginRequestBody: CustomStringConvertible, CustomDebugStringConvertible {
+extension LoginRequestBody: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var description: String {
-        "LoginRequestBody(email: \(email), password: <redacted>, deviceLabel: \(deviceLabel ?? "nil"), refreshIn: \(refreshIn.rawValue))"
+        "LoginRequestBody(email: \(redacted), password: \(redacted), deviceLabel: \(deviceLabel ?? "nil"), refreshIn: \(refreshIn.rawValue))"
     }
 
     public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: ["email": redacted, "password": redacted, "deviceLabel": deviceLabel ?? "nil", "refreshIn": refreshIn.rawValue])
+    }
 }
 
-extension VerifyEmailRequestBody: CustomStringConvertible, CustomDebugStringConvertible {
+extension VerifyEmailRequestBody: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var description: String {
-        "VerifyEmailRequestBody(token: <redacted>, password: <redacted>, deviceLabel: \(deviceLabel ?? "nil"), refreshIn: \(refreshIn.rawValue))"
+        "VerifyEmailRequestBody(token: \(redacted), password: \(redacted), deviceLabel: \(deviceLabel ?? "nil"), refreshIn: \(refreshIn.rawValue))"
     }
 
     public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: ["token": redacted, "password": redacted, "deviceLabel": deviceLabel ?? "nil", "refreshIn": refreshIn.rawValue])
+    }
 }
 
-extension RefreshTokenRequest: CustomStringConvertible, CustomDebugStringConvertible {
-    public var description: String { "RefreshTokenRequest(refreshToken: <redacted>)" }
+extension RefreshTokenRequest: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String { "RefreshTokenRequest(refreshToken: \(redacted))" }
 
     public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: ["refreshToken": redacted])
+    }
 }
 
 /// `RefreshTokenRequest`: the body of `/auth/refresh` and `/auth/logout` in body mode.
