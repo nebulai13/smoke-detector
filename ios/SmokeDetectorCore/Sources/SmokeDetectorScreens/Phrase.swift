@@ -171,6 +171,88 @@ public enum TextKey: String, Hashable, Sendable, CaseIterable {
     case dashboardLog = "dashboard.log"
     case dashboardUndo = "dashboard.undo"
 
+    // the dashboard (slice 2)
+    case dashboardTitle = "dashboard.title"
+    case dashboardCountTitle = "dashboard.countTitle"
+    /// `%lld of %lld`: the count of today, the limit.
+    case dashboardCount = "dashboard.count"
+    /// Plural, `%lld` left for today.
+    case dashboardLeft = "dashboard.left"
+    case dashboardAtLimit = "dashboard.atLimit"
+    case dashboardOver = "dashboard.over"
+    case dashboardSmokeFree = "dashboard.smokeFree"
+    case dashboardOther = "dashboard.other"
+    /// Plural, `%lld` logs waiting to be sent.
+    case dashboardWaiting = "dashboard.waiting"
+    /// The app's own (the web's `dashboard.noStorage` speaks of a browser in private mode): the logbook of the device
+    /// could not keep a log, so it is not counted.
+    case dashboardNotKept = "dashboard.notKept"
+    case dashboardOk = "dashboard.ok"
+    case dashboardCheckIn = "dashboard.checkIn"
+    case dashboardCheckedIn = "dashboard.checkedIn"
+    case dashboardCelebration = "dashboard.celebration"
+    case dashboardDayClosed = "dashboard.dayClosed"
+    case dashboardCannotCheckIn = "dashboard.cannotCheckIn"
+    case dashboardOpenTitle = "dashboard.openTitle"
+    /// `%lld of %lld` of yesterday.
+    case dashboardOpenYesterday = "dashboard.openYesterday"
+    /// `%@: %lld of %lld`: the day and the month, the count, the limit.
+    case dashboardOpenDay = "dashboard.openDay"
+    case dashboardCheckInYesterday = "dashboard.checkInYesterday"
+    /// `%@`: the day and the month.
+    case dashboardCheckInDay = "dashboard.checkInDay"
+    case dashboardStreakEndedYesterday = "dashboard.streakEndedYesterday"
+    /// The app's own: the web's `dashboard.streakEndedDay` names the day twice in English and once in German, which a
+    /// catalog entry with positional `%@` cannot say alike in both languages. `%@`: the day and the month.
+    case dashboardStreakEndedOn = "dashboard.streakEndedOn"
+    case dashboardNudgesTitle = "dashboard.nudgesTitle"
+    /// `%@`: the name of the friend.
+    case dashboardNudgedBy = "dashboard.nudgedBy"
+
+    // what a check-in gives (`DayEventType`)
+    case eventCheckedIn = "event.checked_in"
+    /// Plural, `%lld` days in a row.
+    case eventUnderLimitDay = "event.under_limit_day"
+    case eventSmokeFreeDay = "event.smoke_free_day"
+    /// Plural, `%lld` days.
+    case eventStreakExtended = "event.streak_extended"
+    /// Plural, `%lld` days.
+    case eventStreakMilestone = "event.streak_milestone"
+    case eventFreezeEarned = "event.freeze_earned"
+    case eventFreezeUsed = "event.freeze_used"
+    case eventStreakBroken = "event.streak_broken"
+    /// `%lld`: the level reached.
+    case eventLevelUp = "event.level_up"
+
+    // the progress
+    case progressTitle = "progress.title"
+    case progressCheckInStreak = "progress.checkInStreak"
+    case progressUnderLimitStreak = "progress.underLimitStreak"
+    case progressFreezes = "progress.freezes"
+    case progressLevel = "progress.level"
+    case progressXp = "progress.xp"
+    /// Plural, `%lld` days.
+    case progressDays = "progress.days"
+    case progressToNextLevel = "progress.toNextLevel"
+    /// `%lld of %lld XP`.
+    case progressToNextLevelValue = "progress.toNextLevelValue"
+    case progressProvisional = "progress.provisional"
+
+    // logs the server refused (`RejectReason`)
+    case rejectionDayFinalized = "rejection.day_finalized"
+    case rejectionInFuture = "rejection.in_future"
+    case rejectionBeforeStart = "rejection.before_start"
+    case rejectionDayFull = "rejection.day_full"
+    case rejectionNotYours = "rejection.not_yours"
+    case rejectionUnknown = "rejection.unknown"
+
+    // logging out with logs waiting
+    case logoutQuestion = "logout.question"
+    /// Plural, `%lld` logs that would be lost.
+    case logoutLost = "logout.lost"
+    case logoutStay = "logout.stay"
+    case logoutAnyway = "logout.anyway"
+
     // the login
     case loginTitle = "login.title"
     case loginIntro = "login.intro"
@@ -234,7 +316,14 @@ public enum TextKey: String, Hashable, Sendable, CaseIterable {
         switch self {
         case .problemRateLimited, .offlineLogged, .loginLockedForEverybody:
             [.number]
-        case .dashboardLog, .inboxSentTo:
+        case .dashboardLeft, .dashboardWaiting, .eventUnderLimitDay, .eventStreakExtended, .eventStreakMilestone, .eventLevelUp,
+             .progressDays, .logoutLost:
+            [.number]
+        case .dashboardCount, .dashboardOpenYesterday, .progressToNextLevelValue:
+            [.number, .number]
+        case .dashboardOpenDay:
+            [.text, .number, .number]
+        case .dashboardLog, .inboxSentTo, .dashboardCheckInDay, .dashboardStreakEndedOn, .dashboardNudgedBy:
             [.text]
         default:
             []
@@ -244,11 +333,20 @@ public enum TextKey: String, Hashable, Sendable, CaseIterable {
     /// Whether the catalog has a plural form of the key (English and German: `one` and `other`), chosen by its
     /// `%lld` argument.
     public var isPlural: Bool {
-        self == .problemRateLimited || self == .offlineLogged
+        TextKey.plurals.contains(self)
     }
 
+    /// The keys with plural forms.
+    private static let plurals: Set<TextKey> = [
+        .problemRateLimited, .offlineLogged,
+        .dashboardLeft, .dashboardWaiting, .eventUnderLimitDay, .eventStreakExtended, .eventStreakMilestone, .progressDays, .logoutLost,
+    ]
+
     /// The keys the web does not have: their words are the app's own.
-    public static let appOnly: Set<TextKey> = [.onboardingDisclaimer, .registerOutdatedApp, .inboxThenLogIn, .forgotLinkOpensWeb]
+    public static let appOnly: Set<TextKey> = [
+        .onboardingDisclaimer, .registerOutdatedApp, .inboxThenLogIn, .forgotLinkOpensWeb,
+        .dashboardNotKept, .dashboardStreakEndedOn,
+    ]
 }
 
 extension ProductType {

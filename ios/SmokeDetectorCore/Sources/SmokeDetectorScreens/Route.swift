@@ -21,7 +21,7 @@ public enum Route: Hashable, Sendable {
     case forgotPassword
     /// Signed in without a plan (`Me.onboardingComplete` false): `OnboardingModel`.
     case onboarding
-    /// Signed in with a plan: the dashboard (a later slice; until then a placeholder that offers "Log out").
+    /// Signed in with a plan: the dashboard, `DashboardModel(app:products:)` for `AppModel.account` (slice 2).
     case home
 
     /// The screens of somebody who is signed out.
