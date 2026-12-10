@@ -1910,7 +1910,7 @@ TypeScript in `web/src/core/`, no React in it:
 | Module | What it does |
 |---|---|
 | `api/api.ts` | Calls typed from the contract (`web/src/api/schema.d.ts`, generated; a check fails when it is out of date). Answers with the data of a success and throws for everything else: `ApiProblem` (the problem document of the server) or `NetworkError` (no answer). On `401 unauthorized` it renews the access token once and sends the request again |
-| `session/session.ts` | The access token, in a variable and nowhere else. Login asks for the refresh token as an `HttpOnly` cookie. At the start of the app the session is restored from that cookie. Refreshes that overlap are one refresh; one without an answer is asked again at once, three tries in all (below) |
+| `session/session.ts` | The access token, in a variable and nowhere else. Login asks for the refresh token as an `HttpOnly` cookie. At the start of the app the session is restored from that cookie. Refreshes that overlap are one refresh; one whose connection failed is asked again at once, three tries in all within 8 seconds (below) |
 | `logging/logbook.ts` | The outbox in IndexedDB: a log is stored on the device first, with an id made on the device, and sent later in batches of at most 200. Accepted items leave the outbox. Refused items leave it too and are kept with their reason for the user to see (FR-LOG-07). Without a connection everything stays and goes out unchanged later |
 | `logging/autosync.ts` | Sends the outbox when the app starts, when the connection comes back and when the app comes to the front |
 
@@ -1932,17 +1932,21 @@ TypeScript in `web/src/core/`, no React in it:
   `signedOut`, and nothing is sent (§6.2 "Deleting the account").
 - Every request has a time limit (30 seconds). One that hangs counts as "no connection", so a sync can
   never hold its lock for ever.
-- **A refresh whose answer is lost** (changed on 2026-12-10, after an audit of the iOS port). The server replaces the
-  refresh token when it answers, so an answer lost on the way leaves the device with the old one. The contract
-  (`/auth/refresh`) gives a replaced token ten seconds: asked again within them, the server gives the same new
-  token; asked later, the old token ends the whole login. So a refresh that gets no answer (no connection, or none
-  within its own time limit) is asked again at once, three tries in all, inside the same single-flight refresh and
-  for `restore()` as well. Each try waits at most `refreshTimeoutMs` (2.5 seconds by default, never more than the
-  time limit of all requests), so the three end at about 7.5 seconds, inside the ten. An answer of any kind (a
-  session, a refusal, a 5xx) is not asked again: the server answered, and a 5xx replaced nothing. A login, logout
-  or `end()` between the tries ends them and nothing is adopted (the generation rule), and so does a logout that
-  becomes owed in another tab; a logout that is owed already wins before anything is asked. After the third try
-  the caller hears "no connection", as before.
+- **A refresh whose connection failed** (changed on 2026-12-10). The server replaces the refresh token when it
+  answers, so an answer lost on the way leaves the device with the old one. The contract (`/auth/refresh`) gives a
+  replaced token ten seconds: asked again within them, the server gives the same new token; asked later, the old
+  token ends the whole login. So a refresh whose connection failed (fetch rejected: `NetworkError` with `timedOut`
+  false) is asked again at once, three tries in all, but only while less than 8 seconds
+  (`REFRESH_RETRY_WINDOW_MS`) have passed since its first try was sent, inside the same single-flight refresh and
+  for `restore()` as well. Every try has the normal time limit of 30 seconds. A try that ran into that limit is not
+  asked again: a slow answer is not a lost one, and a try after it would come too late. An answer of any kind (a
+  session, a refusal, a 5xx) is not asked again either. A login, logout or `end()` between the tries ends them and
+  nothing is adopted (the generation rule). A logout that is owed wins: before anything is asked, between the tries,
+  and before a new token is adopted, also one that another tab noted while this tab was still starting (nobody
+  signed in yet: forgetting the session then also ends the refresh on its way). The first version, built on
+  2026-12-10, gave each try a short limit of 2.5 seconds; an audit the same day found that harmful (on a network
+  that answers after 3 to 4 seconds every try gave up, each had still replaced the token on the server, and the
+  login was lost ten seconds later), and it was changed to this rule.
 - A request that comes back unauthorized after the user logged out never renews the token.
 - **Every user has a logbook of their own** on the device (the database is named after the user id). What
   one user has not sent yet is never sent with another user's token, also on a shared computer: the API a

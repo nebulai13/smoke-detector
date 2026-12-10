@@ -55,11 +55,18 @@ export class WrongAccountError extends Error {
   }
 }
 
-/** A request that got no answer at all: no connection, DNS failure, connection reset. */
+/**
+ * A request that got no answer at all: no connection, DNS failure, connection reset, or no answer within the time
+ * limit. `timedOut` tells the last one apart: such a request may have reached the server and run to its end there,
+ * while a failed connection did not get an answer back either way (the session tries only the latter again).
+ */
 export class NetworkError extends Error {
-  constructor(options?: { cause?: unknown }) {
+  readonly timedOut: boolean;
+
+  constructor(options?: { cause?: unknown; timedOut?: boolean }) {
     super('The request got no answer.', options);
     this.name = 'NetworkError';
+    this.timedOut = options?.timedOut ?? false;
   }
 }
 
@@ -126,14 +133,14 @@ export async function send(fetchFn: typeof fetch, input: Request, timeoutMs: num
     timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-      reject(new NetworkError({ cause: new DOMException('The request got no answer in time.', 'TimeoutError') }));
+      reject(new NetworkError({ cause: new DOMException('The request got no answer in time.', 'TimeoutError'), timedOut: true }));
     }, timeoutMs);
   });
   try {
     return await Promise.race([fetchFn(input, { signal: controller.signal }), timeout]);
   } catch (error) {
     if (timedOut) {
-      throw error instanceof NetworkError ? error : new NetworkError({ cause: error });
+      throw error instanceof NetworkError ? error : new NetworkError({ cause: error, timedOut: true });
     }
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error;
