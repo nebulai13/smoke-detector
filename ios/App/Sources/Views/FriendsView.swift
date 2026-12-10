@@ -72,6 +72,12 @@ private struct FriendsContent: View {
                 announce(words(status))
             }
         }
+        .onChange(of: model.app.heldInvite) { _, held in
+            // A link that arrives while this screen is shown is answered now (I2).
+            if held != nil {
+                Task { await model.inviteArrived() }
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             // What the last action did, shown until the next one (not only announced).
             if let status = model.status {
