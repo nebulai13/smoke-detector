@@ -84,12 +84,11 @@ import org.smokedetector.screens.FriendsState
 import org.smokedetector.screens.InviteView
 import org.smokedetector.screens.LeagueKind
 import org.smokedetector.screens.MainTab
-import org.smokedetector.screens.PluralKey
 import org.smokedetector.screens.StandingRow
 import org.smokedetector.screens.StringKey
 import org.smokedetector.screens.Text as ScreenText
 
-// Slice 3: the main menu, the friends, duels and leagues screens and "More" (HLD §6.2 "The main menu", "The friends
+// Slice 3: the main menu, the friends, duels and leagues screens (HLD §6.2 "The main menu", "The friends
 // screen", "The invite link", "The duels screen", "The leagues screen"). Everything shown is the model's state; the
 // static words are the resources of the keys. Nothing of another user is shown that the state does not hold.
 
@@ -167,7 +166,7 @@ private fun MainBar(current: MainTab?, open: (MainTab) -> Unit) {
 
 /** A secondary action whose button shows [text] (the verb) and is read by TalkBack as [spoken] (with the person). */
 @Composable
-private fun ActionButton(text: String, spoken: String? = null, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
+internal fun ActionButton(text: String, spoken: String? = null, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
         enabled = enabled && !busy,
@@ -186,13 +185,13 @@ private fun ActionButton(text: String, spoken: String? = null, enabled: Boolean 
 /** Buttons side by side, wrapping to the next line when they do not fit (font scaling, a narrow phone). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Actions(content: @Composable () -> Unit) {
+internal fun Actions(content: @Composable () -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
 }
 
 /** A card of one person or one duel. */
 @Composable
-private fun Card(content: @Composable () -> Unit) {
+internal fun Card(content: @Composable () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }
     }
@@ -200,7 +199,7 @@ private fun Card(content: @Composable () -> Unit) {
 
 /** A list with a name of its own for TalkBack ([name], e.g. "Bob's badges"); [lead] is the short word shown above it. */
 @Composable
-private fun NamedList(lead: String, name: String, items: List<String>) {
+internal fun NamedList(lead: String, name: String, items: List<String>) {
     Text(lead, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clearAndSetSemantics { })
     Column(
         modifier = Modifier.semantics {
@@ -217,7 +216,7 @@ private fun NamedList(lead: String, name: String, items: List<String>) {
  * button and a tap outside); [act] makes the change.
  */
 @Composable
-private fun Question(title: String, text: String?, safe: String, act: String, onSafe: () -> Unit, onAct: () -> Unit) {
+internal fun Question(title: String, text: String?, safe: String, act: String, onSafe: () -> Unit, onAct: () -> Unit) {
     val focus = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = onSafe,
@@ -239,7 +238,7 @@ private fun Question(title: String, text: String?, safe: String, act: String, on
 
 /** "Loading…", or the load error with "Try again", for a screen whose lists load. */
 @Composable
-private fun LoadLine(loaded: Boolean, error: ScreenText?, retrying: Boolean, retry: () -> Unit) {
+internal fun LoadLine(loaded: Boolean, error: ScreenText?, retrying: Boolean, retry: () -> Unit) {
     if (error != null) {
         Alert(error)
         MainButton(stringResource(R.string.common_tryAgain), busy = retrying) { retry() }
@@ -705,42 +704,5 @@ private fun Standing(row: StandingRow) {
                 Text(words(row.result), style = MaterialTheme.typography.bodyMedium)
             }
         }
-    }
-}
-
-// --- more ---
-
-/**
- * "More" ([org.smokedetector.screens.Route.More]): the feed, the progress and the settings, each with its line (those
- * screens are not built yet, so they are shown as text and open nothing), and "Log out" with the question when logs
- * still wait ([MoreViewModel]).
- */
-@Composable
-fun MoreScreen(app: SmokeDetectorApp, accountId: String) {
-    val model = viewModel(key = "more-$accountId") { MoreViewModel(app, accountId) }
-    val state by model.state.collectAsStateWithLifecycle()
-    Screen(stringResource(R.string.more_title)) {
-        MoreEntry(stringResource(R.string.nav_feed), stringResource(R.string.more_feed))
-        MoreEntry(stringResource(R.string.nav_progress), stringResource(R.string.more_progress))
-        MoreEntry(stringResource(R.string.nav_settings), stringResource(R.string.more_settings))
-        LinkButton(stringResource(R.string.account_logOut), busy = state.busy) { model.logOut() }
-    }
-    state.lost?.let { lost ->
-        Question(
-            title = stringResource(R.string.logout_question),
-            text = words(ScreenText.Plural(PluralKey.LogoutLost, lost)),
-            safe = stringResource(R.string.logout_stay),
-            act = stringResource(R.string.logout_anyway),
-            onSafe = model::stayLoggedIn,
-            onAct = model::logOutAnyway,
-        )
-    }
-}
-
-@Composable
-private fun MoreEntry(title: String, line: String) {
-    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { }) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

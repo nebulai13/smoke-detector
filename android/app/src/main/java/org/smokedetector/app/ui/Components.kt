@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -21,6 +25,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -28,12 +33,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentType
@@ -42,11 +56,15 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import org.smokedetector.app.R
 import org.smokedetector.screens.Text as ScreenText
 
 // The few building blocks every screen uses, so that the rules hold everywhere: the title is a heading and the pane's
@@ -134,9 +152,15 @@ fun Field(
 @Composable
 fun Alert(text: ScreenText?) {
     if (text == null) return
+    AlertWords(words(text))
+}
+
+/** [Alert] of words put together by the screen (a lead and the problem's words). */
+@Composable
+fun AlertWords(text: String) {
     Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
         Text(
-            text = words(text),
+            text = text,
             color = MaterialTheme.colorScheme.onErrorContainer,
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier
@@ -147,18 +171,22 @@ fun Alert(text: ScreenText?) {
     }
 }
 
-/** A status that changes (a link is on its way, a count): read when it changes, without interrupting. */
+/**
+ * A status that changes (a link is on its way, a count): read when it changes, without interrupting. [live] false: the
+ * region around it is the live one. [locale]: the language tag of words that are not in the UI's language (TalkBack
+ * reads them in theirs).
+ */
 @Composable
-fun Status(text: String) {
+fun Status(text: String, live: Boolean = true, locale: String? = null) {
     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.medium) {
         Text(
-            text = text,
+            text = if (locale == null) AnnotatedString(text) else AnnotatedString(text, SpanStyle(localeList = LocaleList(locale))),
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite },
+                .semantics { if (live) liveRegion = LiveRegionMode.Polite },
         )
     }
 }
@@ -243,5 +271,129 @@ fun Loading(text: String) {
             Spacer(Modifier.size(16.dp))
             Text(text, style = MaterialTheme.typography.bodyLarge)
         }
+    }
+}
+
+/**
+ * A region that could not be loaded: [lead] ("The settings could not be loaded.") with the problem's words as one alert,
+ * and "Try again" for this region alone. While nothing was loaded and nothing failed: "Loading…".
+ */
+@Composable
+fun RegionLoad(lead: String, loaded: Boolean, error: ScreenText?, retrying: Boolean, retry: () -> Unit) {
+    if (error != null) {
+        AlertWords("$lead ${words(error)}")
+        MainButton(stringResource(R.string.common_tryAgain), busy = retrying) { retry() }
+    } else if (!loaded) {
+        Status(stringResource(R.string.common_loading))
+    }
+}
+
+/**
+ * A switch with its words; the whole row switches it (at least 48 dp), read as a switch with its state. [description]
+ * is shown under it and is read with it (what "off" means).
+ */
+@Composable
+fun SwitchRow(text: String, checked: Boolean, description: String? = null, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(text, style = MaterialTheme.typography.bodyLarge)
+            if (description != null) {
+                Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.size(12.dp))
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+/**
+ * A choice from a long list (a time zone, a time of day): the row shows [label] and the value chosen and opens a dialog
+ * with the options as a radio group that scrolls (lazily: there are some 600 zones), the chosen one in view; with
+ * [searchable] a field above it narrows the list (the letters anywhere in the option, ignoring case). Choosing closes
+ * the dialog; the back button and a tap outside close it without a change. [problem] is read as the row's error.
+ * [focus] lets the screen move the focus to the row (after "Use this device's time zone").
+ */
+@Composable
+fun PickerField(
+    label: String,
+    value: String,
+    options: List<String>,
+    onChoose: (String) -> Unit,
+    problem: ScreenText? = null,
+    hint: String? = null,
+    enabled: Boolean = true,
+    searchable: Boolean = false,
+    focus: FocusRequester? = null,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val error = problem?.let { words(it) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+            .clickable(enabled = enabled, role = Role.DropdownList, onClickLabel = label) { open = true }
+            .semantics(mergeDescendants = true) { if (error != null) error(error) }
+            .padding(vertical = 4.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyLarge)
+        (error ?: hint)?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    if (open) {
+        var filter by rememberSaveable { mutableStateOf("") }
+        val shown = remember(options, filter) {
+            if (filter.isBlank()) options else options.filter { it.contains(filter.trim(), ignoreCase = true) }
+        }
+        val list = rememberLazyListState(initialFirstVisibleItemIndex = options.indexOf(value).coerceAtLeast(0))
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(label) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (searchable) {
+                        OutlinedTextField(
+                            value = filter,
+                            onValueChange = { filter = it },
+                            label = { Text(label) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done, autoCorrectEnabled = false),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    LazyColumn(state = list, modifier = Modifier.heightIn(max = 360.dp).selectableGroup()) {
+                        items(shown, key = { it }) { option ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .selectable(selected = option == value, role = Role.RadioButton) {
+                                        open = false
+                                        onChoose(option)
+                                    },
+                            ) {
+                                RadioButton(selected = option == value, onClick = null)
+                                Spacer(Modifier.size(12.dp))
+                                Text(option, style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+        )
     }
 }
