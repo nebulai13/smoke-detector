@@ -138,6 +138,8 @@ public final class FriendsModel {
             )
         case .renewCode:
             return QuestionWords(title: Phrase(.friendsRenewQuestion), text: Phrase(.friendsRenewText), keep: Phrase(.friendsRenewKeep), act: Phrase(.friendsRenew))
+        case let .sendInvite(code):
+            return QuestionWords(title: Phrase(.friendsLinkQuestion), text: Phrase(.friendsLinkQuestionText, .text(code)), keep: Phrase(.friendsLinkKeep), act: Phrase(.friendsSend))
         case nil:
             return nil
         }
@@ -298,6 +300,10 @@ public final class FriendsModel {
             } catch {
                 await refused(error, about: nil)
             }
+        case let .sendInvite(invited):
+            // Confirmed by the user (I3): sent as a typed code is; one that could not be sent stays in the field.
+            code = invited
+            await send()
         }
     }
 
