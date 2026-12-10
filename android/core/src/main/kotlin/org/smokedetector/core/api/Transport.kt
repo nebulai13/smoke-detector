@@ -171,14 +171,15 @@ internal val EMPTY_BODY: RequestBody = ByteArray(0).toRequestBody(null)
 /**
  * Sends [request] once and waits for the whole answer, at most [timeoutMs] (NFR-03: a request that hangs counts as "no
  * connection", so a sync can never hold its lock for ever). No answer, a broken connection or the time limit is a
- * [NetworkError]. Cancelling the caller cancels the call.
+ * [NetworkError]. Cancelling the caller cancels the call. An answer body larger than [maxBytes] is not read: it is
+ * `unexpected_response`.
  */
-internal suspend fun OkHttpClient.exchange(request: Request, timeoutMs: Long): Answer {
+internal suspend fun OkHttpClient.exchange(request: Request, timeoutMs: Long, maxBytes: Long = MAX_ANSWER_BYTES): Answer {
     val call = newCall(request.newBuilder().tag(SendMark::class.java, SendMark()).build())
     // OkHttp's limit covers everything from the start of the call to the last byte of the body.
     call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
     // And a limit of our own around it, in case the call waits somewhere OkHttp's limit does not reach (its queue).
-    val answer = withTimeoutOrNull(timeoutMs + OUTER_LIMIT_MARGIN_MS) { await(call) }
+    val answer = withTimeoutOrNull(timeoutMs + OUTER_LIMIT_MARGIN_MS) { await(call, maxBytes) }
     if (answer == null) {
         call.cancel()
         throw NetworkError(IOException("The request got no answer in time."), NetworkError.Kind.TimedOut)
@@ -189,7 +190,7 @@ internal suspend fun OkHttpClient.exchange(request: Request, timeoutMs: Long): A
 
 private const val OUTER_LIMIT_MARGIN_MS = 1_000L
 
-private suspend fun await(call: Call): Answer = suspendCancellableCoroutine { continuation ->
+private suspend fun await(call: Call, maxBytes: Long): Answer = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation { call.cancel() }
     call.enqueue(
         object : Callback {
@@ -201,7 +202,7 @@ private suspend fun await(call: Call): Answer = suspendCancellableCoroutine { co
                 // The body is read here, on OkHttp's thread and inside the call's time limit: an answer that stops
                 // half-way is no answer.
                 val answer = try {
-                    response.use { Answer(it.code, it.headers, readLimited(it) ?: return@use null) }
+                    response.use { Answer(it.code, it.headers, readLimited(it, maxBytes) ?: return@use null) }
                 } catch (e: IOException) {
                     continuation.resumeWithException(networkError(e))
                     return
@@ -217,12 +218,12 @@ private suspend fun await(call: Call): Answer = suspendCancellableCoroutine { co
     )
 }
 
-/** The body as text, `null` when it is larger than [MAX_ANSWER_BYTES] (then at most that much plus one byte was read). */
-private fun readLimited(response: Response): String? {
+/** The body as text, `null` when it is larger than [maxBytes] (then at most that much plus one byte was read). */
+private fun readLimited(response: Response, maxBytes: Long): String? {
     val body = response.body ?: return ""
-    if (body.contentLength() > MAX_ANSWER_BYTES) return null
+    if (body.contentLength() > maxBytes) return null
     val source = body.source()
-    if (source.request(MAX_ANSWER_BYTES + 1)) return null
+    if (source.request(maxBytes + 1)) return null
     val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
 
     return source.buffer.readString(charset)
