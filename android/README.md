@@ -825,3 +825,188 @@ New (`SocialNativeTest`, the lessons of the audit of the iOS port):
   the sign on the same line as the number, "28 December 2026 to 3 January 2027".
 - Font scaling up to 200 % and a narrow phone: a friend's card with many badges wraps, the days table of a half-year
   duel scrolls, buttons at least 48 dp.
+
+## The screens, slice 4: the feed, the progress, the settings, "More", notifications and the background sync (tests written, models not built yet)
+
+**State:** declarations and tests written, the models are not built yet. New in `:screens`: `FeedModel.kt`,
+`ProgressModel.kt` (with `ShownBadgesStore` and the word tables `BadgeKey.about`, `HealthMilestoneKey.nameWords`,
+`.after`, `.summary`), `SettingsModel.kt` (`SettingsModel` and its regions `ProfileModel`, `PlanSettingsModel`,
+`PrivacyModel`, `NotificationSettingsModel`, `DataExportModel` with `ExportFile`; `DeviceZone`, `OneDecimal`,
+`MilestoneSharing`, `NotificationKind`), `DeleteAccountModel.kt` (with `TextIn`), `NotificationsModel.kt` (`PushDevice`,
+`NotificationsModel`, the interfaces `PushPermission`, `PushTokens`, `PushMemory`, and `routeOfPush`), `MoreModel.kt`
+and `BackgroundSync.kt` (`syncInBackground`). In blocks marked "slice 4" of existing files: the keys in `Text.kt`;
+`Route.Feed`, `Progress`, `Settings` and a note in `Route.kt`; in `AppModel` `more`, `feed`, `progress`, `settings`,
+`usePush`, `openFromPush`, `deletedNote`; `Logbooks.erase` (with a default, so that the logbooks of the earlier tests
+stay as they are); the app-only words in `tools/native-strings.json`. The tests are in `screens/src/test/.../`
+`FeedTest`, `FeedAuditTest`, `ProgressTest`, `SettingsTest`, `SettingsAuditTest`, `PlanChangeTest`,
+`DeleteAccountTest`, `MoreTest`, `NotificationsTest`, `BackgroundSyncTest`, `Slice4NativeTest`, `Slice4StringsTest`,
+with `testing/Slice4.kt`.
+
+**For `:app`** (not done here): `ui/Words.kt` needs a case for every new key; the screens; the per-account store of the
+badges shown (and `AccountDeviceData.forget` forgetting it); `Logbooks.erase` in the Room logbooks (close the store,
+delete the database and its `-wal`/`-shm`, refuse `logbookFor` of that account afterwards); `PushPermission` (Android 13+
+`POST_NOTIFICATIONS` through an `ActivityResultLauncher`, asked from the button only; before Android 13
+`areNotificationsEnabled()`), `PushTokens` (a "not available" one now, Firebase later), `PushMemory` (SharedPreferences,
+not per account, never forgotten by a logout), the one `PushDevice` given to `AppModel.usePush` before `start`; a
+notification's tap handing its `type` alone to `AppModel.openFromPush`; the export handed to the share sheet (see
+`ExportFile`); the WorkManager worker over `syncInBackground` (unique periodic work with a network constraint, and a
+one-time run when the app goes to the background with logs waiting; `Done` is `Result.success()`, `Retry`
+`Result.retry()`); the login screen's region for `AppModel.deletedNote`.
+
+### Design
+
+- **"More" and its three screens:** `AppModel.more()` gives the links; each of the feed, the progress and the settings
+  stands right above "More" (`[Home, More, it]`), opened from "More", from any other screen or from a notification, so the
+  back button leads to "More", then to "Today", then out of the app. The menu marks "More" on all three.
+- **One model per screen**, as before: state in a `StateFlow`, every action returns its `Job`, one request at a time per
+  screen (the feed) or per region (the settings), `close()` when the screen goes. The settings are seven regions, each a
+  model of its own with its own lane, each saying what the server answered; a region that could not be loaded shows no
+  form.
+- **What a state holds** is what the screen shows, and no more: a feed entry is one sentence (no time, no user id, no
+  member a later server adds; who reacted only on the user's own entries); a badge its DAY in the account's time zone,
+  never the time it was stored; the export's bytes only until they are handed over; a password only in the field, never
+  printed.
+- **Dates and numbers:** every date the screens say is the account's (`me.timeZone`), as `DayMonthAndYear`; the time of
+  "Counted from …" is a 24-hour `HH:mm` in both languages; the baseline is a `OneDecimal` the UI writes for its language
+  ("7.4" / "7,4"); XP inside a sentence is `%d` (the counts stay far below a thousand).
+- **The badges shown** are per account behind `ShownBadgesStore` (the web's `localStorage` key), remembered only when the
+  UI says the celebration was on the screen (`ProgressModel.celebrationShown()`), forgotten at a logout through
+  `AccountDeviceData.forget` and at the deletion of the account. A badge is new when it was awarded in the last 14 days
+  by the device's clock (the one place the app reads it; the clock is given to the model).
+- **A saved profile or plan** is the account the app holds from then on (`AppModel.account`, `language`): a changed
+  language applies to the whole app once the server took it, never before. Unlike the onboarding's `planSaved`, it leads
+  nowhere. The plan form follows the account the app holds, so a plan changed elsewhere is not undone by saving.
+- **Notifications on this device** follow the web's rules for a browser: the permission is asked on the button only;
+  the device id is made once per installation and never forgotten; the account that turned them on is remembered (an
+  id) before the registration leaves, and nobody else inherits it (another account's token is deleted at the start, and
+  nothing is registered for whoever signs in next until they turn notifications on); logout removes the device first,
+  while the token is good; turning off, a refused registration and a deletion delete the token; a token FCM renews is
+  registered again; a permission taken back in the system's settings removes the device at the next start. A tapped
+  notification leads by its type alone (`routeOfPush`); no id of a push is shown, kept or passed on.
+- **The background sync** (`syncInBackground`) sends the waiting logs of the account last signed in only when the
+  stored session is that account's: it uses a session that is signed in already, restores one that is not known yet (an
+  owed logout is delivered then, and nothing is sent), checks `userId`, syncs, and answers `Done` or `Retry`. It shows,
+  logs and forgets nothing itself.
+
+Where the app does what the web does not (decided for this slice):
+
+- **The export is handed over, not downloaded.** `DataExportModel` fetches `GET /me/export` on the button, holds the
+  bytes once (`DataState.export`, an `ExportFile` that prints its size only) and drops them at `handedOver()`,
+  `handOverFailed()` or `close()`. The UI writes them to a file in a `FileProvider` folder of `cacheDir`, hands its
+  `content://` URI to the share sheet, and deletes the file when the share sheet comes back (and every file of that
+  folder at the next start, in case the app died); or, without a file of its own, `ACTION_CREATE_DOCUMENT` and the bytes
+  written to the URI the user chose. After it: "Your data was handed over as a file." (`settings_data_handedOver`,
+  app-only). **Known limit:** the core reads at most 1 MiB of an answer (`MAX_ANSWER_BYTES`); a very large export (about
+  a year of heavy logging) fails as "unexpected". A streamed download for the export is a change of `:core` (not made
+  here; for the owner to decide).
+- **Deleting the account** follows the web's `session.end()` rules, and erases the account's logbook for good
+  (`Logbooks.erase`: the database files deleted, not only emptied); the word for the login screen is
+  `AppModel.deletedNote`, a `TextIn` in the deleted account's language while the login speaks the device's again. "No
+  answer … Load the page again to find out" becomes "… Close the app and open it again to find out."
+  (`settings_delete_noAnswer`, app-only).
+- **Notifications in this browser** become **notifications on this device** (app-only words `push_*`). There is no
+  server key to ask for (FCM needs none); in its place, a device without Firebase (`PushTokens.available()` false, which
+  is what the app module ships until there is a Firebase project) says "This device cannot get notifications of the app
+  yet." and asks nothing. A token nobody is remembered for is left alone (a phone's token is registered nowhere until
+  somebody turns notifications on; clearing the app's data makes a new one): the web ends such a subscription.
+- **The plan in the settings** (the web branch `dev/web-leftovers`): its words are app-only for now
+  (`settings_plan_title`, `_baseline`, `_limit`, `_pending`, `_save`, `_saved`, `_unchanged` in
+  `tools/native-strings.json`). **To move once that branch is merged:** set the `web` key of these seven entries of
+  `Text.kt` to `settings.plan.title`, `.baseline`, `.limit`, `.pending`, `.save`, `.saved`, `.unchanged`, delete them
+  from `native-strings.json`, run the generator, and drop the first two tests of `Slice4StringsTest` for them.
+
+### The tests, ported from the web
+
+| Web test file | Kotlin test file | Web tests | Ported | Adapted | Dropped | New |
+|---|---|---|---|---|---|---|
+| `web/src/app/feed.test.tsx` | `FeedTest.kt` | 21 | 15 | 6 | 0 | 0 |
+| `web/src/app/social.audit.test.tsx` (the feed part) | `FeedAuditTest.kt` | 4 | 2 | 2 | 0 | 0 |
+| `web/src/app/progress.test.tsx` | `ProgressTest.kt` | 26 | 16 | 10 | 0 | 0 |
+| `web/src/app/settings.test.tsx` | `SettingsTest.kt` | 27 | 18 | 9 | 0 | 0 |
+| `web/src/app/settings.audit.test.tsx` | `SettingsAuditTest.kt` | 7 | 4 | 3 | 0 | 0 |
+| `plan-change.test.tsx` (branch `dev/web-leftovers`) | `PlanChangeTest.kt` | 15 | 13 | 2 | 0 | 0 |
+| `web/src/app/delete-account.test.tsx` | `DeleteAccountTest.kt` | 15 (two with 2 and 3 cases) | 9 | 4 | 2 | 0 |
+| `web/src/app/more.test.tsx` | `MoreTest.kt` | 7 (one with 5 cases) | 4 | 3 (two cases dropped) | 0 | 0 |
+| `web/src/app/web-push.test.tsx` | `NotificationsTest.kt` | 17 | 6 | 11 | 0 | 0 |
+| — | `BackgroundSyncTest.kt` | — | — | — | — | 11 |
+| — | `Slice4NativeTest.kt` | — | — | — | — | 18 (30 runs) |
+| — | `Slice4StringsTest.kt` | — | — | — | — | 7 (24 runs) |
+
+208 new test runs (143 ported, 65 new). `./gradlew :screens:test` on 2026-12-10: 594 runs, 348 failed: the 167 of slice 3
+and its two audits (failing on purpose, as before), and 181 of the 208 new runs, each with `NotImplementedError`. 27 new
+runs pass already: the words (`Slice4StringsTest`, the two word checks of `MoreTest`) and the logout of slice 1, which
+forgets the badges shown through `AccountDeviceData` (`SettingsAuditTest`).
+
+Dropped, with the reason:
+
+- *delete-account:* "NFR-03: a logbook that another tab holds open is let go and removed all the same": a phone has no
+  tabs; that the dashboard's open logbook is closed before its files go is `:app`'s `Logbooks.erase` (its KDoc), a hand
+  check. "NFR-09: the word about the deletion comes into a region that was there before it": the UI's (a hand check).
+- *more:* the cases "/feed/" and "/more/" (an address with a slash at its end): an app has no addresses.
+- *web-push:* the parts about the server's VAPID key, `userVisibleOnly` and the 65 bytes of the key: Web Push only.
+
+Adapted (the model's part of the same meaning; changed in meaning where marked):
+
+- *every file:* the main menu is `AppModel.openMain` and `MoreModel.open`, `aria-current` is `AppModel.mainTab`,
+  `aria-pressed` a state's choice, a disabled button a busy or locked state; "signed out" also checks that the model
+  cannot be made; "in German" checks the words of `values-de` for the model's texts and the keys the UI shows.
+- *feed:* "no entry has a time": the state holds none, also when a later server adds one; "a reaction is sent …": the
+  focus going back to the button is the UI's.
+- *feed audit:* "the reactions say which entry they are for": the group's name the model gives
+  (`FeedEntryView.reactionLabel`).
+- *progress:* "remembered after the render" is `celebrationShown()`; a visit is a model; "Try again that fails again does
+  not drop the keyboard": the region says the failure again and its button is free; "the disclaimer stands before the
+  milestones": the order is the UI's, the model's part is that no milestone speaks of the user's own body; the sentences
+  that are static (when a badge is awarded, the disclaimer, the sources) are checked in strings.xml.
+- *settings:* a time zone list is the device's (`ZoneId`), the device's zone is `DeviceZone`; "is invalid and has the
+  focus" is the field's words in the state; the export is handed over (above).
+- *settings audit:* "nothing of the export is written to storage or the console": not in any state once handed over, not
+  in any printed state, not in anything the device keeps; "the switch is read out with what off does": its words (the
+  description is the UI's).
+- *plan-change:* "away and back" is a settings screen made again from the account the app holds.
+- *delete-account:* "another tab" is the session's token becoming another account's during the deletion; "its keys and
+  its waiting logs" are `AccountDeviceData.forget` and `Logbooks.erase`; the password field's type and autofill are the
+  UI's.
+- *web-push:* the browser is the device (see above); "a server without a key" is replaced by "a device that gets no
+  token"; **changed in meaning:** "a subscription nobody is remembered for is ended" becomes "a token nobody is
+  remembered for registers nothing for whoever is signed in, and is left alone".
+
+New: `BackgroundSyncTest` (the worker's rule, see above, with the fake server); `Slice4NativeTest` (the sentinels: no user
+id, time or unknown member in the feed, who reacted only on own entries, a badge's day without its time, the export
+dropped when the screen goes and never printed, the password gone after the answer; a logbook that cannot be erased
+stops nothing; a deleted account's notifications end without a request; the word about the deletion is gone once
+somebody signs in and after a new start; a question closed without an answer; a renewed token; a permission taken back;
+where a tapped notification leads, by type, with the guards and the back stack; a screen behind "More" opened from
+another entry; a saved zone); `Slice4StringsTest` (the app-only words in German of their own, the plan's words of the
+web branch, the baseline for the language, the reactions' signs, "Eintrag" in the German milestone words, the waits in
+minutes, no "browser" in the app's notification words).
+
+### What only a person with a device (and Firebase) can check for these screens
+
+- Notifications, once there is a Firebase project (`google-services.json`, the FCM sender, the server's `push.fcm`
+  credentials): the permission question on Android 13 and later only after the button, never at the start; "Don't
+  allow" twice and the system's settings; a notification of each type arriving with the server's text in the account's
+  language, in the quiet hours held back (the reminder not), and a tap leading to its screen from a cold start and while
+  the app runs (the back button then to "More" or "Today"); after a logout and after a deletion nothing more arrives; a
+  second account on the phone gets nothing of the first and nothing at all until it turns notifications on; a token
+  rotation (reinstall, clear data) registered again; no token and no device id in logcat.
+- Until then: the region says "This device cannot get notifications of the app yet." and offers no button.
+- The background sync: logs made in flight mode, the app swiped away, the connection back: the logs reach the server
+  without opening the app (WorkManager's network constraint, Doze and App Standby may delay it by hours); after a
+  logout or with another account signed in nothing goes out; nothing in logcat.
+- The export: the share sheet offers the JSON file (Drive, Files, mail); the cache file is gone afterwards (`adb shell
+  run-as … ls cache/`), also after the app was killed while the sheet was open; a large export (a year of logs) and the
+  1 MiB limit of the core.
+- Deleting the account: the password field hidden with the password keyboard and autofill "password" (never "new
+  password"); after the deletion the login says the word in the account's language and TalkBack reads it once (a region
+  that was there first); the logbook's database files are gone (`run-as … ls databases/`); the app's other data of the
+  account is gone.
+- TalkBack: each feed entry's reaction buttons read as toggles named with the entry ("Your reaction: Bob reached level
+  5."), the emoji silent; "+2 XP for your reaction." a polite status; the badges and milestones as named lists, the new
+  badges' status read once; the settings' regions as headed sections, each switch with its description, the radio
+  groups as such, a refused field's words with the field; the focus back on a button that was busy, on the alert or the
+  field after a problem.
+- Language and zone: a profile saved in German switches the whole app at once (no restart), the device's zone offered
+  when it differs; dates in the account's zone, the baseline "7,4" in German.
+- Font scaling up to 200 % and a narrow phone: a feed card with three reaction buttons wraps, the 96 times of the pickers
+  scroll, buttons at least 48 dp.
