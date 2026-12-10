@@ -25,6 +25,18 @@ public interface LastAccountStore {
 /** The logbook of each account on this device (`logbookStoreName(userId)`; Room in :app). The same one per user. */
 public fun interface Logbooks {
     public suspend fun logbookFor(userId: String): Logbook
+
+    // slice 4: deleting the account (DeleteAccountModel). A default, so that the logbooks of the earlier slices' tests
+    // stay what they are; :app's Room logbooks must override it.
+
+    /**
+     * Erases the logbook of [userId] for good (FR-ACC-08, NFR-03): not only emptied, its database files deleted
+     * (`SQLiteDatabase.deleteDatabase` of `logbookStoreName(userId)`, with its `-wal` and `-shm`), after the store this
+     * process holds for it was closed. From its first step on, [logbookFor] of that account opens nothing again in this
+     * process (it throws), so neither the dashboard's sync nor the background sync can make the database again. Throws
+     * when the files cannot be deleted; the deletion of the account goes on all the same.
+     */
+    public suspend fun erase(userId: String): Unit = TODO("not built yet")
 }
 
 /**
