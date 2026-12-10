@@ -484,7 +484,9 @@ public class AppModel(
      * Notifications on this device for this process (:app makes the one [PushDevice] and gives it here before [start]).
      * From then on: once an account is loaded, its own registration is registered again and one of another account is
      * ended ([PushDevice]); [logOut] removes this device's registration first (while the token is good) when this account
-     * turned notifications on; deleting the account forgets it. Without one, nothing about devices is ever asked.
+     * turned notifications on; deleting the account forgets it. Without one, nothing about devices is ever asked. The
+     * registration again once an account is loaded is part of the job of the [start] or [tryAgain] that loaded it (the
+     * route is settled before: the UI does not wait for it), so that a test can tell when it is over.
      */
     public fun usePush(push: PushDevice): Unit = TODO("not built yet")
 
