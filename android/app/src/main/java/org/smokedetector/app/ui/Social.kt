@@ -2,10 +2,12 @@ package org.smokedetector.app.ui
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -403,10 +405,21 @@ private fun OwnInvite(model: FriendsModel, state: FriendsState, invite: InviteVi
     if (copied && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Status(stringResource(R.string.friends_copied))
 }
 
+/**
+ * The invite link to the clipboard, marked as sensitive: Android 13 and later then hide its text in the clipboard's
+ * preview (and keyboards that honour the mark do not offer it as a suggestion). Before Android 13 the mark is set under
+ * its string name and simply ignored.
+ */
 private fun copyLink(context: Context, label: String, link: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText(label, link))
+    val clip = ClipData.newPlainText(label, link)
+    val sensitive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) ClipDescription.EXTRA_IS_SENSITIVE else IS_SENSITIVE
+    clip.description.extras = PersistableBundle().apply { putBoolean(sensitive, true) }
+    clipboard.setPrimaryClip(clip)
 }
+
+/** `ClipDescription.EXTRA_IS_SENSITIVE` (API 33) by its value, for the versions before. */
+private const val IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
 /** The share sheet of the system with the link as text (`ACTION_SEND`, `text/plain`). */
 private fun shareLink(context: Context, link: String) {
@@ -426,7 +439,9 @@ private fun AddFriend(model: FriendsModel, state: FriendsState) {
     Heading(stringResource(R.string.friends_addTitle))
     Field(
         state.code, model::typeCode, stringResource(R.string.friends_code), state.codeError,
-        KeyboardType.Ascii, null, hint = stringResource(R.string.friends_codeHint), enabled = !state.locked,
+        // The password keyboard (the code stays visible): keyboards show no suggestions there and learn nothing from
+        // it. Compose offers no IME_FLAG_NO_PERSONALIZED_LEARNING (PlatformImeOptions carries only privateImeOptions).
+        KeyboardType.Password, null, hint = stringResource(R.string.friends_codeHint), enabled = !state.locked,
         onSubmit = { model.sendCode() },
     )
     MainButton(stringResource(R.string.friends_send), busy = state.working == FriendsAction.Send, enabled = !state.locked) {
