@@ -277,4 +277,32 @@ public final class AppModel {
             return
         }
     }
+
+    // MARK: - slice 3: the invite link (NOT BUILT YET)
+    //
+    // An invite link (`https://<app>/invite#<code>`, FR-FRND-01; HLD §6.2 "The invite link") opens the app; the app
+    // target hands it over (`onOpenURL`, a universal link's `NSUserActivity`): that is the app's job and a hand check.
+    // From here on, as on the web: the code is held in memory only (never stored), until the friends screen takes it,
+    // once (`takeInvite()`). Signed in with a plan, the app goes to `.friends` at once; signed out, the login says why
+    // (`loginNotice`: `login.invite`) and after the login the app goes to `.friends` instead of `.home`; without a plan
+    // the onboarding comes first, then `.friends`. A link that is no invite link changes nothing. A link without a code
+    // that can be sent is held as broken (`HeldInvite(code: nil)`): the friends screen says so and sends nothing.
+
+    /// The invite link that waits to be answered; `nil` when none does.
+    public private(set) var heldInvite: HeldInvite? = nil
+
+    /// A link the app was opened with.
+    public func openLink(_ url: URL) {
+        // NOT BUILT YET
+    }
+
+    /// Hands the waiting invite to the friends screen, once: a second call gets `nil`.
+    public func takeInvite() -> HeldInvite? {
+        nil // NOT BUILT YET
+    }
+
+    /// At the login while an invite link waits: `login.invite`; `nil` otherwise.
+    public var loginNotice: Phrase? {
+        nil // NOT BUILT YET
+    }
 }
