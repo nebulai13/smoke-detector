@@ -28,6 +28,9 @@ final class FriendsAuditTests: XCTestCase {
         await app.start()
         let model = try XCTUnwrap(FriendsModel(app: app))
         await model.open()
+        // Changed in slice 4 (the audit of slice 3, I3): a request from a link is sent only after `confirm()`.
+        XCTAssertEqual(model.question, .sendInvite(code: INVITE_CODE))
+        await model.confirm()
 
         XCTAssertEqual(model.message, Phrase(.problemNoConnection))
         // Nothing else holds it now: the field is where it survives.
