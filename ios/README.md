@@ -646,3 +646,144 @@ helpers `openFriends`, `openDuels`, `openLeagues` stop a test whose screen shows
   the `%lld`, the entry needs a substitution.
 - Dynamic Type at the largest sizes (the cards, the chips of badges and milestones, the standings), the colours of
   BRAND.md in light and dark mode.
+
+## Slice 4: the feed, the progress, the settings, "More", notifications; and the audits (tests and declarations; not built)
+
+The last screens of the app and what three audits found are declared with placeholder bodies (`NOT BUILT YET`) and
+pinned by tests that compile and fail until they are built. One run (Docker, `swift:6.1-noble`, through the shared
+lock): **683 tests, 366 pass, 317 fail**: the 131 tests of slice 3 that wait for their build (four of them changed,
+below), the one changed file-store test, and 185 of the 198 new ones. The 13 new tests that pass are guards of what
+already holds (listed in the tables). The 353 tests that passed before still pass (the 354th is the changed one).
+
+### What is declared, and where
+
+- New files in `Sources/SmokeDetectorScreens/`: `FeedModel.swift` (`FeedModel`, `FeedCard`, `ReactionLine`,
+  `FeedWork`), `ProgressModel.swift` (`ProgressModel`, `BadgeCard`, `MilestoneCard`, `BadgeKey.aboutKey`,
+  `HealthMilestoneKey.nameKey|afterKey|summaryKey`, `LocalDate.dateAndTime(at:…)`, `dayMonthAndYear(at:…)`),
+  `SettingsModel.swift` (`SettingsModel` with seven parts: `ProfileSettingsModel`, `PlanSettingsModel`,
+  `PrivacySettingsModel`, `NotificationSettingsModel`, `DeviceNotificationsModel`, `DataExportModel` with `ExportFile`,
+  `DeleteAccountModel`), `MoreModel.swift` (`MoreModel.entries`, `MoreEntry`), `DeviceParts.swift` (`ShownBadgesStore`,
+  `StorageReporter`, the push protocols `PushPermission`, `PushRegistration`, `DeviceIdentity`, `PushOwnerStore`,
+  `PushSetup`, `PushTarget`, `LoginWord`), `Slice4Contract.swift` (the shapes of `/feed`, `/feed/reactions`,
+  `/me/badges`, `/me/health-milestones`, `/me/settings`, `/me/notification-settings`, `PATCH /me`, `PUT /me/plan`
+  after the onboarding, `/me/export`, `DELETE /me`, `/devices`, `/devices/remove`), `FriendsInvite.swift`
+  (`FriendsModel.inviteArrived()`, the rules I1 to I4). In the core: `StorageReport.swift`.
+- Additions in existing files, each in a block marked "slice 4": `TextKey` (the keys, `slice4ArgumentKinds`,
+  `slice4Plurals`, `slice4AppOnly`), `Route` (`.feed`, `.progress`, `.settings`, `parent`), `AppModel` (`push`,
+  `storageReporter`, `loginWord`, `takeLoginWord()`, `openNotification(type:)`, and what changes in `start()`,
+  `show(_:)` and `logOut()`), `DashboardModel` (`storageNotice`, `dismissStorageNotice()`, what B1 to B10 change),
+  `CurrentPlan` (`lastSessionBefore`, `pendingFrom`, optional), `FriendsQuestion` (`.sendInvite(code:)`), the core's
+  `LogbookStore` (`erase()`, `takeLossNotice()`), `InMemoryLogbookStore`, `FileLogbookStore`
+  (`erase()`, `erase(userId:directory:)`, `takeLossNotice()`) and `Logbook` (`erase()`, `takeLossNotice()`), and
+  `ios/tools/make_catalog.py`.
+- **Existing lines changed** (everything else is added): in `Phrase.swift` three lines read the slice-4 tables
+  (`argumentKinds`'s `default:`, `isPlural`, `appOnly`). Tests: `FileLogbookStoreTests.test_NFR_03_a_file_that_cannot_be_read_is_moved_aside_too`
+  became `…_is_left_alone_and_opening_the_store_fails` (A3 changes the rule); `FriendsTests`
+  `…the_invite_link_asks_its_owner_as_soon_as_it_is_opened…` (renamed `…once_the_user_confirmed_it…`),
+  `…the_invite_link_of_somebody_who_is_signed_out…and_then_asks` (renamed `…and_then_asks_once_confirmed`),
+  `…the_invite_is_taken_once…` and `FriendsAuditTests…the_code_of_an_invite_link_that_could_not_be_sent…` now expect
+  the question `.sendInvite` and send on `confirm()` (I3).
+- For the code agent: `AppModel.show(_:)` must open `.more`, `.feed`, `.progress`, `.settings` (the guards of `.home`);
+  `menuEntry` of the three pages is `.more`; the app's `RootView` needs the three cases; the app target implements the
+  protocols of `DeviceParts.swift`, sets `app.push` and `app.storageReporter` once at its start, and its
+  `AccountDeviceData` must forget the badges shown (`ShownBadgesStore`) with the other keys; `LogbookFiles` logs
+  `StorageReport.logLine`, never the file's name (it does today: A5).
+
+### The catalog
+
+`make_catalog.py` writes 187 new keys (563 in all; the 376 of slices 1 to 3 came out unchanged): `feed.*`,
+`badges.about.*`, `milestones.name|after|summary.*`, `progressScreen.*`, `settings.*`, `more.*`,
+`nav.feed|progress|settings`. The app's own (`slice4AppOnly`): `common.done` ("Done"/"Fertig", the audit's missing
+key), `dashboard.logsLost` (A5), `friends.linkQuestion`, `friends.linkQuestionText`, `friends.linkKeep` (I3),
+`settings.device.*` (push on the device; the web's `settings.push.*` speak of a browser, of which only `about`, `notOn`
+and `notOff` are kept), `settings.data.ready` (the share sheet, not a download), `settings.delete.noAnswerApp` (the
+web's says "Load the page again"), and **`settings.plan.*`**: the web's words of the branch `dev/web-leftovers`, which
+this branch's web does not have yet. When that branch is merged, `CatalogTests.test_FR_I18N_01_the_apps_own_keys_are_not_on_the_web`
+fails for them: take them off `slice4AppOnly` and out of the generator's table. Left out: `feed.yourReaction` (a
+sentence inside a sentence: the view names the group of an entry's buttons with its sentence), the browser's push
+words, `settings.data.downloaded`, `settings.delete.noAnswer`.
+
+### The tests, ported from the web
+
+| Web test file | Swift test file | Web tests | Ported | Adapted (other means) | Dropped, and why | New |
+|---|---|---|---|---|---|---|
+| `feed.test.tsx` | `FeedTests.swift` | 21 | 17 | 4: the menu and "More" → `Route`, `MoreModel`; "no `<time>`" → the model holds no time (reflection, with sentinels); German → the catalog; the focus after a reaction → nothing busy (focus: hand check) | – | – |
+| `social.audit.test.tsx`, the feed | `FeedTests.swift` (`FeedAuditTests`) | 4 | 3 | 1: "the group says which entry" → each card carries its sentence with its buttons (the group's name: view) | – | – |
+| `progress.test.tsx` | `ProgressTests.swift` | 26 | 21 | 5: a visit → a new model over the same `ShownBadgesStore`, "left the screen" → `close()`; NFR-09 "Try again keeps the focus" → the problem is said again and "Try again" stays; the disclaimer's place → the words say nothing of "your" body (order: view); logout → `AccountDeviceData` forgets the badges shown | – | – |
+| `settings.test.tsx` | `SettingsTests.swift` | 27 | 21 | 6: `document.lang` and the menu → `AppModel.language` and the catalog; the browser's zones → `zones`, the device's zone → `AppModel.timeZone`; the export's link and object URL → `data.export` for the share sheet (`settings.data.ready`) | – | – |
+| `settings.audit.test.tsx` | `SettingsTests.swift` (`SettingsAuditTests`, `LogoutAuditTests`) | 7 | 4 | 3: the switch's description → its hint's words (VoiceOver: view); "nothing in localStorage or the console" → nothing in the fakes of `UserDefaults`, no file of it under the temporary directory, nothing held after `handedOver()`; the logout's keys → one store like `UserDefaults` (`LogoutAuditTests` passes today: a guard) | – | – |
+| `plan-change.test.tsx` (`dev/web-leftovers`) | `PlanSettingsTests.swift` | 15 | 14 | 1: "away and back" → a new `SettingsModel` from the account the app holds | – | – |
+| `delete-account.test.tsx` | `DeleteAccountTests.swift` | 18 (two `it.each`: 2, 3) | 13 | 3: localStorage and IndexedDB → `AccountDeviceData` and the logbook's `erase()`; "Load the page again" → `noAnswerApp`; "a logbook another tab holds open" → the dashboard's logbook with a log waiting is erased | 2: "somebody else signed in in another tab meanwhile" (no tabs), "the word comes into a region that was there before" (the view announces `loginWord`: hand check) | – |
+| `more.test.tsx` | `MoreTests.swift` | 11 (an `it.each` of 5) | 9 | (links, `aria-current`, the back button → `Route.mainMenu`, `MoreModel`, `menuEntry`, `parent`) | 2: "an address with a slash at its end" (`/feed/`, `/more/`: no addresses) | – |
+| `web-push.test.tsx` | `NotificationsTests.swift` | 17 | 15 | 1: "a browser that cannot do it" → "when the system gives no device token, nothing is registered and it says so"; all: the browser's parts → `PushPermission`, `PushRegistration`, `DeviceIdentity`, `PushOwnerStore`, `platform: "ios"` with the APNs token | 1: "a server without a key" (APNs needs no key of the server; "opening asks nothing" covers the native counterpart) | 2: a tapped notification's route by its type alone (`PushTarget`), and through the guards (`openNotification(type:)`) |
+| – | `Slice4WordsTests.swift` | – | – | – | – | 3: `common.done` in both languages (passes: the key is in the catalog), every key of a badge, milestone, reaction, choice, a moment in the account's zone |
+| **Total** | | **146** | **117** | **24** | **5** | **5** |
+
+The 141 Swift tests of the ports and 5 new fail until built, but these guards: `MoreTests.test_nobody_who_is_signed_out_sees_more`,
+`NotificationsTests…logging_out_on_a_device_without_notifications…`, `Slice4WordsTests…done…`, `LogoutAuditTests`.
+
+### The audits: finding → test
+
+| Finding | Test file | Tests (state today) |
+|---|---|---|
+| B1: earlier days asked again at the next reload; dropped at once when the server's date changes; only today−1 and today−2 | `DashboardThirdAuditTests.swift` | 4 (fail) |
+| B2: an older dashboard answer never replaces newer progress | `DashboardThirdAuditTests.swift` | 1 (fail) |
+| B3: a closed dashboard sends nothing, also not the reload after a failed check-in | `DashboardThirdAuditTests.swift` | 1 (fail) |
+| B5: the celebration is gone once the date changed | `DashboardThirdAuditTests.swift` | 1 (fail) |
+| B7: a failed undo can be tried again | `DashboardThirdAuditTests.swift` | 1 (fail) |
+| B8 (Android audit): the first sync never takes another day for today | `DashboardThirdAuditTests.swift` | 1 (fail: the iOS model takes `outcome.days.last` before the dashboard answered) |
+| B9 (Android audit): a sync cut off after its first batch, then a reload, counts no log twice | `DashboardThirdAuditTests.swift` | 1 (fail: 404 shown for 204) |
+| B10 (Android audit): over a new day "Undo" is gone and the old day's optimistic logs are not counted | `DashboardThirdAuditTests.swift` | 1 (fail) |
+| A1: a login called off over a token and an owed logout restores both | `SessionThirdAuditTests.swift` | 2 (pass: the code already does it; they pin it) |
+| A3: an unreadable file is left alone and opening fails; only an undecodable one is moved aside | `FileLogbookStoreTests.swift` (changed test), `LogbookStorageAuditTests.swift` | 2 (fail) |
+| A4: `erase()` deletes the file, files moved aside, leftover `<file>.tmp-*`; logout and deletion call it; a failure is reported and stops nothing | `LogbookStorageAuditTests.swift`, `LogoutErasureTests.swift`, `DeleteAccountTests.swift` | 3 + 2 contract + 2 `Logbook` + 4 + 2 (fail) |
+| A5: lost logs said once (`dashboard.logsLost`); no file name or id in a log line | `LogbookStorageAuditTests.swift`, `DashboardThirdAuditTests.swift` | 3 + 1 (fail) |
+| A6: settled ids pruned from `known`; `remove`/`correct` of such an id still right | `LogbookStorageAuditTests.swift` | the file's `known` empty after settling (fail); 7 guards that pass (remove after settling, a correction of a settled id, an id settled while a newer entry waits; for both stores) |
+| `common.done` missing | `Slice4WordsTests.swift` | 1 (pass: added through the generator) |
+| I1: an invite dropped when the session ends or changes owner | `InviteLinkAuditTests.swift` | 4 (fail) |
+| I2: a link on the shown friends screen is answered then (`inviteArrived()`, the view calls it on a change of `heldInvite`) | `InviteLinkAuditTests.swift` | 1 (fail) |
+| I3: a request from a link only after the user confirms; a typed code is not asked | `InviteLinkAuditTests.swift` + the four changed slice-3 tests | 3 (fail) |
+| I4: a link delivered twice: one question, one request | `InviteLinkAuditTests.swift` | 1 (fail) |
+| I5: statuses stay shown until the next action (friends, duels) | `InviteLinkAuditTests.swift` | 2 (fail) |
+| I6: reflection with sentinels (request/block times after accept and block, a duel's times after its days, rank 41 of a running league, the app holds the invite's code only) | `InviteLinkAuditTests.swift` | 4 (fail) |
+
+### Where the app differs from the web (decided here)
+
+- **"More" and its pages** are routes; their back button leads to `.more` (`Route.parent`), the tab bar marks "More".
+- **The export** is handed to the share sheet from memory (`ShareLink` with a `Transferable` of the data and the name
+  `smoke-detector-data.json`), never written to Documents, Caches or tmp where a backup or another app could read it;
+  `handedOver()` drops it when the sheet closes. Where it goes is the user's choice.
+- **Deleting the account**: as on the web (`Session.end()` only while the session is still this account's, no logout
+  sent, none owed), and the device ERASES the account's logbook (A4), forgets its keys and its push registration; the
+  word for the login is `AppModel.loginWord` in the account's language, taken once. Without an answer:
+  `settings.delete.noAnswerApp`.
+- **Push**: the system's permission is asked on the button only; the APNs token is registered with
+  `POST /devices {deviceId, platform: "ios", token}`; the owner is remembered right before; nobody inherits a
+  registration (another account's or nobody's is ended at the start and at the settings without a request); a logout
+  removes the device first and unregisters; the start's registration runs in the background and a logout overtakes it.
+  A tapped notification leads by its type alone (`PushTarget`): the function never sees an id.
+- **A friend request from a link is asked first** (I3; decided for the native apps: any app or page can open the
+  app's link). A typed code is not.
+- **Settings across a language change**: the view keeps the `SettingsModel` when `app.language` changes (a choice not
+  saved yet in one part stays).
+- **The plan in the settings** follows the web's branch `dev/web-leftovers`, not yet on this branch's web.
+
+### What only a person with a Mac can check for these screens
+
+- The pages behind "More" with their back button; the tab bar marks "More" on them.
+- The feed: the group of an entry's three toggle buttons named with its sentence for VoiceOver, the emoji hidden from
+  it, the selected state, `earned` announced, the focus back on the tapped button after a reaction.
+- The progress: the celebration announced ("New badge", no sound), the disclaimer and the lead BEFORE the milestones,
+  the sources at the end, "Try again" keeping the focus.
+- The settings: the secure password field with the content type `.password` and no AutoFill offer of a new one, the
+  toggle's hint read with it, the focus on a refused field, the 96 times in a picker, `useDeviceZone` with the device's
+  `TimeZone.current`, the language switching the app at once without losing an unsaved choice of another part.
+- The share sheet with the export from memory (no file left in the app's container afterwards: check with Xcode's
+  container download), and that cancelling it keeps nothing.
+- Push: `UNUserNotificationCenter.requestAuthorization` only on the button; `registerForRemoteNotifications` and the
+  delegate's token; "Notifications" in the Settings app; a real push from the server opening the screen of its type
+  (`openNotification(type:)` from `userNotificationCenter(_:didReceive:)`); the logout unregistering; a second account on
+  the same phone getting nothing of the first.
+- The word after an account deletion announced on the login, in the account's language.
+- `NumberPadDone` showing "Done"/"Fertig" from the catalog (`common.done`).
+- `LogbookFiles` logging `StorageReport.logLine` and the dashboard's `dashboard.logsLost` after a corrupt file.
