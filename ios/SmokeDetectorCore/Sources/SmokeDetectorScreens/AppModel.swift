@@ -170,8 +170,12 @@ public final class AppModel {
     }
 
     /// `PUT /me/plan` answered with the account (`OnboardingModel`): it replaces the loaded one, and the app goes to
-    /// `.home`.
-    func accountSaved(_ me: Me) {
+    /// `.home`. Dropped when it arrives too late: the session is not the one the plan was sent in (`generation`, a
+    /// logout or another login meanwhile), or the account loaded is not the one of the answer.
+    func accountSaved(_ me: Me, sentIn generation: Int) {
+        guard services.session.generation == generation, services.session.status == .signedIn, account?.id == me.id else {
+            return
+        }
         account = me
         lastAccount.remember(me.id)
         route = me.onboardingComplete ? .home : .onboarding
@@ -207,10 +211,13 @@ public final class AppModel {
         await loadAccount()
     }
 
-    /// `GET /me`, then the screen of the account.
+    /// `GET /me`, then the screen of the account. An answer that arrives after the session ended or changed (another
+    /// `generation`), or that is not the account the session's token names, is dropped: no account, nothing remembered,
+    /// no home screen.
     private func loadAccount() async {
         route = .loading
         problem = nil
+        let generation = services.session.generation
         let me: Me
         do {
             me = try await services.api.send(Endpoint(.get, "/me", as: Me.self))
@@ -222,6 +229,23 @@ public final class AppModel {
             } else {
                 fail(Problems.explain(error).message ?? Phrase(.problemUnexpected))
             }
+            return
+        }
+        let session = services.session
+        let owner = session.userId
+        guard session.generation == generation, session.status == .signedIn else {
+            // Too late (logged out, ended, or somebody else signed in meanwhile). Whatever the session is now decides.
+            account = nil
+            if session.status == .signedIn {
+                await loadAccount()
+            } else {
+                route = .login
+            }
+            return
+        }
+        guard owner == nil || owner == me.id else {
+            // The same session, but the answer names another account than its token: nothing to trust.
+            fail(Phrase(.problemUnexpected))
             return
         }
         lastAccount.remember(me.id)

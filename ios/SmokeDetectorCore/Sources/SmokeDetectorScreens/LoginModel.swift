@@ -84,15 +84,23 @@ public final class LoginModel {
         do {
             // Exactly as typed: nothing is trimmed (the server compares what it gets).
             try await app.services.session.logIn(LogInRequest(email: email, password: password))
+            // Not needed any more (NFR-06): it does not stay in memory.
+            password = ""
             offersResend = false
             // Signed in: `AppModel` follows the session.
         } catch is CancellationError {
             // Called off (a logout or another login came in meanwhile): nothing to say.
         } catch {
+            let refused = (error as? APIProblem)?.type == "invalid_credentials"
+            if refused {
+                // It must be typed again anyway (it was wrong, or the address): it does not stay in memory. Emptied
+                // before the problems are set, since typing in a field removes its problem.
+                password = ""
+            }
             let (problem, fields) = Problems.explainLogin(error)
             self.problem = problem
             fieldErrors = fields
-            if (error as? APIProblem)?.type == "invalid_credentials" {
+            if refused {
                 offersResend = true
             }
         }

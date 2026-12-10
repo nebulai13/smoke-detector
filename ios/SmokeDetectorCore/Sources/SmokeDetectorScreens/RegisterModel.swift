@@ -148,6 +148,8 @@ public final class RegisterModel {
         do {
             _ = try await app.services.api.send(Endpoint(.post, "/auth/register", body: request, as: NoContent.self))
             stage = .sent(email: address)
+            // Not needed any more (the link of the mail opens the web page, which asks for it): not kept (NFR-06).
+            password = ""
             sentTo = Phrase(.inboxSentTo, .text(address))
             nothingArrivedOpen = false
             notice = nil
@@ -158,6 +160,11 @@ public final class RegisterModel {
                 return
             }
             let explained = Problems.explain(error, fields: [.displayName, .email, .password])
+            if explained.fields[.password] != nil {
+                // Refused by the server's rules: it must be typed anew, so it does not stay in memory. Emptied before
+                // the problems are set, since typing in a field removes its problem.
+                password = ""
+            }
             fieldErrors = explained.fields
             message = explained.message
         }

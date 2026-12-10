@@ -84,10 +84,12 @@ public final class OnboardingModel {
         }
         busy = true
         defer { busy = false }
+        let generation = app.services.session.generation
         do {
             // With this account's API: never with the token of somebody else who signed in meanwhile.
             let saved = try await app.services.api(for: account.id).send(Endpoint(.put, "/me/plan", body: request, as: Me.self))
-            app.accountSaved(saved)
+            // Dropped by the app when the session ended or changed meanwhile (a logout of the onboarding).
+            app.accountSaved(saved, sentIn: generation)
         } catch {
             let explained = Problems.explain(error, fields: [.startingBaseline, .target])
             fieldErrors = explained.fields
