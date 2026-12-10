@@ -79,7 +79,7 @@ public struct PushSetup: Sendable {
     public var registration: any PushRegistration
     public var device: any DeviceIdentity
     public var owner: any PushOwnerStore
-    // The final audit (G3; NOT BUILT YET): how long turning on waits for the system's question, the token and the
+    // The final audit (G3): how long turning on waits for the system's question, the token and the
     // server before it gives up with `settings.push.notOn`; `DeviceNotificationsModel.open()` waits no longer either.
     // The tests give a short one.
     public var timeLimit: Duration = .seconds(30)

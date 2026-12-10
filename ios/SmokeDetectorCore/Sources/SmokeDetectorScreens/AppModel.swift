@@ -99,6 +99,8 @@ public final class AppModel {
         gateRuns += 1
         defer { gateRuns -= 1 }
         await openGate(fromOfflineStart: nil)
+        // A tap that waited for the account (G6) was opened by `loadAccount`, or the start did not lead to an account.
+        heldNotification = nil
     }
 
     public func tryAgain() async {
@@ -118,6 +120,7 @@ public final class AppModel {
             retrying = false
         }
         await openGate(fromOfflineStart: accountId)
+        heldNotification = nil
     }
 
     public func handle(_ event: AppEvent) async {
@@ -166,14 +169,20 @@ public final class AppModel {
         route = .login
     }
 
-    /// Erases what the device keeps of the account's logs (A4). A logbook that cannot be opened or erased does not stop
-    /// what follows; it is reported (`.eraseFailed`), with no file name and no id.
+    /// Erases what the device keeps of the account's logs (A4). A logbook that cannot be opened (or erased) has its
+    /// files deleted all the same, without opening them (`eraseLogbookFiles`, G1). Only when they really stay is it
+    /// reported (`.eraseFailed`), with no file name and no id; it does not stop what follows.
     func eraseLogbook(of userId: String) async {
         do {
             try await services.logbook(for: userId).erase()
+            return
         } catch {
-            storageReporter?.report(.eraseFailed)
+            // Deleted below without opening.
         }
+        if let eraseLogbookFiles, (try? eraseLogbookFiles(userId)) != nil {
+            return
+        }
+        storageReporter?.report(.eraseFailed)
     }
 
     public func planIsMissing() {
@@ -272,7 +281,12 @@ public final class AppModel {
         route = homeOf(me)
         if me.onboardingComplete {
             sendWaitingLogs(of: me.id)
-            renewPush(of: me.id)
+        }
+        renewPush(of: me)
+        if let type = heldNotification {
+            // A tap that waited for the account (G6): its screen, through the guards of `show(_:)`.
+            heldNotification = nil
+            show(PushTarget.route(forType: type))
         }
     }
 
@@ -305,9 +319,16 @@ public final class AppModel {
         }
         switch services.session.status {
         case .signedOut:
+            let leaving = account?.id
             account = nil
             if !Route.forGuests.contains(route) {
                 route = .login
+            }
+            // A session that ended by itself (a refused renewal, G2): the device shows no notifications of it any more.
+            // Nobody can be asked (the token is gone); the logbook stays for the next sign-in. After a logout or a
+            // deletion this finds no registration of the account any more and does nothing.
+            if let leaving {
+                await removePush(of: leaving, tellingTheServer: false)
             }
         case .signedIn:
             // A login of `LoginModel` at a screen of a guest, or a session of another account than the one loaded:
@@ -427,7 +448,8 @@ public final class AppModel {
     /// Where problems of the device's storage are reported (the app's `Logger`); `nil`: nowhere.
     @ObservationIgnored public var storageReporter: (any StorageReporter)? = nil
 
-    // The final audit (NOT BUILT YET; the tests in `FinalAuditTests` say it exactly):
+    // The final audit (built; the tests in `FinalAuditTests` say it exactly; G7 is `DashboardModel`'s, G8
+    // `FriendsModel`'s):
     // - G1: when the account's logbook cannot be opened at a logout or after an account deletion (a file that cannot
     //   be READ), its files are deleted all the same through `eraseLogbookFiles`; `.eraseFailed` is reported only when
     //   that throws too (the files are still there).
@@ -456,43 +478,84 @@ public final class AppModel {
         return loginWord
     }
 
-    /// A tapped notification: the screen of its type (`PushTarget`), through the guards of `show(_:)`.
+    /// A tapped notification: the screen of its type (`PushTarget`), through the guards of `show(_:)`. While the
+    /// account is not known yet (the start, G6) the tap is held and opened once it is loaded (dropped when the start
+    /// leads elsewhere: the login, the offline start). At the offline start it changes nothing.
     public func openNotification(type: String?) {
+        if case .offlineStart = route {
+            return
+        }
+        guard account != nil || (services.session.status == .signedOut && gateRuns == 0 && route != .loading) else {
+            heldNotification = type ?? ""
+            return
+        }
         show(PushTarget.route(forType: type))
     }
 
-    /// Raised by every logout and deletion: a registration of the start still on its way sends nothing after it.
-    @ObservationIgnored private var pushEpoch = 0
-    /// The account whose registration this run of the app has renewed already (once per start).
-    @ObservationIgnored private(set) var pushRenewedFor: String?
+    /// The type of a notification tapped before the account was known (G6); `""` for one without a type.
+    @ObservationIgnored private var heldNotification: String?
 
-    /// At the start of an account with a plan, in the background: its own registration is registered again; one of
-    /// another account or of nobody is ended, without a request and without a question.
-    private func renewPush(of userId: String) {
+    /// Raised by every logout, deletion and session that ended: a registration still on its way (the start's, the
+    /// settings' turning on) changes nothing after it.
+    @ObservationIgnored private(set) var pushEpoch = 0
+    /// This run's registration of the device (once per start): the account, the `pushEpoch` it belongs to, and whether
+    /// it succeeded (the token AND the server), still on its way or answered.
+    @ObservationIgnored private var renewal: (userId: String, epoch: Int, outcome: Task<Bool, Never>)?
+
+    /// At the start of an account, in the background (LEG-03, G4): a registration of another account or of nobody is
+    /// ended, without a request and without a question (also for an account without a plan); the account's own one is
+    /// ended and the device removed from the server when the permission was taken back in the system's settings, and
+    /// registered again when the account has a plan and the permission is given.
+    private func renewPush(of me: Me) {
         guard let push else {
             return
         }
+        let userId = me.id
         let epoch = pushEpoch
-        let api = services.api(for: userId)
         Task { @MainActor [weak self] in
-            let owner = push.owner.owner()
-            if owner == userId {
-                guard await push.permission.current() == .allowed, self?.pushRenewedFor != userId else {
+            if push.owner.owner() == userId {
+                let permission = await push.permission.current()
+                guard let self, self.pushEpoch == epoch else {
                     return
                 }
-                self?.pushRenewedFor = userId
-                guard let token = try? await push.registration.register(), let self, self.pushEpoch == epoch else {
-                    // Overtaken by a logout (or no token): nothing is sent after it.
-                    return
+                if permission == .denied {
+                    await self.removePush(of: userId, tellingTheServer: true)
+                } else if permission == .allowed, me.onboardingComplete {
+                    _ = self.registration(of: userId)
                 }
-                let registration = DeviceRegistration(deviceId: push.device.deviceId(), token: token)
-                _ = try? await api.send(Endpoint(.post, "/devices", body: registration, as: NoContent.self))
             } else if await push.registration.isRegistered() {
+                guard self?.pushEpoch == epoch, push.owner.owner() != userId else {
+                    return
+                }
                 // Nobody inherits a registration (LEG-03).
                 await push.registration.unregister()
                 push.owner.setOwner(nil)
             }
         }
+    }
+
+    /// This run's registration of the account (the token, then `POST /devices`), started once and shared by the start
+    /// and the settings; its outcome is `true` only when both succeeded within the same `pushEpoch`.
+    func registration(of userId: String) -> Task<Bool, Never> {
+        if let renewal, renewal.userId == userId, renewal.epoch == pushEpoch {
+            return renewal.outcome
+        }
+        let epoch = pushEpoch
+        let api = services.api(for: userId)
+        let push = push
+        let outcome = Task { @MainActor [weak self] () -> Bool in
+            guard let push, let token = try? await push.registration.register(), self?.pushEpoch == epoch else {
+                // No token, or overtaken by a logout: nothing is sent after it.
+                return false
+            }
+            let body = DeviceRegistration(deviceId: push.device.deviceId(), token: token)
+            guard (try? await api.send(Endpoint(.post, "/devices", body: body, as: NoContent.self))) != nil else {
+                return false
+            }
+            return self?.pushEpoch == epoch
+        }
+        renewal = (userId, epoch, outcome)
+        return outcome
     }
 
     /// Ends this device's notifications of the account: the server is told first (`POST /devices/remove`) when
@@ -510,12 +573,30 @@ public final class AppModel {
             _ = try? await services.api(for: userId).send(Endpoint(.post, "/devices/remove", body: reference, as: NoContent.self))
         }
         await push.registration.unregister()
-        pushRenewedFor = nil
+        renewal = nil
     }
 
-    /// The device's registration was renewed for this account by the settings (no second one in this run).
+    /// The device's registration was made for this account by the settings (no second one in this run).
     func notePushRenewed(for userId: String) {
-        pushRenewedFor = userId
+        renewal = (userId, pushEpoch, Task { true })
+    }
+
+    /// `work`'s value, or `nil` when it has not answered within `limit` (G3): the waiting ends then, `work` goes on
+    /// (whatever it finds afterwards must check that it is still wanted).
+    func withinTimeLimit<T: Sendable>(_ limit: Duration, _ work: @escaping @MainActor @Sendable () async -> T) async -> T? {
+        let first = FirstAnswer<T?>()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+            first.waiting(continuation)
+            let clock = Task {
+                try? await Task.sleep(for: limit)
+                first.answer(nil)
+            }
+            Task { @MainActor in
+                let value = await work()
+                clock.cancel()
+                first.answer(value)
+            }
+        }
     }
 
     /// The server answered with the account (a part of the settings saved): it is the app's account from now on, its
@@ -545,5 +626,30 @@ public final class AppModel {
         services.session.end()
         account = nil
         route = .login
+    }
+}
+
+/// Resumes its continuation once, with the first answer (`AppModel.withinTimeLimit`).
+private final class FirstAnswer<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Never>?
+    private var answered = false
+
+    func waiting(_ continuation: CheckedContinuation<T, Never>) {
+        lock.lock()
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    func answer(_ value: T) {
+        lock.lock()
+        guard !answered, let continuation else {
+            lock.unlock()
+            return
+        }
+        answered = true
+        self.continuation = nil
+        lock.unlock()
+        continuation.resume(returning: value)
     }
 }

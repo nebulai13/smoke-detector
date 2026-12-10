@@ -621,6 +621,8 @@ public final class DeviceNotificationsModel {
     /// What went wrong at turning on or off (an alert); empty otherwise.
     public private(set) var message: [Phrase] = []
     public private(set) var isBusy = false
+    /// Counts the attempts of `turnOn()`: one given up on (the time limit) is not the current one any more.
+    @ObservationIgnored private var attempts = 0
 
     init(app: AppModel, accountId: String) {
         self.app = app
@@ -655,16 +657,14 @@ public final class DeviceNotificationsModel {
         if permission == .denied {
             state = .denied
         } else if owner == accountId, permission == .allowed {
-            state = .on
-            // Registered again, once per account and run with what the start did.
-            guard app.pushRenewedFor != accountId else {
-                return
-            }
-            app.notePushRenewed(for: accountId)
-            do {
-                let token = try await push.registration.register()
-                _ = try await api.send(Endpoint(.post, "/devices", body: DeviceRegistration(deviceId: push.device.deviceId(), token: token), as: NoContent.self))
-            } catch {
+            // "On" only when this run's registration (the start's, shared, or one started here) really succeeded (G5);
+            // one that does not answer within the time limit does not hold the page (G3).
+            let outcome = app.registration(of: accountId)
+            let registered = await app.withinTimeLimit(push.timeLimit) { await outcome.value } ?? false
+            if registered {
+                state = .on
+            } else {
+                state = .off
                 notice = Phrase(.settingsDeviceNotRegistered)
             }
         } else {
@@ -685,30 +685,86 @@ public final class DeviceNotificationsModel {
         defer { isBusy = false }
         message = []
         notice = nil
-        // The system's question, on the button only.
-        guard await push.permission.ask() == .allowed else {
+        attempts += 1
+        let attempt = attempts
+        let epoch = app.pushEpoch
+        // Still wanted: no logout, deletion or ended session since (G3), and not given up on (the time limit).
+        let wanted: @MainActor @Sendable () -> Bool = { [weak self] in
+            guard let self else {
+                return false
+            }
+            return self.app.pushEpoch == epoch && self.attempts == attempt
+        }
+        let outcome = await app.withinTimeLimit(push.timeLimit) { [weak self] () -> TurningOn in
+            guard let self else {
+                return .overtaken
+            }
+            return await self.turningOn(push, wanted: wanted)
+        }
+        switch outcome {
+        case .on?:
+            app.notePushRenewed(for: accountId)
+            state = .on
+        case .denied?:
             state = .denied
+        case let .failed(words)?:
+            state = .off
+            message = words
+        case .overtaken?:
+            // The account left meanwhile: nothing more here (a later account's registration is not touched).
             return
+        case nil:
+            // Nothing answered in time: given up. What is still on its way finds it is not wanted any more.
+            attempts += 1
+            guard app.pushEpoch == epoch else {
+                return
+            }
+            if push.owner.owner() == accountId {
+                push.owner.setOwner(nil)
+            }
+            await push.registration.unregister()
+            state = .off
+            message = [Phrase(.settingsPushNotOn)]
+        }
+    }
+
+    /// What one `turnOn()` found (`nil` from the time limit: nothing in time).
+    fileprivate enum TurningOn: Sendable {
+        case on, denied, failed([Phrase]), overtaken
+    }
+
+    /// The question, the token, the owner and the server, each step only while the attempt is still `wanted`; an
+    /// attempt that is not wanted any more changes nothing (not the owner, not the registration of a later account).
+    private func turningOn(_ push: PushSetup, wanted: @MainActor @Sendable () -> Bool) async -> TurningOn {
+        // The system's question, on the button only.
+        let permission = await push.permission.ask()
+        guard wanted() else {
+            return .overtaken
+        }
+        guard permission == .allowed else {
+            return .denied
         }
         let token: String
         do {
             token = try await push.registration.register()
         } catch {
-            state = .off
-            message = [Phrase(.settingsPushNotOn)]
-            return
+            return wanted() ? .failed([Phrase(.settingsPushNotOn)]) : .overtaken
+        }
+        guard wanted() else {
+            return .overtaken
         }
         // Remembered right before the server is asked: a start in that moment must not find a registration of nobody.
         push.owner.setOwner(accountId)
         do {
             _ = try await api.send(Endpoint(.post, "/devices", body: DeviceRegistration(deviceId: push.device.deviceId(), token: token), as: NoContent.self))
-            app.notePushRenewed(for: accountId)
-            state = .on
+            return wanted() ? .on : .overtaken
         } catch {
+            guard wanted() else {
+                return .overtaken
+            }
             push.owner.setOwner(nil)
             await push.registration.unregister()
-            state = .off
-            message = [Phrase(.settingsPushNotOn), Problems.explain(error).message ?? Phrase(.problemUnexpected)]
+            return .failed([Phrase(.settingsPushNotOn), Problems.explain(error).message ?? Phrase(.problemUnexpected)])
         }
     }
 
