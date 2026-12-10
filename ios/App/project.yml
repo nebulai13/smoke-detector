@@ -17,9 +17,13 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+      # The string catalog (English and German): the words of every screen model's `TextKey`.
+      - path: Resources
     dependencies:
       - package: SmokeDetectorCore
         product: SmokeDetectorCore
+      - package: SmokeDetectorCore
+        product: SmokeDetectorScreens
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.example.smokedetector
