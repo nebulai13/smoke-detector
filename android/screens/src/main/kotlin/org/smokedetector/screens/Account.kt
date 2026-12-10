@@ -68,4 +68,13 @@ public data class PlanRequest(
 
 /** The name of a product (`product_…`). */
 public val ProductType.nameKey: StringKey
-    get() = TODO("not built yet")
+    get() = when (this) {
+        ProductType.Cigarette -> StringKey.ProductCigarette
+        ProductType.Rolled -> StringKey.ProductRolled
+        ProductType.Cigar -> StringKey.ProductCigar
+        ProductType.Pipe -> StringKey.ProductPipe
+        ProductType.Shisha -> StringKey.ProductShisha
+        ProductType.Vape -> StringKey.ProductVape
+        ProductType.HeatedTobacco -> StringKey.ProductHeatedTobacco
+        ProductType.Other -> StringKey.ProductOther
+    }
