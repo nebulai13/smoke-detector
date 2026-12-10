@@ -63,7 +63,10 @@ public enum class MainTab(public val route: Route, public val words: StringKey) 
  * device's storage) until the friends screen sends it, once. [code] is `null` for a link whose code cannot be sent
  * ("This invite link is not complete…", [StringKey.FriendsLinkBroken]).
  */
-public data class HeldInvite(val code: String?)
+public data class HeldInvite(val code: String?) {
+    /** Whether a code is held, never the code (NFR-06). */
+    override fun toString(): String = "HeldInvite(code=${code != null})"
+}
 
 /**
  * The badges this version has words for (`BadgeKey` of the contract, in its order: the order a friend's card shows

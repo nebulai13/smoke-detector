@@ -53,7 +53,12 @@ public data class FriendCard(
     val badges: List<Text>,
     val milestones: List<Text>,
     val nudged: Text?,
-)
+) {
+    /** Keys, numbers of entries and flags only (NFR-06): no id and no name. */
+    override fun toString(): String =
+        "FriendCard(avatar=$avatar, level=$level, xp=$xp, checkInStreak=$checkInStreak, underLimitStreak=$underLimitStreak, " +
+            "badgeCount=$badgeCount, badges=${badges.size}, milestones=${milestones.size}, nudged=$nudged)"
+}
 
 /**
  * Somebody of the other lists, of whom the user sees the name and the avatar only.
@@ -61,14 +66,20 @@ public data class FriendCard(
  * @property line [StringKey.FriendsIncoming] ("<name> wants to be your friend.") for a request to the user,
  *   [StringKey.FriendsOutgoing] ("Waiting for <name>.") for the user's own; `null` for a block (the name alone).
  */
-public data class PersonLine(val userId: String, val name: String, val avatar: String, val line: Text?)
+public data class PersonLine(val userId: String, val name: String, val avatar: String, val line: Text?) {
+    /** The avatar's key and the line's key only (NFR-06): no id and no name. */
+    override fun toString(): String = "PersonLine(avatar=$avatar, line=$line)"
+}
 
 /**
  * The user's own invite (FR-FRND-01): [code] to read out or type, [link] the link the server built, which the UI copies
  * ([StringKey.FriendsCopy]; "Copied." [StringKey.FriendsCopied] where the system does not confirm it itself) or hands
  * to the share sheet of the system ([StringKey.FriendsShare]). Nothing of the link is worked out by the app.
  */
-public data class InviteView(val code: String, val link: String)
+public data class InviteView(val code: String, val link: String) {
+    /** Neither the code nor the link (NFR-06). */
+    override fun toString(): String = "InviteView"
+}
 
 /** The change on its way (its button busy, every other action disabled): one at a time for the whole screen. */
 public sealed interface FriendsAction {
@@ -81,19 +92,35 @@ public sealed interface FriendsAction {
     /** A new invite code. */
     public data object Renew : FriendsAction
 
-    public data class Accept(val userId: String) : FriendsAction
+    // Each prints its type name only, never the id (NFR-06).
 
-    public data class Decline(val userId: String) : FriendsAction
+    public data class Accept(val userId: String) : FriendsAction {
+        override fun toString(): String = "Accept"
+    }
 
-    public data class Withdraw(val userId: String) : FriendsAction
+    public data class Decline(val userId: String) : FriendsAction {
+        override fun toString(): String = "Decline"
+    }
 
-    public data class Remove(val userId: String) : FriendsAction
+    public data class Withdraw(val userId: String) : FriendsAction {
+        override fun toString(): String = "Withdraw"
+    }
 
-    public data class Block(val userId: String) : FriendsAction
+    public data class Remove(val userId: String) : FriendsAction {
+        override fun toString(): String = "Remove"
+    }
 
-    public data class Unblock(val userId: String) : FriendsAction
+    public data class Block(val userId: String) : FriendsAction {
+        override fun toString(): String = "Block"
+    }
 
-    public data class Nudge(val userId: String) : FriendsAction
+    public data class Unblock(val userId: String) : FriendsAction {
+        override fun toString(): String = "Unblock"
+    }
+
+    public data class Nudge(val userId: String) : FriendsAction {
+        override fun toString(): String = "Nudge"
+    }
 }
 
 /**
@@ -125,7 +152,11 @@ public data class FriendsQuestion(
     val safe: Text,
     val act: Text,
     val code: String? = null,
-)
+) {
+    /** Keys and flags only (NFR-06): no id and no code. */
+    override fun toString(): String =
+        "FriendsQuestion(kind=$kind, userId=${userId != null}, title=$title, text=$text, safe=$safe, act=$act, code=${code != null})"
+}
 
 /**
  * The friends screen's state. Static words (the title, the headings of the lists, the labels of the field and of the
@@ -188,8 +219,10 @@ public data class FriendsState(
  *
  * **An invite link** ([AppModel.heldInvite]). Once the lists are loaded, and whenever a link arrives while the screen
  * is shown (not only at the next visit), the model takes the invite (once: a second friends screen finds none) and asks
- * first ([FriendsQuestionKind.Invite]); nothing is sent before [confirm]. A link that arrives again while its question is
- * open (the same link delivered twice) opens no second question: one question, one request. [confirm] sends the code as
+ * first ([FriendsQuestionKind.Invite]); nothing is sent before [confirm]. A link that arrives while that question is open
+ * (the same link delivered twice, or a link with another code: any app can fire the app's link) is taken and dropped: it
+ * neither opens a second question nor changes the code asked about, and [confirm] sends the code that was asked about.
+ * One question, one request. [confirm] sends the code as
  * [sendCode] does (the same statuses and refusals); a code that was not sent (no connection, a refusal) is put in
  * [FriendsState.code], to be sent again. [keep] drops it. A broken link says [StringKey.FriendsLinkBroken], asks nothing
  * and sends nothing.
@@ -237,7 +270,10 @@ public class FriendsModel internal constructor(
     //   screen cannot ask (a change on its way, another question open) waits in [waitingInvite].
     private val lock = Any()
     private val job = SupervisorJob(scope.coroutineContext[Job])
-    private val nothingEscapes = CoroutineExceptionHandler { _, _ -> change { message = words(StringKey.ProblemUnexpected) } }
+    private val nothingEscapes = CoroutineExceptionHandler { _, error ->
+        ScreensLog.caught("FriendsModel", error)
+        change { message = words(StringKey.ProblemUnexpected) }
+    }
     private val own = CoroutineScope(scope.coroutineContext + job + nothingEscapes)
     private val api = services.apiFor(me.id)
 
@@ -630,8 +666,9 @@ public class FriendsModel internal constructor(
         val held = takeInvite() ?: return
         synchronized(lock) {
             if (!alive) return
-            // The same link delivered again while its question is open or its request is on its way: one question.
-            if (held.code != null && (held.code == linkInFlight || (question?.kind == FriendsQuestionKind.Invite && question?.code == held.code))) return
+            // A link while the question about an invite is open (the same link again, or another code from outside) is
+            // dropped: the question stays as it was asked. The same link again while its request is on its way, too.
+            if (held.code != null && (held.code == linkInFlight || question?.kind == FriendsQuestionKind.Invite)) return
             if (!canAsk()) {
                 waitingInvite = held
                 return
@@ -651,7 +688,8 @@ public class FriendsModel internal constructor(
             message = words(StringKey.FriendsLinkBroken)
             return
         }
-        if (question?.kind == FriendsQuestionKind.Invite && question?.code == linked) return
+        // The question about an invite that is open stays as it was asked (another link never replaces its code).
+        if (question?.kind == FriendsQuestionKind.Invite) return
         question = FriendsQuestion(
             FriendsQuestionKind.Invite,
             null,
