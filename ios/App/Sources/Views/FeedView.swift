@@ -58,6 +58,17 @@ private struct FeedContent: View {
             }
         }
         .navigationTitle(words(.feedTitle))
+        // What went wrong is announced, not only shown (VoiceOver users would not find it otherwise).
+        .onChange(of: model.message) { _, message in
+            if let message {
+                announce(words(message))
+            }
+        }
+        .onChange(of: model.loadProblem) { _, problem in
+            if !problem.isEmpty {
+                announce(problem.map { words($0) }.joined(separator: " "))
+            }
+        }
         .task {
             guard !opened else {
                 return

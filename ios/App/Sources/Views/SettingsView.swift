@@ -36,11 +36,14 @@ private struct SettingsContent: View {
     let model: SettingsModel
     @Environment(\.words) private var words
     @State private var opened = false
+    /// The plan's number field; its "Done" sits in the keyboard's toolbar, which belongs on the `Form` (a toolbar on a
+    /// `Section` is not shown).
+    @FocusState private var targetFocused: Bool
 
     var body: some View {
         Form {
             ProfileSection(part: model.profile)
-            PlanSection(part: model.plan)
+            PlanSection(part: model.plan, targetFocused: $targetFocused)
             PrivacySection(part: model.privacy)
             NotificationsSection(part: model.notifications)
             DeviceSection(part: model.device)
@@ -48,6 +51,9 @@ private struct SettingsContent: View {
             DeleteSection(part: model.deletion)
         }
         .navigationTitle(words(.settingsTitle))
+        .toolbar {
+            NumberPadDone { targetFocused = false }
+        }
         .task {
             guard !opened else {
                 return
@@ -123,8 +129,9 @@ private struct ProfileSection: View {
 
 private struct PlanSection: View {
     @Bindable var part: PlanSettingsModel
+    /// Owned by `SettingsView`, whose `Form` carries the keyboard's "Done".
+    var targetFocused: FocusState<Bool>.Binding
     @Environment(\.words) private var words
-    @FocusState private var targetFocused: Bool
 
     var body: some View {
         Section(words(.settingsPlanTitle)) {
@@ -144,7 +151,7 @@ private struct PlanSection: View {
             if part.asksTarget {
                 TextField(words(.onboardingTarget), text: $part.target)
                     .keyboardType(.numberPad)
-                    .focused($targetFocused)
+                    .focused(targetFocused)
                 FieldProblem(part.targetProblem)
             }
             Picker(words(.onboardingPace), selection: $part.taperSpeed) {
@@ -158,13 +165,10 @@ private struct PlanSection: View {
                 }
             }
             AsyncButton(words(.settingsPlanSave), busy: part.isBusy) {
-                targetFocused = false
+                targetFocused.wrappedValue = false
                 await part.save()
             }
             PartStatus(status: part.status, message: part.message.map { [$0] } ?? [])
-        }
-        .toolbar {
-            NumberPadDone { targetFocused = false }
         }
     }
 }
@@ -335,18 +339,19 @@ private struct DeleteSection: View {
         Section(words(.settingsDeleteTitle)) {
             Text(words(.settingsDeleteAbout))
                 .font(.footnote)
+            // A plain secure field, no content type: it confirms the password, it does not set one, so the system
+            // must not offer to save it (`.password` beside the account's e-mail can make iOS offer that after the
+            // deletion). `.oneTimeCode` would be wrong too. Device check: no "Save password?" after a deletion.
             SecureField(words(.settingsDeletePassword), text: $part.password)
-                .textContentType(.password)
             Text(words(.settingsDeletePasswordHint))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             FieldProblem(part.passwordProblem)
             Toggle(words(.settingsDeleteConfirm), isOn: $part.confirmed)
             FieldProblem(part.confirmProblem)
-            AsyncButton(words(.settingsDeleteSubmit), busy: part.isBusy) {
+            AsyncButton(words(.settingsDeleteSubmit), busy: part.isBusy, role: .destructive) {
                 await part.delete()
             }
-            .foregroundStyle(.red)
             PartStatus(status: nil, message: part.message.map { [$0] } ?? [])
         }
     }

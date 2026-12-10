@@ -151,6 +151,12 @@ private struct DashboardContent: View {
                 model.stayLoggedIn()
             }
             Button(words(.logoutAnyway), role: .destructive) {
+                // The question is taken here, synchronously (as `FriendsView` does): a second tap, or the alert shown
+                // again before the task runs, finds no question and does nothing. `stayLoggedIn()` only closes it.
+                guard model.logoutQuestion != nil else {
+                    return
+                }
+                model.stayLoggedIn()
                 Task { await model.logOutAnyway() }
             }
         } message: {

@@ -145,17 +145,20 @@ struct FieldProblem: View {
 struct AsyncButton: View {
     let title: String
     let busy: Bool
+    /// `.destructive` for a button that deletes (the system colours it and says so to VoiceOver).
+    let role: ButtonRole?
     let action: @MainActor () async -> Void
     @Environment(\.words) private var words
 
-    init(_ title: String, busy: Bool = false, action: @escaping @MainActor () async -> Void) {
+    init(_ title: String, busy: Bool = false, role: ButtonRole? = nil, action: @escaping @MainActor () async -> Void) {
         self.title = title
         self.busy = busy
+        self.role = role
         self.action = action
     }
 
     var body: some View {
-        Button {
+        Button(role: role) {
             Task { await action() }
         } label: {
             HStack {
