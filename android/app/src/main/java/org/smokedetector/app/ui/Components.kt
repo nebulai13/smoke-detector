@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -87,7 +88,10 @@ fun Paragraph(text: String, muted: Boolean = false) {
     )
 }
 
-/** A text field with its label, an optional hint, and its problem (read by TalkBack as the field's error). */
+/**
+ * A text field with its label, an optional hint, and its problem (read by TalkBack as the field's error). The keyboard's
+ * action key moves to the next field; with [onSubmit] (the last field of a form) it is "Done" and sends the form.
+ */
 @Composable
 fun Field(
     value: String,
@@ -99,6 +103,7 @@ fun Field(
     hint: String? = null,
     password: Boolean = false,
     enabled: Boolean = true,
+    onSubmit: (() -> Unit)? = null,
 ) {
     val problem = error?.let { words(it) }
     OutlinedTextField(
@@ -110,7 +115,12 @@ fun Field(
         enabled = enabled,
         singleLine = true,
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Next, autoCorrectEnabled = false),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            imeAction = if (onSubmit != null) ImeAction.Done else ImeAction.Next,
+            autoCorrectEnabled = false,
+        ),
+        keyboardActions = KeyboardActions(onDone = onSubmit?.let { submit -> { submit() } }),
         modifier = Modifier
             .fillMaxWidth()
             .semantics {

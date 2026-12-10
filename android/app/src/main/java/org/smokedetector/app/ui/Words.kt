@@ -3,25 +3,53 @@ package org.smokedetector.app.ui
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import org.smokedetector.app.R
+import org.smokedetector.screens.DayAndMonth
 import org.smokedetector.screens.PluralKey
 import org.smokedetector.screens.StringKey
 import org.smokedetector.screens.Text
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 // The words of a screen model's Text, in the language the UI speaks (FR-I18N-01). An explicit `when` from each key to
 // its resource, written from the entries of Text.kt; the compiler checks that every key has its case
 // (so that lint and the resource shrinker see every resource as used, and nothing is looked up by its name).
 
-/** The text of [text], its arguments first (an argument may itself be a [Text], e.g. the name of a product). */
+/**
+ * The text of [text], its arguments first: an argument may itself be a [Text] (the name of a product), or a
+ * [DayAndMonth] (a day of the user, written as the web's `dayAndMonth` does).
+ */
 @Composable
 fun words(text: Text): String = when (text) {
     is Text.Str -> {
-        val args = text.args.map { if (it is Text) words(it) else it }.toTypedArray()
+        val args = text.args.map { arg ->
+            when (arg) {
+                is Text -> words(arg)
+                is DayAndMonth -> dayAndMonth(arg)
+                else -> arg
+            }
+        }.toTypedArray()
         stringResource(text.key.res, *args)
     }
     is Text.Plural -> pluralStringResource(text.key.res, text.count, text.count)
+}
+
+/**
+ * A local day of the user (the server's `YYYY-MM-DD`) with the day and the month in the language the UI speaks, without
+ * a year: "30 November" (the British order) and "30. November". The date is read as it is (a calendar day, so in UTC by
+ * construction): the device's clock and zone play no part.
+ */
+@Composable
+fun dayAndMonth(day: DayAndMonth): String {
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.ENGLISH
+    val pattern = if (locale.language == "de") "d. MMMM" else "d MMMM"
+    val date = runCatching { LocalDate.parse(day.date) }.getOrNull() ?: return day.date
+
+    return date.format(DateTimeFormatter.ofPattern(pattern, locale))
 }
 
 @get:StringRes
@@ -132,6 +160,53 @@ val StringKey.res: Int
         StringKey.ForgotNotConfirmed -> R.string.forgot_notConfirmed
         StringKey.ForgotAskAgain -> R.string.forgot_askAgain
         StringKey.ForgotBackToLogin -> R.string.forgot_backToLogin
+        StringKey.DashboardTitle -> R.string.dashboard_title
+        StringKey.DashboardCountTitle -> R.string.dashboard_countTitle
+        StringKey.DashboardCount -> R.string.dashboard_count
+        StringKey.DashboardAtLimit -> R.string.dashboard_atLimit
+        StringKey.DashboardOver -> R.string.dashboard_over
+        StringKey.DashboardSmokeFree -> R.string.dashboard_smokeFree
+        StringKey.DashboardOther -> R.string.dashboard_other
+        StringKey.DashboardCheckIn -> R.string.dashboard_checkIn
+        StringKey.DashboardCheckedIn -> R.string.dashboard_checkedIn
+        StringKey.DashboardDayClosed -> R.string.dashboard_dayClosed
+        StringKey.DashboardCannotCheckIn -> R.string.dashboard_cannotCheckIn
+        StringKey.DashboardCannotKeepLogs -> R.string.dashboard_cannotKeepLogs
+        StringKey.DashboardCelebration -> R.string.dashboard_celebration
+        StringKey.DashboardOpenTitle -> R.string.dashboard_openTitle
+        StringKey.DashboardOpenYesterday -> R.string.dashboard_openYesterday
+        StringKey.DashboardOpenDay -> R.string.dashboard_openDay
+        StringKey.DashboardCheckInYesterday -> R.string.dashboard_checkInYesterday
+        StringKey.DashboardCheckInDay -> R.string.dashboard_checkInDay
+        StringKey.DashboardStreakEndedYesterday -> R.string.dashboard_streakEndedYesterday
+        StringKey.DashboardStreakEndedDay -> R.string.dashboard_streakEndedDay
+        StringKey.DashboardOk -> R.string.dashboard_ok
+        StringKey.DashboardNudgesTitle -> R.string.dashboard_nudgesTitle
+        StringKey.DashboardNudgedBy -> R.string.dashboard_nudgedBy
+        StringKey.EventCheckedIn -> R.string.event_checked_in
+        StringKey.EventSmokeFreeDay -> R.string.event_smoke_free_day
+        StringKey.EventFreezeEarned -> R.string.event_freeze_earned
+        StringKey.EventFreezeUsed -> R.string.event_freeze_used
+        StringKey.EventStreakBroken -> R.string.event_streak_broken
+        StringKey.EventLevelUp -> R.string.event_level_up
+        StringKey.RejectionDayFinalized -> R.string.rejection_day_finalized
+        StringKey.RejectionInFuture -> R.string.rejection_in_future
+        StringKey.RejectionBeforeStart -> R.string.rejection_before_start
+        StringKey.RejectionDayFull -> R.string.rejection_day_full
+        StringKey.RejectionNotYours -> R.string.rejection_not_yours
+        StringKey.RejectionUnknown -> R.string.rejection_unknown
+        StringKey.ProgressTitle -> R.string.progress_title
+        StringKey.ProgressCheckInStreak -> R.string.progress_checkInStreak
+        StringKey.ProgressUnderLimitStreak -> R.string.progress_underLimitStreak
+        StringKey.ProgressFreezes -> R.string.progress_freezes
+        StringKey.ProgressLevel -> R.string.progress_level
+        StringKey.ProgressXp -> R.string.progress_xp
+        StringKey.ProgressToNextLevel -> R.string.progress_toNextLevel
+        StringKey.ProgressToNextLevelValue -> R.string.progress_toNextLevelValue
+        StringKey.ProgressProvisional -> R.string.progress_provisional
+        StringKey.LogoutQuestion -> R.string.logout_question
+        StringKey.LogoutAnyway -> R.string.logout_anyway
+        StringKey.LogoutStay -> R.string.logout_stay
     }
 
 @get:PluralsRes
@@ -139,4 +214,11 @@ val PluralKey.res: Int
     get() = when (this) {
         PluralKey.ProblemRateLimited -> R.plurals.problem_rateLimited
         PluralKey.OfflineLogged -> R.plurals.offline_logged
+        PluralKey.DashboardLeft -> R.plurals.dashboard_left
+        PluralKey.DashboardWaiting -> R.plurals.dashboard_waiting
+        PluralKey.EventUnderLimitDay -> R.plurals.event_under_limit_day
+        PluralKey.EventStreakExtended -> R.plurals.event_streak_extended
+        PluralKey.EventStreakMilestone -> R.plurals.event_streak_milestone
+        PluralKey.ProgressDays -> R.plurals.progress_days
+        PluralKey.LogoutLost -> R.plurals.logout_lost
     }

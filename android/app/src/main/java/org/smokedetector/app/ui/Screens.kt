@@ -66,7 +66,7 @@ fun SmokeDetectorUi(app: SmokeDetectorApp, leave: () -> Unit) {
                     Route.Register -> RegisterScreen(app)
                     Route.ForgotPassword -> ForgotPasswordScreen(app)
                     Route.Onboarding -> OnboardingScreen(app)
-                    Route.Home -> HomeScreen(model)
+                    Route.Home -> HomeScreen(app)
                 }
             }
         }
@@ -124,13 +124,12 @@ private fun CannotStartScreen(route: Route.CannotStart, model: AppModel) {
     }
 }
 
+/** The home screen is the dashboard of the account loaded (slice 2); until the account is known, "Loading…". */
 @Composable
-private fun HomeScreen(model: AppModel) {
-    // The dashboard comes with slice 2; until then the home screen only lets the user out again.
-    Screen(stringResource(R.string.app_name)) {
-        Paragraph(stringResource(R.string.placeholder))
-        MainButton(stringResource(R.string.account_logOut)) { model.logOut() }
-    }
+private fun HomeScreen(app: SmokeDetectorApp) {
+    val me by app.appModel.account.collectAsStateWithLifecycle()
+    if (me?.onboardingComplete != true) return Loading(stringResource(R.string.common_loading))
+    DashboardScreen(app)
 }
 
 @Composable
@@ -145,7 +144,7 @@ private fun LoginScreen(app: SmokeDetectorApp) {
         )
         Field(
             state.password, model::setPassword, stringResource(R.string.common_password), state.passwordError,
-            KeyboardType.Password, ContentType.Password, password = true,
+            KeyboardType.Password, ContentType.Password, password = true, onSubmit = { model.submit() },
         )
         Alert(state.message)
         if (state.offerReset) LinkButton(stringResource(R.string.login_setNewPassword)) { model.forgotPassword() }
@@ -202,6 +201,8 @@ private fun RegisterScreen(app: SmokeDetectorApp) {
                 Field(
                     state.password, model::setPassword, stringResource(R.string.common_password), state.passwordError,
                     KeyboardType.Password, ContentType.NewPassword, hint = stringResource(R.string.common_passwordHint), password = true,
+                    // The last field: "Done" sends the form (consents not ticked yet are then named at each box).
+                    onSubmit = { model.submit() },
                 )
                 Text(stringResource(R.string.register_consentsTitle), style = MaterialTheme.typography.titleMedium)
                 for (consent in ConsentKey.entries) {
@@ -229,7 +230,7 @@ private fun ForgotPasswordScreen(app: SmokeDetectorApp) {
             Paragraph(stringResource(R.string.forgot_intro), muted = true)
             Field(
                 state.email, model::setEmail, stringResource(R.string.common_email), state.emailError,
-                KeyboardType.Email, ContentType.EmailAddress + ContentType.Username,
+                KeyboardType.Email, ContentType.EmailAddress + ContentType.Username, onSubmit = { model.submit() },
             )
             Alert(state.message)
             MainButton(stringResource(R.string.forgot_submit), busy = state.busy) { model.submit() }
@@ -263,6 +264,7 @@ private fun OnboardingScreen(app: SmokeDetectorApp) {
         Field(
             state.baseline, model::setBaseline, stringResource(R.string.onboarding_baseline), state.baselineError,
             KeyboardType.Number, null, hint = stringResource(R.string.onboarding_baselineHint), enabled = !state.busy,
+            onSubmit = if (state.showsTarget) null else ({ model.submit() }),
         )
         Choices(
             stringResource(R.string.onboarding_goal), GoalMode.entries, state.goal,
@@ -273,6 +275,7 @@ private fun OnboardingScreen(app: SmokeDetectorApp) {
             Field(
                 state.target, model::setTarget, stringResource(R.string.onboarding_target), state.targetError,
                 KeyboardType.Number, null, hint = stringResource(R.string.onboarding_targetHint), enabled = !state.busy,
+                onSubmit = { model.submit() },
             )
         }
         Choices(

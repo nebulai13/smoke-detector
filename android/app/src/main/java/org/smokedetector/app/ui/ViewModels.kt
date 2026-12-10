@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
 import org.smokedetector.app.SmokeDetectorApp
+import org.smokedetector.screens.DashboardModel
 import org.smokedetector.screens.ForgotPasswordModel
 import org.smokedetector.screens.Language
 import org.smokedetector.screens.LoginModel
@@ -30,6 +31,19 @@ class ForgotPasswordViewModel(app: SmokeDetectorApp) : ViewModel() {
 
 class OnboardingViewModel(app: SmokeDetectorApp, me: Me) : ViewModel() {
     val model = OnboardingModel(app.services, me, app.appModel, viewModelScope)
+}
+
+/**
+ * The dashboard of the account loaded ([org.smokedetector.screens.Route.Home]): made by the app model on
+ * `viewModelScope`, started once, and closed when the screen goes (nothing is sent or asked after that). It runs the
+ * core's auto sync itself, on the process's triggers.
+ */
+class DashboardViewModel(app: SmokeDetectorApp) : ViewModel() {
+    val model: DashboardModel = app.appModel.dashboard(viewModelScope, app.triggers, app.lastProduct).also { it.start() }
+
+    override fun onCleared() {
+        model.close()
+    }
 }
 
 /**
