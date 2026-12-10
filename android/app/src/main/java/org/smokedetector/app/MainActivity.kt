@@ -16,9 +16,16 @@ import org.smokedetector.app.ui.SmokeDetectorUi
  * The invite link is `smokedetector://invite#<code>` (the intent filter in the manifest; the activity is `singleTask`,
  * so a link tapped in another app while this one runs arrives here through [onNewIntent] instead of starting a second
  * copy of the activity). It is handed over exactly once per intent: at a cold start only when the activity is new
- * (`savedInstanceState == null`, so not again after a rotation or when the process is restored) and not launched from
- * the recents screen (which delivers the old intent again); in [onNewIntent] each time; and the intent is marked as
- * taken, so nothing reads it twice. The link is never logged.
+ * (`savedInstanceState == null`, so not again after a rotation or when the process is restored); in [onNewIntent] each
+ * time; never for an intent launched from the recents screen (`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`, which delivers the
+ * old intent again), in either place; and the intent is marked as taken, so nothing reads it twice. The link is never
+ * logged.
+ *
+ * **An intent from outside is not trusted to unparcel.** The activity is exported: any app can start it with extras the
+ * app cannot read (a class it does not have, a damaged parcel), and reading any extra then throws
+ * (`BadParcelableException` or another `RuntimeException` from unparcelling). Every read of the intent's link, extras
+ * and marks happens inside a try: when it throws, there is no link and no push type, nothing is handed over, and the app
+ * starts as usual. Only the reading is guarded: what the app model does with a link or a type is not swallowed.
  *
  * NOTE: an App Link (`https://<web host>/invite#<code>`, `autoVerify`) would open the app from an ordinary web link too,
  * but Android verifies it only against `/.well-known/assetlinks.json` on that host, with the app's signing certificate.
@@ -48,19 +55,14 @@ class MainActivity : ComponentActivity() {
             app.pushPermission.answered(granted)
         }
         app.pushPermission.attach(this, permission)
-        val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        if (savedInstanceState == null && !fromRecents) {
-            handOverInvite(intent)
-            handOverPush(intent)
-        }
+        if (savedInstanceState == null) handOver(intent)
         setContent { SmokeDetectorUi(app, leave = ::finish) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handOverInvite(intent)
-        handOverPush(intent)
+        handOver(intent)
     }
 
     override fun onDestroy() {
@@ -68,21 +70,48 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** The type of a tapped notification not handed over yet goes to the app model, and the intent is marked as taken. */
-    private fun handOverPush(intent: Intent?) {
-        if (intent == null || !intent.hasExtra(PUSH_TYPE) || intent.getBooleanExtra(PUSH_TAKEN, false)) return
-        val type = intent.getStringExtra(PUSH_TYPE)
-        intent.putExtra(PUSH_TAKEN, true)
-        (application as SmokeDetectorApp).appModel.openFromPush(type)
+    /**
+     * Hands the invite link and the push type of [intent] to the app model, each once, unless the intent was launched
+     * from the recents screen. What is read comes first, guarded; the app model is called after, unguarded.
+     */
+    private fun handOver(intent: Intent?) {
+        if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val link = takeInvite(intent)
+        val push = takePush(intent)
+        val app = application as SmokeDetectorApp
+        if (link != null) app.appModel.inviteLinkOpened(link)
+        if (push != null) app.appModel.openFromPush(push.type)
     }
 
-    /** An invite link not handed over yet goes to the app model, and the intent is marked as taken. */
-    private fun handOverInvite(intent: Intent?) {
-        if (intent == null || intent.action != Intent.ACTION_VIEW || intent.getBooleanExtra(TAKEN, false)) return
-        val link = intent.data ?: return
-        if (link.scheme != INVITE_SCHEME || link.host != INVITE_HOST) return
+    /** The type of a tapped notification not taken yet (the type itself may be absent: `null`), marking it as taken. */
+    private fun takePush(intent: Intent): Push? = unparcelled {
+        if (!intent.hasExtra(PUSH_TYPE) || intent.getBooleanExtra(PUSH_TAKEN, false)) return@unparcelled null
+        val type = intent.getStringExtra(PUSH_TYPE)
+        intent.putExtra(PUSH_TAKEN, true)
+        Push(type)
+    }
+
+    /** An invite link not taken yet, marking it as taken. */
+    private fun takeInvite(intent: Intent): String? = unparcelled {
+        if (intent.action != Intent.ACTION_VIEW || intent.getBooleanExtra(TAKEN, false)) return@unparcelled null
+        val link = intent.data ?: return@unparcelled null
+        if (link.scheme != INVITE_SCHEME || link.host != INVITE_HOST) return@unparcelled null
         intent.putExtra(TAKEN, true)
-        (application as SmokeDetectorApp).appModel.inviteLinkOpened(link.toString())
+        link.toString()
+    }
+
+    /** The push type of an intent (the extra may be there without a value). */
+    private class Push(val type: String?)
+
+    /**
+     * [read] of an intent from outside: an extra that cannot be unparcelled (`BadParcelableException`, or any other
+     * `RuntimeException` of the bundle) means nothing was there. Nothing of the intent or the exception is logged.
+     */
+    private inline fun <T> unparcelled(read: () -> T?): T? = try {
+        read()
+    } catch (_: RuntimeException) {
+        // BadParcelableException is a RuntimeException too.
+        null
     }
 
     companion object {
