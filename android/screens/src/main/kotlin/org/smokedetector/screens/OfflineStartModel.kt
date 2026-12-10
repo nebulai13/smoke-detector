@@ -1,7 +1,16 @@
 package org.smokedetector.screens
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.smokedetector.core.logging.LogInput
+import org.smokedetector.core.logging.Logbook
 import org.smokedetector.core.logging.ProductType
 
 /**
@@ -34,13 +43,54 @@ public data class OfflineStartState(
  * back the last log of this visit (`Logbook.remove`), never one from before. One change of the logbook at a time.
  * "Try again" is [AppModel.tryAgain]. The words are in the device's language.
  */
-public class OfflineStartModel internal constructor() {
-    public val state: StateFlow<OfflineStartState>
-        get() = TODO("not built yet")
+public class OfflineStartModel internal constructor(
+    private val scope: CoroutineScope,
+    private val logbook: suspend () -> Logbook,
+) {
+    private val _state = MutableStateFlow(OfflineStartState())
 
-    public fun chooseProduct(product: ProductType): Unit = TODO("not built yet")
+    // The ids of the logs of this visit, newest last: what "Undo" may take back. Changed only while [changing] is held.
+    private val ofThisVisit = ArrayList<String>()
+    private val changing = Mutex()
 
-    public fun log(): Job = TODO("not built yet")
+    public val state: StateFlow<OfflineStartState> = _state.asStateFlow()
 
-    public fun undo(): Job = TODO("not built yet")
+    public fun chooseProduct(product: ProductType) {
+        _state.update { it.copy(product = product) }
+    }
+
+    public fun log(): Job = scope.launch {
+        changing.withLock {
+            val product = _state.value.product
+            val made = request({ failed() }) { logbook().log(LogInput(product)) } ?: return@withLock
+            ofThisVisit += made.id
+            counted()
+        }
+    }
+
+    public fun undo(): Job = scope.launch {
+        changing.withLock {
+            // Never a log from before this visit.
+            val last = ofThisVisit.lastOrNull() ?: return@withLock
+            request({ failed() }) { logbook().remove(last) } ?: return@withLock
+            ofThisVisit.removeAt(ofThisVisit.lastIndex)
+            counted()
+        }
+    }
+
+    private fun counted() {
+        val logged = ofThisVisit.size
+        _state.update {
+            it.copy(
+                logged = logged,
+                status = if (logged == 0) null else Text.Plural(PluralKey.OfflineLogged, logged),
+                canUndo = logged > 0,
+                message = null,
+            )
+        }
+    }
+
+    private fun failed() {
+        _state.update { it.copy(message = words(StringKey.ProblemUnexpected)) }
+    }
 }
