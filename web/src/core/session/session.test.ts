@@ -524,4 +524,111 @@ describe('session', () => {
       expect(refreshes).toBe(1);
     });
   });
+  describe('a refresh whose answer is lost (the contract gives a replaced token ten seconds)', () => {
+    // Found by an audit of the iOS port on 2026-12-10, and true here as well: the server has replaced the refresh
+    // token when its answer is lost on the way. Asked again within ten seconds, it gives the same new token; asked
+    // later with the old one, it ends the whole login. So a refresh without an answer is asked again at once.
+
+    it('NFR-05: a refresh that gets no answer is asked again at once, and the answer of the second try counts', async () => {
+      let asked = 0;
+      server.use(
+        http.post(`${BASE}/auth/refresh`, () => {
+          asked += 1;
+
+          return asked === 1 ? HttpResponse.error() : HttpResponse.json({ ...SESSION, accessToken: 'access-2' });
+        }),
+      );
+      const session = createSession({ baseUrl: BASE });
+
+      await expect(session.restore()).resolves.toBe('signedIn');
+
+      expect(asked).toBe(2);
+      expect(session.accessToken()).toBe('access-2');
+    });
+
+    it('NFR-05: it is asked three times at most, then the missing connection is what the caller hears', async () => {
+      let asked = 0;
+      server.use(
+        http.post(`${BASE}/auth/refresh`, () => {
+          asked += 1;
+
+          return HttpResponse.error();
+        }),
+      );
+      const session = createSession({ baseUrl: BASE });
+
+      await expect(session.refresh()).rejects.toBeInstanceOf(NetworkError);
+
+      expect(asked).toBe(3);
+      expect(session.status()).toBe('unknown');
+    });
+
+    it('NFR-05: a refusal is an answer: it is not asked again', async () => {
+      let asked = 0;
+      server.use(
+        http.post(`${BASE}/auth/refresh`, () => {
+          asked += 1;
+
+          return problem(401, 'unauthorized');
+        }),
+      );
+      const session = createSession({ baseUrl: BASE });
+
+      await expect(session.refresh()).resolves.toBe(false);
+
+      expect(asked).toBe(1);
+    });
+
+    it('NFR-05: a failure of the server is an answer too: nothing was replaced, and nothing is asked again', async () => {
+      let asked = 0;
+      server.use(
+        http.post(`${BASE}/auth/refresh`, () => {
+          asked += 1;
+
+          return problem(503, 'service_unavailable');
+        }),
+      );
+      const session = createSession({ baseUrl: BASE });
+
+      await expect(session.refresh()).rejects.toBeInstanceOf(ApiProblem);
+
+      expect(asked).toBe(1);
+    });
+
+    it('NFR-05: the tries of one refresh end before the ten seconds do: a try that waits too long is given up', async () => {
+      // Each try has a short time limit of its own, so that three of them fit: here 20 ms instead of seconds.
+      let asked = 0;
+      server.use(
+        http.post(`${BASE}/auth/refresh`, async () => {
+          asked += 1;
+          if (asked < 3) {
+            await new Promise((resolve) => setTimeout(resolve, 200));
+          }
+
+          return HttpResponse.json(SESSION);
+        }),
+      );
+      const session = createSession({ baseUrl: BASE, refreshTimeoutMs: 20 });
+
+      await expect(session.refresh()).resolves.toBe(true);
+
+      expect(asked).toBe(3);
+    });
+
+    it('NFR-05: callers that ask at the same moment still share one refresh, with its tries', async () => {
+      let asked = 0;
+      server.use(
+        http.post(`${BASE}/auth/refresh`, () => {
+          asked += 1;
+
+          return asked === 1 ? HttpResponse.error() : HttpResponse.json(SESSION);
+        }),
+      );
+      const session = createSession({ baseUrl: BASE });
+
+      await expect(Promise.all([session.refresh(), session.refresh(), session.refresh()])).resolves.toEqual([true, true, true]);
+
+      expect(asked).toBe(2);
+    });
+  });
 });

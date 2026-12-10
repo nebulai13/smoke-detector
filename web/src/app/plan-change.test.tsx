@@ -152,26 +152,108 @@ describe('changing the plan in the settings', () => {
     expect(within(region).queryByText('Plan saved. Nothing you reached is reset.')).not.toBeInTheDocument();
   });
 
-  it('FR-PLAN-01: the dashboard shows the new limit after a change, without loading the page again', async () => {
+  it('FR-PLAN-01: a baseline that fell below the target that is kept does not stop a change of the pace', async () => {
+    // Asked for by an audit on 2026-12-10. The weekly update took the baseline to 3.2, below the target of 4 from
+    // before. The server judges a target only when the goal or the target changes: so does the screen.
+    const me = member({ plan: plan({ target: 4, baseline: 3.2, dailyLimit: 4 }) });
+    const { app, region } = await open(me);
+    const sent = givenThePlanIsSaved(me);
+
+    await app.user.click(within(region).getByRole('radio', { name: 'Gentle' }));
+    await app.user.click(within(region).getByRole('button', { name: 'Save the plan' }));
+
+    await within(region).findByText('Plan saved. Nothing you reached is reset.');
+    expect(sent.bodies).toEqual([{ goalMode: 'reduce', target: 4, taperSpeed: 'gentle', defaultProduct: 'cigarette' }]);
+  });
+
+  it('FR-PLAN-01: the same target typed another way is still the same target', async () => {
+    const me = member({ plan: plan({ target: 4, baseline: 3.2, dailyLimit: 4 }) });
+    const { app, region } = await open(me);
+    const sent = givenThePlanIsSaved(me);
+
+    await app.user.clear(within(region).getByLabelText('How many a day do you want to get to?'));
+    await app.user.type(within(region).getByLabelText('How many a day do you want to get to?'), ' 04 ');
+    await app.user.click(within(region).getByRole('radio', { name: 'Gentle' }));
+    await app.user.click(within(region).getByRole('button', { name: 'Save the plan' }));
+
+    await within(region).findByText('Plan saved. Nothing you reached is reset.');
+    expect(sent.bodies).toEqual([{ goalMode: 'reduce', target: 4, taperSpeed: 'gentle', defaultProduct: 'cigarette' }]);
+  });
+
+  it('FR-PLAN-03: back from quitting to smoking less asks for a number below the baseline', async () => {
+    const me = member({ plan: plan({ goalMode: 'quit', target: 0 }) });
+    const { app, region } = await open(me);
+    const sent = givenThePlanIsSaved(me);
+
+    await app.user.click(within(region).getByRole('radio', { name: 'Smoke less' }));
+    await app.user.click(within(region).getByRole('button', { name: 'Save the plan' }));
+    expect(sent.bodies).toEqual([]);
+
+    await app.user.type(within(region).getByLabelText('How many a day do you want to get to?'), '5');
+    await app.user.click(within(region).getByRole('button', { name: 'Save the plan' }));
+
+    await within(region).findByText('Plan saved. Nothing you reached is reset.');
+    expect(sent.bodies).toEqual([{ goalMode: 'reduce', target: 5, taperSpeed: 'normal', defaultProduct: 'cigarette' }]);
+  });
+
+  it('FR-PLAN-01: saving with nothing changed sends nothing and says so', async () => {
     const { app, region, me } = await open();
-    givenThePlanIsSaved(me, () => ({ dailyLimit: 3 }));
+    const sent = givenThePlanIsSaved(me);
+
+    await app.user.click(within(region).getByRole('button', { name: 'Save the plan' }));
+
+    expect(await within(region).findByText('Nothing was changed.')).toBeInTheDocument();
+    expect(sent.bodies).toEqual([]);
+  });
+
+  it('FR-PLAN-01: a change that counts from a later day says from which day', async () => {
+    const { app, region, me } = await open();
+    givenThePlanIsSaved(me, () => ({ pendingFrom: '2026-12-03' }));
+
     await app.user.click(within(region).getByRole('radio', { name: 'Fast' }));
     await app.user.click(within(region).getByRole('button', { name: 'Save the plan' }));
+
     await within(region).findByText('Plan saved. Nothing you reached is reset.');
-    let asked = 0;
-    server.use(
-      http.get(`${BASE}/me/dashboard`, () => {
-        asked += 1;
+    expect(region).toHaveTextContent('Your change counts from 3 December 2026. Until then your limit follows the plan as it was.');
+  });
 
-        return undefined;
-      }),
-    );
+  it('FR-PLAN-01: the saved plan is the account’s plan everywhere in the app, not only in this part', async () => {
+    const { app, region, me } = await open();
+    givenThePlanIsSaved(me);
+    await app.user.click(within(region).getByRole('radio', { name: 'Fast' }));
+    await app.user.selectOptions(within(region).getByLabelText('What do you smoke mostly?'), 'vape');
+    await app.user.click(within(region).getByRole('button', { name: 'Save the plan' }));
+    await within(region).findByText('Plan saved. Nothing you reached is reset.');
 
+    // Away and back: the part is built again from the account the app holds (no request for the account is made).
     await app.user.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Today' }));
-
-    // The limit of today is the server's: the dashboard asks for it again and does not show the one from before.
     await screen.findByRole('region', { name: 'Today’s count' });
-    expect(asked).toBeGreaterThan(0);
+    await app.back();
+    const again = await screen.findByRole('region', { name: 'Your plan' });
+
+    expect(within(again).getByRole('radio', { name: 'Fast' })).toBeChecked();
+    expect(within(again).getByLabelText('What do you smoke mostly?')).toHaveValue('vape');
+  });
+
+  it('FR-PLAN-01: a plan that changed elsewhere meanwhile is what the form shows, not what it showed before', async () => {
+    // An audit of 2026-12-10: the form kept its first values, and saving it would have undone the other change
+    // without a word.
+    const me = member({ plan: plan() });
+    const { app, region } = await open(me);
+    const sent = givenThePlanIsSaved(me);
+    // The profile is saved in the same screen, and the server answers with a plan that another device changed.
+    const changed = { ...me, plan: { ...me.plan, taperSpeed: 'gentle' as const, target: 2 } };
+    server.use(http.patch(`${BASE}/me`, () => HttpResponse.json(changed)));
+    const profile = await screen.findByRole('region', { name: 'Profile' });
+    await app.user.clear(within(profile).getByRole('textbox', { name: 'Display name' }));
+    await app.user.type(within(profile).getByRole('textbox', { name: 'Display name' }), 'Kim B.');
+    await app.user.click(within(profile).getByRole('button', { name: /save/i }));
+
+    await waitFor(() => {
+      expect(within(region).getByRole('radio', { name: 'Gentle' })).toBeChecked();
+    });
+    expect(within(region).getByLabelText('How many a day do you want to get to?')).toHaveValue('2');
+    expect(sent.bodies).toEqual([]);
   });
 
   it('FR-ACC-09: in German', async () => {
