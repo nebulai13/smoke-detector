@@ -127,3 +127,59 @@ internal val contractJson: Json = Json { ignoreUnknownKeys = true }
 internal fun wholeNumber(text: String): Long? = text.trim()
     .takeIf { it.isNotEmpty() && it.all { char -> char in '0'..'9' } }
     ?.let { it.toLongOrNull() ?: Long.MAX_VALUE }
+
+// --- slice 3: the words of the friends, duels and leagues screens (the web's `explainFriends`, `explainNudge`,
+// `explainDuels`, `explainLeagues`, `isStaleFriends`, `isStaleDuels`) ---
+
+/** A failure of a request of the friends screen: its own problem types, [explain] for everything else. */
+internal fun explainFriends(error: Throwable, name: String = ""): Text {
+    if (error is ApiProblem) {
+        when (error.type) {
+            "invite_not_found" -> return words(StringKey.FriendsProblemInviteNotFound)
+            "own_invite" -> return words(StringKey.FriendsProblemOwnInvite)
+            "already_friends" -> return words(StringKey.FriendsProblemAlreadyFriends)
+            "friend_limit_reached" -> return words(StringKey.FriendsProblemLimit)
+            "friend_not_found" -> return words(StringKey.FriendsProblemFriendGone, name)
+            "friend_request_not_found" -> return words(StringKey.FriendsProblemRequestGone)
+            "block_not_found" -> return words(StringKey.FriendsProblemBlockGone, name)
+        }
+    }
+
+    return explain(error).message ?: words(StringKey.ProblemUnexpected)
+}
+
+/** The lists of the friends screen are out of date: somebody else changed them. */
+internal fun isStaleFriends(error: Throwable): Boolean =
+    error is ApiProblem && error.type in setOf("friend_not_found", "friend_request_not_found", "block_not_found")
+
+/** A nudge that was not taken: a 429 is the daily limit of reactions and nudges (FR-SOC-04), not a wait in minutes. */
+internal fun explainNudge(error: Throwable, name: String): Text =
+    if (error is ApiProblem && error.status == 429) words(StringKey.SocialLimit) else explainFriends(error, name)
+
+/** A failure of a request of the duels screen: its own problem types, [explain] for everything else. */
+internal fun explainDuels(error: Throwable): Text {
+    if (error is ApiProblem) {
+        when (error.type) {
+            "duel_exists" -> return words(StringKey.DuelsProblemExists)
+            "duel_limit_reached" -> return words(StringKey.DuelsProblemLimit)
+            "friend_not_found" -> return words(StringKey.DuelsProblemNotFriends)
+            "duel_not_open" -> return words(StringKey.DuelsProblemNotOpen)
+            "duel_not_found" -> return words(StringKey.DuelsProblemNotFound)
+            "plan_required" -> return words(StringKey.DuelsProblemPlanRequired)
+        }
+    }
+
+    return explain(error).message ?: words(StringKey.ProblemUnexpected)
+}
+
+/** The lists of the duels screen are out of date. */
+internal fun isStaleDuels(error: Throwable): Boolean =
+    error is ApiProblem && error.type in setOf("duel_exists", "duel_limit_reached", "friend_not_found", "duel_not_open", "duel_not_found")
+
+/** A league that could not be loaded: `plan_required` in words of its own (`league_not_found` is no failure). */
+internal fun explainLeagues(error: Throwable): Text =
+    if (error is ApiProblem && error.type == "plan_required") {
+        words(StringKey.LeaguesProblemPlanRequired)
+    } else {
+        explain(error).message ?: words(StringKey.ProblemUnexpected)
+    }
