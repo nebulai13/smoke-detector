@@ -1,8 +1,7 @@
 package org.smokedetector.core.api
 
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.smokedetector.core.session.LogInRequest
@@ -11,13 +10,16 @@ import org.smokedetector.core.testing.FakeServer
 import org.smokedetector.core.testing.MemoryDeviceFlags
 import org.smokedetector.core.testing.MemoryTokenStore
 import org.smokedetector.core.testing.failure
+import org.smokedetector.core.testing.html
 import org.smokedetector.core.testing.json
 import org.smokedetector.core.testing.realTime
 import org.smokedetector.core.testing.sessionAnswer
 
 // The data export (FR-ACC-07, GDPR Art. 20) is the one answer of the contract that can be large: a user's logs of years.
 // The core reads at most MAX_ANSWER_BYTES (1 MiB) of any answer; `GET /me/export` alone may be read up to
-// MAX_EXPORT_BYTES (16 MiB). Written by the builder of the core (not ported from the web: the browser has no such limit).
+// MAX_EXPORT_BYTES (16 MiB), through `Api.downloadExport()`, which hands on the very bytes the server sent. Written by the
+// builder of the core (not ported from the web: the browser has no such limit); adapted to the raw call after the final
+// audit of slice 4 (J5).
 
 class ExportSizeTest {
     private val server = FakeServer()
@@ -37,14 +39,24 @@ class ExportSizeTest {
     private fun bigJson(bytes: Int): String = "{\"padding\":\"" + "a".repeat(bytes) + "\"}"
 
     @Test
-    fun `FR-ACC-07 a data export of 3 MiB is read whole`() = realTime {
-        val size = 3 * (1 shl 20)
-        server.on("GET", "/me/export") { json(bigJson(size)) }
+    fun `FR-ACC-07 a data export of 3 MiB is read whole, as the very bytes the server sent`() = realTime {
+        val body = bigJson(3 * (1 shl 20))
+        server.on("GET", "/me/export") { json(body) }
         val api = signedInApi()
 
-        val export = api.get("/me/export")
+        val export = api.downloadExport()
 
-        assertEquals(size, export!!.jsonObject["padding"]!!.jsonPrimitive.content.length)
+        assertArrayEquals(body.toByteArray(Charsets.UTF_8), export)
+    }
+
+    @Test
+    fun `FR-ACC-07 an export that is no JSON object is refused`() = realTime {
+        server.on("GET", "/me/export") { html("<html>Log in to the Wi-Fi</html>", 200) }
+        val api = signedInApi()
+
+        val failure = failure<ApiProblem> { api.downloadExport() }
+
+        assertEquals("unexpected_response", failure.type)
     }
 
     @Test
@@ -62,7 +74,7 @@ class ExportSizeTest {
         server.on("GET", "/me/export") { json(bigJson((MAX_EXPORT_BYTES + 16).toInt())) }
         val api = signedInApi()
 
-        val failure = failure<ApiProblem> { api.get("/me/export") }
+        val failure = failure<ApiProblem> { api.downloadExport() }
 
         assertEquals("unexpected_response", failure.type)
     }

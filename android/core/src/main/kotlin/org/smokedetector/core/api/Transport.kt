@@ -40,9 +40,15 @@ import kotlin.coroutines.resumeWithException
 // The one way the core talks HTTP (the web core's `send` in errors.ts): used by the API and by the session alike, so
 // that both follow the same rules about redirects, cookies, caching, retries and time limits.
 
-/** An answer as the core uses it: the status, the headers and the whole body as text (read inside the time limit). */
-internal class Answer(val status: Int, val headers: Headers, val body: String) {
+/**
+ * An answer as the core uses it: the status, the headers and the whole body as the bytes the server sent (read inside
+ * the time limit). [body] is the text of the bytes in the answer's charset, made when it is first asked for: the data
+ * export is handed on as its bytes and never decoded.
+ */
+internal class Answer(val status: Int, val headers: Headers, val bytes: ByteArray, private val charset: java.nio.charset.Charset = Charsets.UTF_8) {
     val isSuccess: Boolean get() = status in 200..299
+
+    val body: String by lazy { String(bytes, charset) }
 }
 
 /**
@@ -202,7 +208,10 @@ private suspend fun await(call: Call, maxBytes: Long): Answer = suspendCancellab
                 // The body is read here, on OkHttp's thread and inside the call's time limit: an answer that stops
                 // half-way is no answer.
                 val answer = try {
-                    response.use { Answer(it.code, it.headers, readLimited(it, maxBytes) ?: return@use null) }
+                    response.use {
+                        val bytes = readLimited(it, maxBytes) ?: return@use null
+                        Answer(it.code, it.headers, bytes, it.body?.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8)
+                    }
                 } catch (e: IOException) {
                     continuation.resumeWithException(networkError(e))
                     return
@@ -218,15 +227,14 @@ private suspend fun await(call: Call, maxBytes: Long): Answer = suspendCancellab
     )
 }
 
-/** The body as text, `null` when it is larger than [maxBytes] (then at most that much plus one byte was read). */
-private fun readLimited(response: Response, maxBytes: Long): String? {
-    val body = response.body ?: return ""
+/** The body's bytes, `null` when it is larger than [maxBytes] (then at most that much plus one byte was read). */
+private fun readLimited(response: Response, maxBytes: Long): ByteArray? {
+    val body = response.body ?: return ByteArray(0)
     if (body.contentLength() > maxBytes) return null
     val source = body.source()
     if (source.request(maxBytes + 1)) return null
-    val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
 
-    return source.buffer.readString(charset)
+    return source.buffer.readByteArray()
 }
 
 /**
