@@ -2,8 +2,14 @@ package org.smokedetector.screens
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import org.smokedetector.core.Services
+import org.smokedetector.core.api.ApiProblem
+import java.util.concurrent.atomic.AtomicBoolean
 import org.smokedetector.core.logging.ProductType
 
 /**
@@ -29,7 +35,7 @@ public data class OnboardingState(
 ) {
     /** Whether the target field is shown: quitting has no number to choose. */
     val showsTarget: Boolean
-        get() = TODO("not built yet")
+        get() = goal == GoalMode.Reduce
 }
 
 /**
@@ -50,21 +56,97 @@ public class OnboardingModel(
     private val area: SignedInArea,
     private val scope: CoroutineScope,
 ) {
-    public val state: StateFlow<OnboardingState>
-        get() = TODO("not built yet")
+    private val _state = MutableStateFlow(OnboardingState())
+    private val sending = AtomicBoolean(false)
 
-    public fun setBaseline(baseline: String): Unit = TODO("not built yet")
+    public val state: StateFlow<OnboardingState> = _state.asStateFlow()
 
-    public fun setGoal(goal: GoalMode): Unit = TODO("not built yet")
+    public fun setBaseline(baseline: String) {
+        _state.update { it.copy(baseline = baseline, baselineError = null) }
+    }
 
-    public fun setTarget(target: String): Unit = TODO("not built yet")
+    public fun setGoal(goal: GoalMode) {
+        _state.update { it.copy(goal = goal, targetError = null) }
+    }
 
-    public fun setPace(pace: TaperSpeed): Unit = TODO("not built yet")
+    public fun setTarget(target: String) {
+        _state.update { it.copy(target = target, targetError = null) }
+    }
 
-    public fun setProduct(product: ProductType): Unit = TODO("not built yet")
+    public fun setPace(pace: TaperSpeed) {
+        _state.update { it.copy(pace = pace) }
+    }
 
-    public fun submit(): Job = TODO("not built yet")
+    public fun setProduct(product: ProductType) {
+        _state.update { it.copy(product = product) }
+    }
+
+    public fun submit(): Job {
+        if (!sending.compareAndSet(false, true)) return Job().apply { complete() }
+
+        return scope.launch {
+            try {
+                val plan = checked(_state.value) ?: return@launch
+                _state.update { it.copy(busy = true, message = null) }
+                val saved = request(::failed) {
+                    val answer = services.apiFor(me.id).put("/me/plan", contractJson.encodeToJsonElement(PlanRequest.serializer(), plan))
+                        ?: throw ApiProblem(200, "unexpected_response", "Unexpected response")
+                    try {
+                        contractJson.decodeFromJsonElement(Me.serializer(), answer)
+                    } catch (e: IllegalArgumentException) {
+                        throw ApiProblem(200, "unexpected_response", "Unexpected response")
+                    }
+                } ?: return@launch
+                area.planSaved(saved)
+            } finally {
+                _state.update { it.copy(busy = false) }
+                sending.set(false)
+            }
+        }
+    }
 
     /** The way out: [SignedInArea.logOut]. */
-    public fun logOut(): Job = TODO("not built yet")
+    public fun logOut(): Job = area.logOut()
+
+    /**
+     * The web's `checkPlan`: the plan to send, or `null` with the words at the fields. The number of a day is a whole
+     * number from 1 to 80; for "Smoke less" the target is a whole number from 1 to below that number; for "Quit
+     * completely" it is 0, whatever was typed.
+     */
+    private fun checked(typed: OnboardingState): PlanRequest? {
+        val baseline = wholeNumber(typed.baseline)
+        val baselineError = when {
+            typed.baseline.isBlank() -> words(StringKey.FieldStartingBaselineRequired)
+            baseline == null || baseline !in BASELINES -> words(StringKey.FieldStartingBaselineOutOfRange)
+            else -> null
+        }
+        val target = if (typed.goal == GoalMode.Quit) 0 else wholeNumber(typed.target)
+        val targetError = when {
+            typed.goal == GoalMode.Quit -> null
+            typed.target.isBlank() -> words(StringKey.FieldTargetRequired)
+            target == null -> words(StringKey.FieldTargetWrongType)
+            target < 1 -> words(StringKey.FieldTargetTooLow)
+            baselineError == null && baseline != null && target >= baseline -> words(StringKey.FieldTargetMustBeBelowBaseline)
+            else -> null
+        }
+        _state.update { it.copy(baselineError = baselineError, targetError = targetError, message = null) }
+        if (baselineError != null || targetError != null || baseline == null || target == null) return null
+
+        return PlanRequest(baseline, typed.goal, target, typed.pace, typed.product)
+    }
+
+    private fun failed(error: Throwable) {
+        val explained = explain(error, setOf("startingBaseline", "target"))
+        _state.update {
+            it.copy(
+                message = explained.message,
+                baselineError = explained.fields["startingBaseline"] ?: it.baselineError,
+                targetError = explained.fields["target"] ?: it.targetError,
+            )
+        }
+    }
+
+    private companion object {
+        val BASELINES = 1..80
+    }
 }

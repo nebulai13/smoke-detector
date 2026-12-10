@@ -2,8 +2,15 @@ package org.smokedetector.screens
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.smokedetector.core.Services
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The state of "Reset your password".
@@ -40,20 +47,74 @@ public class ForgotPasswordModel(
     private val navigator: Navigator,
     private val scope: CoroutineScope,
 ) {
-    public val state: StateFlow<ForgotPasswordState>
-        get() = TODO("not built yet")
+    private val _state = MutableStateFlow(ForgotPasswordState())
+    private val sending = AtomicBoolean(false)
+    private val resendingLink = AtomicBoolean(false)
 
-    public fun setEmail(email: String): Unit = TODO("not built yet")
+    public val state: StateFlow<ForgotPasswordState> = _state.asStateFlow()
 
-    public fun submit(): Job = TODO("not built yet")
+    public fun setEmail(email: String) {
+        _state.update { it.copy(email = email, emailError = null) }
+    }
 
-    public fun toggleNothingArrived(): Unit = TODO("not built yet")
+    public fun submit(): Job {
+        if (!sending.compareAndSet(false, true)) return Job().apply { complete() }
 
-    public fun askAgain(): Unit = TODO("not built yet")
+        return scope.launch {
+            try {
+                val email = _state.value.email.trim()
+                if (email.isEmpty()) {
+                    _state.update { it.copy(emailError = words(StringKey.FieldEmailRequired), message = null) }
+                    return@launch
+                }
+                _state.update { it.copy(busy = true, message = null) }
+                // A 202 is the same answer whether or not the address has an account.
+                request(::failed) {
+                    services.api.post("/auth/password-reset/request", buildJsonObject { put("email", email) })
+                    _state.update { it.copy(sent = true, nothingArrivedOpen = false, resent = false, resendMessage = null) }
+                }
+            } finally {
+                _state.update { it.copy(busy = false) }
+                sending.set(false)
+            }
+        }
+    }
+
+    public fun toggleNothingArrived() {
+        _state.update { it.copy(nothingArrivedOpen = !it.nothingArrivedOpen) }
+    }
+
+    /** Back to the form, with the address kept. */
+    public fun askAgain() {
+        _state.update { it.copy(sent = false, nothingArrivedOpen = false, resent = false, resendMessage = null, message = null) }
+    }
 
     /** `POST /auth/resend-verification` with the address: a registration not confirmed yet gets no reset mail. */
-    public fun resendConfirmation(): Job = TODO("not built yet")
+    public fun resendConfirmation(): Job {
+        if (!resendingLink.compareAndSet(false, true)) return Job().apply { complete() }
+
+        return scope.launch {
+            try {
+                _state.update { it.copy(resending = true, resent = false, resendMessage = null) }
+                val email = _state.value.email.trim()
+                request({ error -> _state.update { it.copy(resendMessage = explain(error).message) } }) {
+                    services.api.post("/auth/resend-verification", buildJsonObject { put("email", email) })
+                    _state.update { it.copy(resent = true) }
+                }
+            } finally {
+                _state.update { it.copy(resending = false) }
+                resendingLink.set(false)
+            }
+        }
+    }
 
     /** "Back to the login". */
-    public fun backToLogin(): Unit = TODO("not built yet")
+    public fun backToLogin() {
+        navigator.open(Route.Login)
+    }
+
+    private fun failed(error: Throwable) {
+        val explained = explain(error, setOf("email"))
+        _state.update { it.copy(message = explained.message, emailError = explained.fields["email"] ?: it.emailError) }
+    }
 }
