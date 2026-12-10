@@ -3038,6 +3038,39 @@ light and of dark mode, one per colour scheme.
   gets the new version at its next navigation or reload).
 - Artwork for the icons (see above), and an `apple-touch-icon`.
 
+### 6.4 Android client: the core (first part of step 10)
+
+**In progress.** The first part of step 10 is the same as for the web (§6.1): the core without screens, test first.
+The tests are written and fail; the code that makes them pass comes next. How to build and test, the versions, and
+which web tests were ported, changed or dropped: `android/README.md`.
+
+The Gradle project `android/` has two modules:
+
+| Module | What it is |
+|---|---|
+| `:core` | Plain Kotlin on the JVM, no Android classes, so its tests run in seconds: the API access, the session, the logbook with its outbox, the auto sync, and `createServices` (session, API, the API of one account). OkHttp, kotlinx.serialization, coroutines. Tested with JUnit 5 against a fake server (MockWebServer) that answers as `api/openapi.yaml` says |
+| `:app` | The Android app (Compose, minSdk 26, `org.smokedetector.app`). For now one empty screen. Room, WorkManager, the token storage and FCM come here later |
+
+The core follows the web core (§6.1) rule for rule. Where a native app differs:
+
+- **The refresh token is no cookie.** The app logs in with `refreshIn: body`, gets the refresh token in the answer and
+  sends it in the body of `/auth/refresh` and `/auth/logout` (`RefreshTokenRequest`), as the contract says for native
+  apps. It is kept behind an interface `TokenStore` (on Android: EncryptedSharedPreferences or DataStore with Tink,
+  NFR-06). It is written after every login, confirmation and refresh (a refresh always replaces it), and removed after a
+  logout the server took, after `end()` and after a refused renewal. It is never logged. Without a stored refresh token
+  the app starts signed out and asks nothing. The access token stays in memory only.
+- **A logout that is owed keeps the refresh token.** The logout has to present it, so it stays stored until the server
+  took the logout, and is used for nothing else in between. The note itself is in an interface `DeviceFlags` (the
+  web's `localStorage` flag).
+- **The logbook store is an interface** (`LogbookStore`) instead of IndexedDB: one in memory for the tests, Room in
+  `:app` later. One store per user (`logbookStoreName(userId)`). Two logbooks over the same store (the app in front and
+  a background worker) take turns when they sync, as the web's tabs do.
+- **Log ids are UUIDv7**, made on the device (the web uses v4).
+- **The auto sync** gets its moments from the app (connection back, app in front) as two flows; WorkManager's periodic
+  sync is added in `:app`.
+- **Calls are not typed yet.** The API takes and gives JSON; a client generated from the contract can replace that later.
+- No tabs: the web's "logout in one tab signs the other tabs out" has no counterpart.
+
 ---
 
 ## 7. Cross-cutting concerns
