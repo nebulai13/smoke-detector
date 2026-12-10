@@ -3132,6 +3132,27 @@ after an install (a marker in `UserDefaults` is missing) the app's Keychain item
 because the Keychain outlives a reinstall and `UserDefaults` (with the note "a logout is owed") does not; when it
 cannot be removed, the logout is noted as owed instead.
 
+**The screens, slice 2 (the dashboard): tests and declarations, not built.** `DashboardModel` follows §6.2 "The
+dashboard: counting", "The check-in", "Nudges on the dashboard", "The progress" and "Logging out with logs waiting";
+its 74 tests are the web's (69, ported or adapted) and 5 of the app's own (`ios/README.md`, "Slice 2"). Where it differs
+from the web: the app's events (`AppEvent`: connection back, app in front) stand for `online` and `visibilitychange`;
+on `significantTimeChangeNotification` (the device's midnight, another zone) the dashboard asks for the server's day
+again, so a dashboard left open over midnight does not show the day before (the web's known limit), while "today",
+"yesterday" and the earlier days still come only from the server's date string; the product logged last is kept per
+account behind `LastProductStore` and forgotten at logout; the account gate keeps sending the logs of the offline
+start when it opens the home screen, and the dashboard sends them too (the logbook makes it one run). Two sentences are
+the app's own: `dashboard.notKept` (the device could not keep a log; the web speaks of a browser in private mode) and
+`dashboard.streakEndedOn` (the web's sentence names the day twice in English and once in German, which positional
+placeholders cannot carry). The catalog is written by `ios/tools/make_catalog.py`.
+
+**The second audit (9 December 2026): tests, not fixed.** Failing tests pin down what it found: a sign-in called off
+by a newer login must leave no token in the Keychain; the note of an owed logout is cleared before a login counts as
+signed in; a listener that unsubscribed hears nothing more; an account or a plan that arrives after the session ended
+is dropped; a password is emptied once it is no longer needed; and the logbook's file store moves into the package
+(`FileLogbookStore` in `SmokeDetectorCore`), so that it is tested on Linux against the same store contract as the
+in-memory store and for what a file adds: a version number in the file, optional fields for what later versions add,
+and a file that cannot be read or decoded is moved aside (kept, reported once) instead of blocking the logbook.
+
 **What was checked where.** The package and its 237 tests build and run on Linux (Docker image `swift:6.1-noble`),
 three full runs in a row with the same result (235 pass, the two tests above fail), no warnings. The file logbook and
 the `UserDefaults` notes were compiled and exercised on Linux in a throwaway package. Not checked yet, because it

@@ -11,6 +11,14 @@ audit rule (tested in `SessionAuditTests`) keeps the session on exactly that ans
 (see "Open: two screen tests contradict the core"). **The SwiftUI side** (`App/Sources`) is written and **has never
 been compiled** (no Xcode on Linux): see "A Mac's first build: the checklist".
 
+**Slice 2, the dashboard: tests and declarations, NOT BUILT.** `DashboardModel` and what it needs are declared with
+placeholder bodies (`NOT BUILT YET`); its 74 tests (69 ported or adapted from the web's, 5 new) compile and fail. The 54 new words
+are in the catalog, whose tests pass. See "Slice 2: the dashboard".
+
+**The second audit: tests and declarations, NOT FIXED.** 42 tests for what a second audit of the built code found
+(the session, the account gate, the passwords, the logbook's file store, which moves into the package); the 11 checks of
+the store contract pass for the in-memory store, every other one fails until it is fixed. See "The second audit".
+
 ## Open: two screen tests contradict the core
 
 - `StartTests.test_FR_ACC_04_a_session_that_ends_while_the_app_is_open_leads_to_the_login` and
@@ -39,6 +47,7 @@ ios/
       Session.swift             Session, protocol TokenStore, protocol DeviceFlags
       API.swift                 API, Endpoint
       Logbook.swift             Logbook, protocol LogbookStore, InMemoryLogbookStore
+      FileLogbookStore.swift    the app's store, a JSON file per user (moved here by the second audit; NOT BUILT YET)
       AutoSync.swift            AutoSync, AppEvent
       Services.swift            Services: session, api, api(for:), logbook(for:)
       Protected.swift           a value behind a lock (Session, Logbook, Services and AutoSync share state through it)
@@ -50,6 +59,10 @@ ios/
       Problems.swift            FieldName, the rules that turn an error into words, NotBuiltYet
       Contract.swift            the shapes the core lacks: Me, PlanRequest, RegisterRequest, ConsentVersions, ConsentTexts, …
       DeviceStorage.swift       protocols LastAccountStore, AccountDeviceData
+      DashboardModel.swift      the dashboard (slice 2; NOT BUILT YET), Celebration, OpenDayRow, RejectionNote
+      DashboardContract.swift   Dashboard, GameProgress, DayList, DayEvent(Type), CheckInResult, PublicUser, NudgeList
+      LastProductStore.swift    protocol LastProductStore: the product an account logged last on this device
+      LocalDate.swift           LocalDate (days from the server's date string), NumberWords (NOT BUILT YET)
     Tests/SmokeDetectorCoreTests/
       Support/                  FakeTransport (the fake server), FakeTokenStore, FakeFlags, JSONValue, helpers
       *Tests.swift              see "The tests, ported from the web"
@@ -64,6 +77,7 @@ ios/
                                 AccountDeviceData, InstallMarker), FileLogbookStore (one JSON file per user)
     Sources/Views/              RootView (switches on Route), one thin view per screen model, Words (Phrase → text)
     Resources/Localizable.xcstrings  the string catalog: English and German for every TextKey
+  tools/make_catalog.py         writes the catalog from TextKey and the web's words (see "The catalog")
 ```
 
 The app target holds everything that needs Apple frameworks: the SwiftUI views (thin: they bind to the screen
@@ -345,6 +359,109 @@ that fail contradict the core's audit rule (see "Open: two screen tests contradi
 - The connection: `NWPathMonitor` feeding `AppModel.handle(.connectionRestored)` at the offline start; a real start in
   flight mode with an account remembered (the offline start), and without one (cannot start).
 - That the links of the mails open in the browser and the user can come back and log in.
+
+## Slice 2: the dashboard (tests and declarations; not built)
+
+### The catalog
+
+`ios/App/Resources/Localizable.xcstrings` is written by `ios/tools/make_catalog.py` (until slice 2 it lived outside the
+repository): `python3 ios/tools/make_catalog.py . > ios/App/Resources/Localizable.xcstrings` from the root. It takes
+the keys from `TextKey`, the words from `web/src/i18n/en.ts` and `de.ts` (a `{{…}}` becomes the placeholder of the
+argument at its position, a plural takes the web's `_one` and `_other`), and the app's own words from a table in the
+script. The placeholders of each key are listed there as in `TextKey.argumentKinds`; `CatalogTests` checks the result.
+Slice 2 added 54 keys (the dashboard, the events of a check-in, the progress, the refused logs, the logout question);
+the 108 keys of slice 1 came out unchanged. Two of them are the app's own:
+
+- `dashboard.notKept` in place of the web's `dashboard.noStorage` ("This browser does not let the app keep your logs. Is
+  it in private mode?"): "This device could not keep your log, so it is not counted. Is its storage full?"
+- `dashboard.streakEndedOn` in place of the web's `dashboard.streakEndedDay`, whose English names the day twice and
+  whose German names it once: a catalog entry with positional `%@` cannot say both. English "%@ is not checked in yet,
+  and that ended your check-in streak. Check it in while it is open, and the streak goes on.", German the web's words.
+  (Only reachable when the server's today changed while the dashboard was open: the hint is about a later open day,
+  and of the two earlier days only yesterday can be later than the one checked in.)
+
+### Where the dashboard of the app differs from the web
+
+- **The events of the app** are `DashboardModel.handle(_:)` with the core's `AppEvent` (`connectionRestored` from
+  `NWPathMonitor`, `becameActive` from `scenePhase`): the web's `online` and `visibilitychange`.
+- **Midnight**: the web accepts that a tab left open over midnight shows the day before (HLD §6.2 "Known limits"). The
+  app calls `dayMayHaveChanged()` on `significantTimeChangeNotification` (midnight, a new zone, the clock set): the
+  dashboard is asked again and shows the server's new today. The device's clock still decides nothing: "yesterday" and
+  the earlier days come from the server's date string (`LocalDate`).
+- **The logs of the offline start** go out when the dashboard opens (the dashboard sends the outbox once). `AppModel`
+  keeps sending them when it opens `.home` too, because the tests of slice 1 rely on it; the logbook makes the two
+  one run, and the count must include them whoever sent them (`DashboardNativeTests`).
+- **The product logged last** is behind `LastProductStore` (per account; `UserDefaults` in the app). A logout of the
+  dashboard forgets it before the session ends; the app's `AccountDeviceData` must forget the same key, so a logout of
+  the onboarding does too.
+- **The question "Log out anyway?"** is `logoutQuestion` (the view: an alert); dismissing it is "Stay logged in".
+- **Numbers and dates**: the view formats XP, level and freezes with `NumberWords` (`12.500`), and `%lld` of a `Phrase`
+  must be grouped the same way; a day by its date is `LocalDate.dayAndMonth`, English in the British order as on the
+  web ("30 November").
+- **Sounds and haptics** of a check-in are the view's: the model gives `celebration.events`, the known events in the
+  order of the answer (BRAND.md).
+
+### The tests
+
+| Web test file | Swift test file | Web tests | Ported (same meaning) | Adapted (other means) | Dropped, and why | New |
+|---|---|---|---|---|---|---|
+| `web/src/app/dashboard.test.tsx` | `DashboardTests.swift` | 48 (two `it.each`, 5 cases each) | 38 | 10: the heading and the title → the catalog (an app has no document title); the next opening of the app → a new `AppModel` and `DashboardModel` on the same phone (four tests: the product, the log that waited, the refused log, after "Log out anyway"); `online` → `handle(.connectionRestored)` (three tests, one of them also `alertdialog` → `logoutQuestion`); `visibilitychange` → `handle(.becameActive)`; German numbers and dates → `NumberWords`, `LocalDate` and the catalog | – | – |
+| `web/src/app/dashboard.audit.test.tsx` | `DashboardAuditTests.swift` | 12 (an `it.each` of 2) | 6 | 3: Escape → `closeProducts()` (the focus: hand check); the question's keyboard trap and Escape → dismissing the alert is staying; "a browser that keeps no data" → a logbook store that cannot be opened (`dashboard.notKept`) | 3: "the count is read out when it changes, as a whole" and "taking a log back leaves the focus on the big button" (the view's: hand checks); "when somebody else signed in in another tab, their token never carries this account's logs" (no tabs: on the phone only a login in the app changes whose the session is; the guard itself is tested in `AccountGuardTests`) | – |
+| `web/src/app/streak-hint.test.tsx` | `StreakHintTests.swift` | 4 | 3 | 1: German → the catalog's words | – | – |
+| `web/src/app/nudges.test.tsx`, "who nudged the user" | `DashboardNudgesTests.swift` | 6 (of 13: the 7 of "nudging a friend" come with the friends screen) | 5 | 1: German → the catalog's words | – | – |
+| `web/src/app/social.audit.test.tsx`, "who nudged the user: what the audit found" | `DashboardNudgesTests.swift` | 2 (of 6: the 4 of the feed come with the feed) | – | 2: `visibilitychange` → `handle(.becameActive)` | – | – |
+| – | `DashboardNativeTests.swift` | – | – | – | – | 5: the device's day changes (midnight); the earlier days are the server's (New Year); the offline start's logs counted when the dashboard opens; the product forgotten at logout; dates and numbers in both languages |
+| **Total** | | **72** | **52** | **17** | **3** | **5** |
+
+74 tests; all fail until `DashboardModel`, `LocalDate` and `NumberWords` are built (most at "the dashboard shows no
+count of today": `openDashboard` stops a test there). None passes by accident: a test whose point is that something is
+absent (no nudge, no earlier day) first checks that the dashboard is shown and that the request was made. The fixtures
+are in `Tests/SmokeDetectorScreensTests/Support/Dashboard.swift` (the web's `day()`, `progress()`, a counting
+`POST /logs/sync`, `FakeLastProducts`).
+
+### What only a person with a Mac can check for the dashboard
+
+The SwiftUI view of the dashboard is not written yet (the home screen of `RootView` is still the placeholder of slice 1).
+When it is:
+
+- It makes a `DashboardModel` at `.home` for `app.account` (a new one when the account changes), calls `open()` once
+  and `close()` when it goes away; it feeds `scenePhase` (`.becameActive`), `NWPathMonitor` (`.connectionRestored`) and
+  `significantTimeChangeNotification` (`dayMayHaveChanged()`).
+- VoiceOver (NFR-09): "3 of 5" is one element, announced as a whole when it changes; after a product of "Something else"
+  is chosen and after "Undo" disappears the focus is on the big "+1"; "N logs waiting to be sent", a refused log and the
+  celebration are announced (not as alerts); the question "Log out anyway?" is an alert whose cancel button is "Stay
+  logged in", and the focus goes back to "Log out" after it.
+- The celebration: one sound and haptic per event of `celebration.events`, in order, simplified with Reduce Motion; a
+  log plays only the subtle "+1 saved"; over the limit nothing negative is played (FR-LOG-06, BRAND.md).
+- `%lld` grouped in the language (`12.500`), the plurals of the new keys ("1 day" / "3 days", "1 Tag" / "3 Tage",
+  "1 log waiting" / "2 logs waiting"), and German dates ("30. November").
+- In flight mode: a log counts at once and "1 log waiting to be sent" appears; back online it goes out by itself.
+- Dynamic Type at the largest sizes (the count, the list of products, the progress), the colours of BRAND.md in light
+  and dark mode.
+
+## The second audit (tests and declarations; not fixed)
+
+A second audit of the built code (9 December 2026) found what these tests pin down. They fail until it is fixed; the
+existing tests were not changed.
+
+| Finding | Test file | Tests |
+|---|---|---|
+| A1: a login or a confirmation called off by a newer login that then fails leaves its refresh token in the Keychain (the next start signs in as it) | `SessionSecondAuditTests.swift` | `test_NFR_06_a_login_called_off_by_a_newer_login_that_then_fails_leaves_the_keychain_as_it_was`, `test_NFR_06_a_confirmation_called_off_by_…` |
+| A2: a login over an owed logout counts as signed in before the note is cleared (a crash in between makes the next start log the new session out) | `SessionSecondAuditTests.swift` | `test_FR_ACC_05_a_login_over_an_owed_logout_clears_the_note_before_the_session_counts_as_signed_in` (the fake `DeviceFlags` notes the session's status at each change; the flags are called outside the session's state lock, as everywhere) |
+| A4: a listener that unsubscribed is still called for a change queued before | `SessionSecondAuditTests.swift` | `test_NFR_06_a_listener_that_unsubscribed_is_not_called_for_a_change_queued_before` |
+| B1: an answer of `GET /me` or `PUT /me/plan` after the session ended sets the account, remembers it and opens the home screen | `ScreensSecondAuditTests.swift` | `test_NFR_03_an_account_that_arrives_after_the_session_ended_is_dropped` (`end()` during `GET /me`), `test_NFR_03_a_plan_saved_after_logging_out_of_the_onboarding_opens_nothing` |
+| B3: a password stays in memory after it is no longer needed | `ScreensSecondAuditTests.swift` | the login: emptied at success and after `invalid_credentials`, kept without a connection; the registration: emptied at "sent" and after a refusal at the field `password`, kept after a failure of the server (decided here: emptied when the user must type it again anyway) |
+| C2: the logbook's file store is untested (it lived uncompiled in `ios/App`) | `LogbookStoreContractTests.swift`, `FileLogbookStoreTests.swift` | the store contract (11 checks of the protocol, run by `InMemoryLogbookStore`, where they pass, and by `FileLogbookStore`); and for the file: a restart, the sequence after `clear()` and a restart, a failed write, a file that cannot be decoded or read is moved aside (`.corrupt`, kept, reported once) and the store starts empty, two such files are both kept, a file of an older build (no `kept`, no `version`) still opens, the file says its `version`, a `Logbook` over the file sends after a restart |
+
+`FileLogbookStore` is declared in the core (`Sources/SmokeDetectorCore/FileLogbookStore.swift`, its rules in the comment
+at the top) with placeholder bodies that throw; once it is built, the copy in `ios/App/Sources/Storage/` is deleted and
+the app uses the package's (`defaultDirectory()` stays in the app). `LogbookTests` itself was not factored: it tests
+`Logbook` over the in-memory store as before, and the contract checks the file store at the protocol, where `Logbook`
+meets it.
+
+Not covered by tests (Apple-only code in `ios/App`, for the code agent): the install marker must not run before the
+first unlock; VoiceOver focus and announcements in the views; "Done" for the number pad; "Log out" disabled while the
+plan is saved; the privacy manifest.
 
 ## A Mac's first build: the checklist
 
