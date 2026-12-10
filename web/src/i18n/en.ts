@@ -591,6 +591,15 @@ export const en = {
       saved: 'Profile saved.',
       unchanged: 'Nothing was changed.',
     },
+    plan: {
+      title: 'Your plan',
+      baseline: 'Your baseline now: {{baseline}} a day. It follows what you log, week by week.',
+      limit: 'Your limit today: {{limit}}.',
+      pending: 'Your change counts from {{date}}. Until then your limit follows the plan as it was.',
+      save: 'Save the plan',
+      saved: 'Plan saved. Nothing you reached is reset.',
+      unchanged: 'Nothing was changed.',
+    },
     // Each language in its own words, so that somebody who does not read the current one finds theirs.
     language: {
       en: 'English',

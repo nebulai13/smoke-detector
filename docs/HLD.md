@@ -2067,7 +2067,9 @@ whole number from 1 to 80); its hint asks for an honest number and says that it 
 below the number of today), and a target typed before choosing to quit is not sent (`quit` sends 0). The pace is
 Gentle, Normal (default) or Fast; the product one of the eight of the contract (cigarette by default). The form
 checks all of this before anything is sent, and the server's codes for `startingBaseline` and `target` are said at
-the fields. `lastSessionBefore` is not asked yet.
+the fields. `lastSessionBefore` is not asked yet. The goal, target, pace and product fields are one part
+(`screens/plan/PlanFields.tsx`) that the settings use as well ("Your plan" below), and the checks are in
+`app/plan.ts` for both.
 
 **The dashboard: counting** (FR-LOG-01, -02, -05, -06). The big "+1" logs one of the product this account used
 last on this device (kept in `localStorage` under a key with the account id; the plan's product until then);
@@ -2404,8 +2406,8 @@ account's time zone (`me.timeZone`) and language, never the device's.
 **Not built yet** (slice 4b): a celebration of a new badge on other screens (the dashboard, the feed) or as a
 notification; sound and haptics (FR-GAME-06 names them; the web client stays silent); badge images; a memory of the shown badges shared between devices (each device celebrates a badge once).
 
-**The settings screen** (FR-ACC-07, FR-ACC-09, FR-GAME-09, FR-SOC-01, FR-NOTIF-03; slice 5a). `/settings`,
-"Settings" ("Einstellungen") last on the page "More" (§6.2 "The main menu"). Six regions, each saved by itself with its own button and
+**The settings screen** (FR-ACC-07, FR-ACC-09, FR-GAME-09, FR-PLAN-01, FR-PLAN-03, FR-SOC-01, FR-NOTIF-03; slice 5a). `/settings`,
+"Settings" ("Einstellungen") last on the page "More" (§6.2 "The main menu"). Seven regions, each saved by itself with its own button and
 its own lane (one request at a time), each saying what the server answered: nothing is shown as saved that the
 server did not take. A button that is disabled while its request is on its way gets the focus back after a success;
 after a problem the alert or the field takes it (NFR-09).
@@ -2422,6 +2424,20 @@ after a problem the alert or the field takes it (NFR-09).
   takes the focus, as on the register screen. After a success the form shows the account the server answered with
   ("Profile saved."), and the account goes to the whole app through `setMe`: a changed language switches the app
   only then, after the server took it. After a failure the choice stays, and the next "Save profile" sends it again.
+- *Your plan* (`PlanSection.tsx`; FR-PLAN-01, FR-PLAN-03; contract `PUT /me/plan`). Shown when the account has a
+  plan (always, after the onboarding). The goal, the target (only for "Smoke less"), the pace and the product can be
+  changed, with the same fields and checks as in the onboarding (`screens/plan/PlanFields.tsx`, `app/plan.ts`); the
+  form starts from the account's plan. The baseline cannot be changed: it follows the weekly update, so it is
+  shown, not asked ("Your baseline now: 7.4 a day. It follows what you log, week by week."), with "Your limit today:
+  <n>." and, while a change is not in force yet, the day it counts from (`plan.pendingFrom`). "Save the plan" sends
+  `PUT /me/plan` without `startingBaseline`, and with `lastSessionBefore` repeated as the plan has it: the contract
+  takes it away when a later call leaves it out. A target that is not below the current baseline is said at the
+  field before anything is sent, but only when the goal or the target changes (the contract checks it only then; a
+  baseline that fell below a kept target does not stop a change of the pace or the product). A plan sent as it is
+  sends nothing ("Nothing was changed."). A refused target is said at the field; any other failure in an alert, and
+  the form keeps the choice. After a success the form shows the plan the server answered with ("Plan saved. Nothing
+  you reached is reset."), and the account goes to the whole app through `setMe`, so the dashboard asks for and
+  shows the new limit.
 - *What friends see* (`PrivacySection.tsx`; FR-GAME-09, FR-SOC-01). Loaded with `GET /me/settings`. A radiogroup
   "Your health milestones" with "From two weeks on", "None" and "All" (`from_two_weeks`, `private`, `all`), each with
   a sentence of what friends see with it, and a checkbox "Show my achievements in my friends' feed" with what "off"
@@ -2784,7 +2800,8 @@ starts; the progress screen did not say when a badge comes; `index.html` had no 
   `docker-compose.yml`; changed on 2026-12-09). A new version of the texts needs both places changed.
 
 **Not built yet** (slice 2): back-dating a log, a list of today's logs to delete older ones (only the last log of
-the visit can be undone), `lastSessionBefore` in the onboarding, and changing the plan.
+the visit can be undone), and `lastSessionBefore` in the onboarding (changing the plan is in the settings: "Your
+plan" above; `lastSessionBefore` cannot be set or changed there either, only kept).
 
 Confirming the address answers with a session, like a login. The core's `Session` has a method for it
 (`verifyEmail`), which adopts the answer the way `logIn` does. A refresh after the confirmation would not
@@ -2795,7 +2812,7 @@ do: a logout still owed to the server would end the new session.
 | Folder | What |
 |---|---|
 | `app/` | The shell (`AppShell.tsx`), the account gate (`AccountGate.tsx`), the main menu (`MainLayout.tsx`), the invite code and the held invite link (`invite.ts`), the state of the friends screen (`useFriends.ts`), of the duels screen (`useDuels.ts`) and of the feed screen (`useFeed.ts`) and of the progress screen (`useProgress.ts`) and of the settings screen (`useSettings.ts`), a region's own load (`useLoaded.ts`), the badges and milestones this version knows (`achievements.ts`), the badges shown on this device (`shownBadges.ts`), what is forgotten of an account at logout (`deviceMemory.ts`), the services (with a logbook per user), the consent versions (`consents.ts`), the words for errors (`problems.ts`), the checks of the plan (`plan.ts`), the state of the dashboard (`useToday.ts`), dates and products, small hooks (one request at a time, the token of a link) |
-| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/`, of the feed screen in `screens/feed/`, of the progress screen in `screens/progress/`, of the settings screen in `screens/settings/` |
+| `screens/` | One file per screen; the parts of the dashboard in `screens/dashboard/`, of the friends screen in `screens/friends/`, of the duels screen in `screens/duels/`, of the feed screen in `screens/feed/`, of the progress screen in `screens/progress/`, of the settings screen in `screens/settings/`, the fields of the plan shared by the onboarding and the settings in `screens/plan/` |
 | `ui/` | Small shared pieces: page frame, text field, checkbox, radios and select, button, alert and status notices, the modal question, the Dex placeholder; `tokens.css` (the tokens of `BRAND.md`, light and dark) and `ui.css` |
 | `i18n/` | The words in German and English (`de.ts`, `en.ts`), with the same keys (the compiler checks), i18next |
 
