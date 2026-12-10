@@ -14,7 +14,13 @@ import okhttp3.Callback
 import okhttp3.CookieJar
 import okhttp3.Dispatcher
 import okhttp3.Headers
+import okhttp3.Connection
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
+import okhttp3.Protocol
+import okhttp3.internal.http2.ConnectionShutdownException
+import okhttp3.internal.http2.ErrorCode
+import okhttp3.internal.http2.StreamResetException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -23,6 +29,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.net.ProtocolException
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -69,31 +79,80 @@ internal fun coreHttpClient(base: OkHttpClient?): OkHttpClient = (base ?: defaul
     .callTimeout(0, TimeUnit.MILLISECONDS)
     .build()
 
-/** The mark of one request of the core: whether it already failed after it went out on a connection. */
+/** The mark of one request of the core, shared by OkHttp's attempts of it. */
 private class SendMark {
+    /** An attempt failed after it went out on a connection: the server may have it. */
     @Volatile
-    var failedOnConnection = false
+    var mayHaveReachedServer = false
 }
 
 /**
- * Stops OkHttp's silent repeat of a request that failed after it went out on a connection (a pooled connection the
- * server had closed, an answer that broke off): such a request may have reached the server, and sending it again is the
- * caller's decision (the session repeats a lost refresh on purpose, with its own rules). It sits among the network
- * interceptors, which OkHttp calls only once a connection is made, so trying the next address of a host whose
- * connection could not be made is not stopped. A `ProtocolException` is the one failure OkHttp never repeats.
+ * Lets OkHttp send a request a second time only when the first attempt cannot have reached the server, and stops every
+ * other repeat (the caller decides about those; the session repeats a lost refresh on purpose, with its own rules).
  *
- * A repeat the server's own answer asks for is not stopped, because that answer says the first was not acted on: OkHttp
- * sends once more after a 408 (Request Timeout) and after a 503 with `Retry-After: 0`, each at most once.
+ * **Sent again (by OkHttp, at most as often as it tries):**
+ * - an attempt whose connection could not be made (another address of the host is tried): this interceptor is not even
+ *   reached, because OkHttp calls network interceptors only once a connection is made;
+ * - an attempt on a pooled HTTP/1 connection that the server had already closed while it sat idle: before the request
+ *   is written, a read with a time limit of 1 ms finds the end of the stream waiting, so the server cannot get any
+ *   byte of it; OkHttp then fails it, retires the connection and sends the request on a fresh one;
+ * - on HTTP/2, an attempt OkHttp reports as never started on the server: the connection was shut down before the stream
+ *   was made (`ConnectionShutdownException`), or the server refused the stream (`REFUSED_STREAM`, which by RFC 9113
+ *   means it did not process it);
+ * - a request the server's own answer asks to repeat: OkHttp sends once more after a 408 and after a 503 with
+ *   `Retry-After: 0` (no failure is involved, so nothing here stops it).
+ *
+ * **Never sent again:** an attempt that failed in any other way after it went out on a connection, also on a pooled
+ * connection the server closes only after it read the request, and an answer that broke off. The second attempt fails
+ * with a `ProtocolException`, the one failure OkHttp never repeats, and the caller gets a [NetworkError].
  */
 private object SendOnce : Interceptor {
+    /** The connections that have carried an exchange already: only those can have gone stale in the pool. */
+    private val used: MutableSet<Connection> = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val mark = chain.request().tag(SendMark::class.java) ?: return chain.proceed(chain.request())
-        if (mark.failedOnConnection) throw ProtocolException("The request is not sent a second time.")
+        if (mark.mayHaveReachedServer) throw ProtocolException("The request is not sent a second time.")
+        val connection = chain.connection()
+        val staleBeforeSending = connection != null &&
+            connection.protocol() != Protocol.HTTP_2 &&
+            connection in used &&
+            peerHasClosed(connection.socket())
         try {
-            return chain.proceed(chain.request())
+            return chain.proceed(chain.request()).also { if (connection != null) used += connection }
         } catch (e: IOException) {
-            mark.failedOnConnection = true
+            if (!staleBeforeSending && !neverStartedOnServer(e)) mark.mayHaveReachedServer = true
             throw e
+        }
+    }
+
+    private fun neverStartedOnServer(e: IOException): Boolean =
+        e is ConnectionShutdownException || (e is StreamResetException && e.errorCode == ErrorCode.REFUSED_STREAM)
+
+    /**
+     * Whether the other side has closed an idle HTTP/1 connection: the end of the stream is waiting to be read. Waits
+     * at most 1 ms. Between two exchanges nothing else may be waiting on an HTTP/1 connection; should a byte be there
+     * all the same, the connection is broken anyway and its next answer fails to parse.
+     */
+    private fun peerHasClosed(socket: Socket): Boolean {
+        val before = try {
+            socket.soTimeout
+        } catch (_: IOException) {
+            return true
+        }
+        return try {
+            socket.soTimeout = 1
+            socket.getInputStream().read() == -1
+        } catch (_: SocketTimeoutException) {
+            false
+        } catch (_: IOException) {
+            true
+        } finally {
+            try {
+                socket.soTimeout = before
+            } catch (_: IOException) {
+                // Closed meanwhile: OkHttp finds out when it writes.
+            }
         }
     }
 }
@@ -142,9 +201,14 @@ private suspend fun await(call: Call): Answer = suspendCancellableCoroutine { co
                 // The body is read here, on OkHttp's thread and inside the call's time limit: an answer that stops
                 // half-way is no answer.
                 val answer = try {
-                    response.use { Answer(it.code, it.headers, it.body?.string().orEmpty()) }
+                    response.use { Answer(it.code, it.headers, readLimited(it) ?: return@use null) }
                 } catch (e: IOException) {
                     continuation.resumeWithException(networkError(e))
+                    return
+                }
+                if (answer == null) {
+                    // NFR-05: no answer of the contract comes near this size; reading it would only fill the memory.
+                    continuation.resumeWithException(unexpectedResponse(response.code))
                     return
                 }
                 continuation.resume(answer)
@@ -152,6 +216,34 @@ private suspend fun await(call: Call): Answer = suspendCancellableCoroutine { co
         },
     )
 }
+
+/** The body as text, `null` when it is larger than [MAX_ANSWER_BYTES] (then at most that much plus one byte was read). */
+private fun readLimited(response: Response): String? {
+    val body = response.body ?: return ""
+    if (body.contentLength() > MAX_ANSWER_BYTES) return null
+    val source = body.source()
+    if (source.request(MAX_ANSWER_BYTES + 1)) return null
+    val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+
+    return source.buffer.readString(charset)
+}
+
+/**
+ * The API root the core may talk to (NFR-05: HTTPS only), without a trailing slash: `https://` with any host, or plain
+ * `http://` to `localhost`, `127.0.0.1` or `10.0.2.2` (the emulator's name for the computer it runs on) for development
+ * and the tests, each with or without a port. Anything else throws [IllegalArgumentException] when the object is made,
+ * not when the first request would leave.
+ */
+internal fun checkedBaseUrl(baseUrl: String): String {
+    val trimmed = baseUrl.trimEnd('/')
+    val url = requireNotNull(trimmed.toHttpUrlOrNull()) { "The base URL is no http(s) URL." }
+    val development = url.scheme == "http" && url.host in DEVELOPMENT_HOSTS && url.username.isEmpty() && url.password.isEmpty()
+    require(url.isHttps || development) { "The base URL must be https (plain http only to localhost, 127.0.0.1 or 10.0.2.2)." }
+
+    return trimmed
+}
+
+private val DEVELOPMENT_HOSTS = setOf("localhost", "127.0.0.1", "10.0.2.2")
 
 /**
  * What a failure of OkHttp means. Its call time limit ends a call with an `InterruptedIOException` ("timeout"); a
