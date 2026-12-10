@@ -1,6 +1,7 @@
 package org.smokedetector.app.storage
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import kotlinx.coroutines.Dispatchers
@@ -10,9 +11,11 @@ import kotlinx.coroutines.withContext
 import org.smokedetector.core.session.CoreLogger
 import org.smokedetector.core.session.TokenStore
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -21,15 +24,21 @@ import javax.crypto.spec.GCMParameterSpec
 /**
  * The refresh token on the device (NFR-06; HLD §6.4): encrypted with AES-GCM under a key that lives in the Android
  * Keystore and never leaves it, the result in one small file in `noBackupFilesDir` (never in a backup, and the app
- * declares `allowBackup="false"` besides). The file holds the 12-byte IV and then the ciphertext with its tag.
+ * declares `allowBackup="false"` besides). The file holds the 12-byte IV and then the ciphertext with its tag. It is read
+ * and written through [AtomicFile], so a write cut short by a crash leaves the token of before (its backup file is
+ * honoured when it is read).
  *
  * Why not EncryptedSharedPreferences: deprecated (security-crypto 1.1.0); the same protection takes these few lines.
  * Why not DataStore: one value that is replaced whole; an [AtomicFile] writes it all or nothing as well.
  *
- * A failure of the Keystore or of the file is thrown (an [IOException]): the core then says "cannot tell" and keeps the
- * user's state. One case is not a failure but a loss: the file is there and the key is gone (the Keystore was reset,
- * the phone restored from a full image). That token can never be read again, so the file is removed and there is no
- * token: the app starts signed out and the user logs in again.
+ * Two kinds of failure, kept apart so that the app can neither lose a good token nor be stuck on "cannot start":
+ * - **Can never be read again: no token.** The file is cut short; its tag does not match (`AEADBadTagException`: the
+ *   file was damaged, or it was sealed under another key); the key is gone (the Keystore was reset, the phone restored
+ *   from an image) or permanently invalidated (`KeyPermanentlyInvalidatedException`). Trying again would fail the same
+ *   way for ever, so the file is removed, [read] answers `null`, and the app starts signed out: the user logs in again.
+ * - **May pass: "cannot tell".** The Keystore does not answer or throws something else, the file cannot be read now.
+ *   Thrown as an [IOException] (without the device's message, which could name anything): the core keeps the user's
+ *   state and the start can be tried again.
  */
 class KeystoreTokenStore(private val file: File, private val logger: CoreLogger) : TokenStore {
     private val mutex = Mutex()
@@ -37,21 +46,31 @@ class KeystoreTokenStore(private val file: File, private val logger: CoreLogger)
 
     override suspend fun read(): String? = mutex.withLock {
         withContext(Dispatchers.IO) {
-            if (!file.exists()) return@withContext null
-            val key = existingKey()
-            if (key == null) {
-                logger.log("The key of the stored refresh token is gone; the token is removed.")
-                atomic.delete()
+            val bytes = try {
+                atomic.readFully()
+            } catch (_: FileNotFoundException) {
+                // Neither the file nor its backup: no token.
                 return@withContext null
             }
-            storage("read") {
-                val bytes = atomic.readFully()
-                if (bytes.size <= IV_BYTES) throw IOException("The stored refresh token is cut short.")
-                val cipher = Cipher.getInstance(TRANSFORMATION)
-                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
-                String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)
+            if (bytes.size <= IV_BYTES) return@withContext lost("The stored refresh token is cut short")
+            val key = existingKey() ?: return@withContext lost("The key of the stored refresh token is gone")
+            try {
+                storage("read") {
+                    val cipher = Cipher.getInstance(TRANSFORMATION)
+                    cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
+                    String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)
+                }
+            } catch (e: NeverReadable) {
+                lost(e.reason)
             }
         }
+    }
+
+    /** A token that can never be read again: removed, and there is none. Holding [mutex], on the IO dispatcher. */
+    private fun lost(reason: String): String? {
+        logger.log("$reason; it can never be read again and is removed.")
+        atomic.delete()
+        return null
     }
 
     override suspend fun write(refreshToken: String): Unit = mutex.withLock {
@@ -76,7 +95,8 @@ class KeystoreTokenStore(private val file: File, private val logger: CoreLogger)
     override suspend fun clear(): Unit = mutex.withLock {
         withContext(Dispatchers.IO) {
             atomic.delete()
-            if (file.exists()) throw IOException("The stored refresh token could not be removed.")
+            // AtomicFile keeps a backup next to the file while it writes: both must be gone.
+            if (file.exists() || File(file.path + ".bak").exists()) throw IOException("The stored refresh token could not be removed.")
         }
     }
 
@@ -97,17 +117,27 @@ class KeystoreTokenStore(private val file: File, private val logger: CoreLogger)
         return generator.generateKey()
     }
 
-    /** Turns the Keystore's and the cipher's exceptions into an [IOException], without their message (never logged). */
+    /**
+     * Turns the Keystore's and the cipher's exceptions into an [IOException] without their message (never logged), and
+     * the ones that mean "never readable again" into [NeverReadable].
+     */
     private inline fun <T> storage(what: String, block: () -> T): T = try {
         block()
     } catch (e: IOException) {
         throw e
+    } catch (e: AEADBadTagException) {
+        throw NeverReadable("The stored refresh token does not match its key (${e.javaClass.simpleName})")
+    } catch (e: KeyPermanentlyInvalidatedException) {
+        throw NeverReadable("The key of the stored refresh token was invalidated (${e.javaClass.simpleName})")
     } catch (e: GeneralSecurityException) {
         throw IOException("The refresh token store could not $what (${e.javaClass.simpleName}).")
     } catch (e: RuntimeException) {
         // The Keystore throws ProviderException and friends for a locked or broken keystore.
         throw IOException("The refresh token store could not $what (${e.javaClass.simpleName}).")
     }
+
+    /** A token that can never be read again (see the class). */
+    private class NeverReadable(val reason: String) : IOException(reason)
 
     private companion object {
         const val KEYSTORE = "AndroidKeyStore"
