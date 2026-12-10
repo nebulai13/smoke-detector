@@ -148,7 +148,7 @@ class SettingsAuditTest {
     // --- logging out ---
 
     @Test
-    fun `NFR-03 logging out from the dashboard leaves no key of the account in the device's storage`() = screensTest {
+    fun `FR-ACC-04 logging out from the dashboard leaves no key of the account in the device's storage`() = screensTest {
         val me = member()
         val shown = MemoryShownBadges()
         shown.remember(me.id, setOf(BadgeKey.FirstCheckIn))

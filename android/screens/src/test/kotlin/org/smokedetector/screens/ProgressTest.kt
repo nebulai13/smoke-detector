@@ -226,7 +226,7 @@ class ProgressTest {
     }
 
     @Test
-    fun `NFR-03 logging out leaves nothing about the account's badges on the device`() = screensTest {
+    fun `FR-ACC-04 logging out leaves nothing about the account's badges on the device`() = screensTest {
         val me = member()
         val shown = MemoryShownBadges()
         val app = signedInTo(appOver(accountData = ForgettingShownBadges(shown)), me)
