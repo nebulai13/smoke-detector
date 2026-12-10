@@ -3040,9 +3040,11 @@ light and of dark mode, one per colour scheme.
 
 ### 6.4 Android client: the core (first part of step 10)
 
-**In progress.** The first part of step 10 is the same as for the web (§6.1): the core without screens, test first.
-The tests are written and fail; the code that makes them pass comes next. How to build and test, the versions, and
-which web tests were ported, changed or dropped: `android/README.md`.
+**Built** (the core; the Android parts come next). The first part of step 10 is the same as for the web (§6.1): the
+core without screens, test first. 128 of the 130 test runs pass; two tests of the auto sync cannot pass as written
+(they wait with `advanceUntilIdle()` for work in `runTest`'s `backgroundScope`, which it does not run) and go back to
+their owner. How to build and test, the versions, which web tests were ported, changed or dropped, and the decisions of
+the implementation (transport, locks, scopes): `android/README.md`.
 
 The Gradle project `android/` has two modules:
 
@@ -3093,6 +3095,18 @@ the end of `LogbookTest.kt`):
   sync answer, an unknown item status leaves the item pending, an unknown reason is "unknown", an unreadable day is left
   out, and unknown members are ignored.
 - Nothing prints a token or a password, including `toString()` of the request types.
+
+How the transport keeps "no silent repeat" without losing the fallback to another address of the host: OkHttp's
+`retryOnConnectionFailure` stays on, and a network interceptor fails any second attempt of a request that already went
+out on a connection (OkHttp still repeats once after a 408 or a 503 with `Retry-After: 0`, where the server says it did
+not act). A logout is noted as owed before it is sent. `LogbookStore` has a `syncLock`: one store object per user and
+process.
+
+Not verified yet, because it needs a device (`android/README.md` "What to check on a real device"): the token store
+on the Keystore (survives restarts, gone after logout and "clear storage", fails as "cannot tell" when the Keystore is
+reset), the outbox through flight mode, process death and WorkManager, a refresh while the connection drops, a captive
+portal, Logcat free of tokens, and two accounts one after the other on one phone. OkHttp on Android (as opposed to the
+JVM of the tests) and the fallback from IPv6 to IPv4 on a real network are unverified as well.
 
 ---
 

@@ -1,8 +1,8 @@
 # Smoke Detector — Android client
 
-Step 10 of the build plan (`docs/HLD.md` §10), first part: the core without screens (`docs/HLD.md` §6.4). **In
-progress:** the tests of the core are written and fail on purpose (every function of the core is still
-`TODO("not built yet")`); the code that makes them pass comes next.
+Step 10 of the build plan (`docs/HLD.md` §10), first part: the core without screens (`docs/HLD.md` §6.4). **Built:**
+`:core` is implemented and 128 of its 130 test runs pass; the two that fail are tests of the auto sync that cannot pass
+as written (see "State of the core" below). The Android parts (token storage, Room, WorkManager, screens) come next.
 
 ## Modules
 
@@ -76,8 +76,7 @@ and the Kotlin compiler runs inside the Gradle process (no separate Kotlin daemo
 `:app:assembleDebug` build with these limits. On a machine with memory to spare, raise them in your own
 `~/.gradle/gradle.properties`.
 
-`:core:test` prints every test with its result. Right now every test fails with `kotlin.NotImplementedError` (the
-build itself is green up to the test task).
+`:core:test` prints every test with its result.
 
 ## The tests, ported from the web core
 
@@ -97,8 +96,7 @@ cannot fire early.
 | — (audit of the iOS port) | `core/.../session/SessionNativeTest.kt` | — | — | — | — | 23 (32 runs) |
 | — (audit of the iOS port) | in `ApiTest.kt` and `LogbookTest.kt` | — | — | — | — | 1 + 3 |
 
-`./gradlew :core:test` runs 130 tests (parameterized cases counted one by one); all of them fail with
-`kotlin.NotImplementedError` until the core is built.
+`./gradlew :core:test` runs 130 tests (parameterized cases counted one by one).
 
 "Ported as is" may still add a check of the refresh token store. "Adapted" means the meaning is the same but what is checked is the native counterpart. In detail:
 
@@ -178,6 +176,43 @@ cannot fire early.
   before; values this version does not know in a sync answer do not block the outbox (an unknown item status leaves
   that item pending, an unknown reason is `Unknown`, a day it cannot read is left out, unknown members are ignored; the
   sync answer holds no product type).
+
+## State of the core
+
+What is built, and the decisions the tests do not pin down:
+
+- **Transport** (`api/Transport.kt`): one OkHttp client per process (`createServices`), derived with `newBuilder()` so
+  the session and every API share one connection pool. No redirect is followed, no cookie jar, no cache. The time limit
+  is OkHttp's call timeout per request (plus a margin of 1 s as a guard of its own); the socket limits are off. A
+  network error says whether the connection failed or the time limit ran out (`NetworkError.kind`).
+- **No silent repeat:** OkHttp's `retryOnConnectionFailure` stays **on**, because switched off it also stops OkHttp
+  from trying the next address of a host whose connection cannot be made, and after one lost answer OkHttp marks the
+  address that worked as failed (found by the lost-refresh tests: the retry went to `::1` and was refused). Instead a
+  network interceptor (`SendOnce`) fails any second attempt of a request that already went out on a connection, with a
+  `ProtocolException`, the one failure OkHttp never repeats. What OkHttp still repeats once: a 408 and a 503 with
+  `Retry-After: 0`, where the server's own answer says it did not act on the first.
+- **Session** (`session/HttpSession.kt`): the state in memory is guarded by a monitor (the getters are not `suspend`,
+  a logout forgets the token before anything is awaited); the token store and the flags are written only under one
+  `Mutex`, each write after checking that its session still counts (the generation, or the ticket of a login: of two
+  logins at once the one started last wins, and a logout or `end` cuts off every login started before it). The refresh
+  runs in a scope of the session (`SupervisorJob` + `Dispatchers.IO`), not in its caller: once sent, its rotated token
+  must be stored even when the caller is gone. A logout is noted as owed **before** it is sent, so an app killed in the
+  middle still delivers it; when the note cannot be written and the logout was not delivered, the refresh token is
+  removed instead. A login answer that arrives too late returns without signing in (no exception; the status tells).
+- **Logbook** (`logging/StoreLogbook.kt`): `LogbookStore` got a `syncLock` (a `Mutex`): two logbooks over one store
+  object take turns on it, so the app must keep one store object per user and process. A sync runs in a scope of the
+  logbook, shared by overlapping callers. `InMemoryLogbookStore` works on a copy per transaction, so a transaction that
+  throws changes nothing (as Room's would); its seq never goes back, also not after `clear`.
+- **Auto sync**: one job, a child of the given scope; the collectors subscribe before `startAutoSync` returns; each sync
+  is a child of the collector that started it.
+- **Two tests that cannot pass as written:** `AutoSyncTest` *NFR-03 syncs when it starts, when the connection comes
+  back and when the app comes to the front* and *NFR-03 a sync that fails is reported and does not stop the next one*.
+  They start the auto sync in `runTest`'s `backgroundScope` and then wait with `advanceUntilIdle()`, which in
+  kotlinx-coroutines-test 1.11 stops as soon as no *foreground* task is queued: a sync that a trigger starts is
+  background work and never runs (the first sync is counted only because the helper calls `runCurrent()`). Passing them
+  would need the auto sync to run on `Dispatchers.Unconfined` instead of the dispatcher of its scope, which would call
+  `onError` on whatever thread finished the sync. Proposed fix in the tests: `runCurrent()` after each emit (or start
+  in a foreground child scope of the test).
 
 ## What to check on a real device
 
