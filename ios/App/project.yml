@@ -1,4 +1,5 @@
-# XcodeGen spec of the iOS app (HLD §6.5). NOT USED on the build machine of step 9 so far (Linux: no Xcode).
+# XcodeGen spec of the iOS app (HLD §6.5). NOT USED on the build machine of step 9 so far (Linux: no Xcode): never
+# generated, never built. The first `xcodegen generate` on a Mac is its first check.
 # On a Mac: `brew install xcodegen`, then `cd ios/App && xcodegen generate` and open SmokeDetector.xcodeproj.
 # The generated .xcodeproj is not committed (see ios/.gitignore).
 name: SmokeDetector
@@ -8,6 +9,8 @@ options:
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
+  # English is the development language; German must be a known region too (the catalog has both).
+  developmentLanguage: en
 packages:
   SmokeDetectorCore:
     path: ../SmokeDetectorCore
@@ -16,6 +19,8 @@ targets:
     type: application
     platform: iOS
     sources:
+      # Sources/ (the app and its composition), Sources/Storage (Keychain, UserDefaults, the file logbook),
+      # Sources/Views (the thin SwiftUI views of the screen models).
       - path: Sources
       # The string catalog (English and German): the words of every screen model's `TextKey`.
       - path: Resources
@@ -35,3 +40,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_CFBundleDisplayName: Smoke Detector
+        # The string catalog is compiled into en.lproj and de.lproj (the views look words up in the app's language).
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+        SWIFT_EMIT_LOC_STRINGS: YES
+        SWIFT_STRICT_CONCURRENCY: complete
