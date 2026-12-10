@@ -13,8 +13,10 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,8 +48,9 @@ import java.time.Instant
 // - the epoch is raised by `clear` in the same transaction and never reset (also in `meta`);
 // - one `syncLock` per store object, and one store object per account and process (RoomLogbooks keeps them).
 // The database lives in the app's `databases/` directory: never in a backup (`allowBackup="false"`). It is NOT encrypted:
-// the logs (health data) are protected by the app's sandbox only. At a logout it is compacted (`VACUUM`), so that the
-// deleted rows do not linger in free pages.
+// the logs (health data) are protected by the app's sandbox only. Deleted rows are overwritten with zeros
+// (`PRAGMA secure_delete = ON` on the connection that writes), and at a logout the file is compacted (`VACUUM`, then the
+// write-ahead log emptied), so that the deleted rows do not linger in free pages or in the log.
 
 @Entity(tableName = "outbox", indices = [Index(value = ["id"], unique = true)])
 internal data class OutboxRow(@PrimaryKey val seq: Long, val id: String, val item: String)
@@ -147,18 +150,76 @@ internal class RoomLogbookStore(private val database: LogbookDatabase) : Logbook
     }
 
     /**
-     * Rewrites the database file without its free pages (`VACUUM`), then empties the write-ahead log into it: rows
-     * deleted by a `clear` (the logs of a user who logged out: health data) do not linger in free pages or in the log
-     * until SQLite happens to reuse them. Between two transactions of this store (it holds their lock), never inside one
-     * (SQLite refuses `VACUUM` there). A connection of Room that is reading at that moment makes SQLite answer "busy":
-     * then it fails, and the data is left as `clear` left it.
+     * Rewrites the database file without its free pages (`VACUUM`), then empties the write-ahead log into it
+     * (`PRAGMA wal_checkpoint(TRUNCATE)`): rows deleted by a `clear` (the logs of a user who logged out: health data) do
+     * not linger in free pages or in the log until SQLite happens to reuse them. Between two transactions of this store
+     * (it holds their lock), never inside one (SQLite refuses `VACUUM` there).
+     *
+     * The checkpoint answers one row (busy, log, checkpointed). `busy` is not 0 when a connection of Room was reading
+     * and the log could not be emptied: then it is tried again, up to [CHECKPOINT_TRIES] times with a short pause, and
+     * the last answer is returned for the caller to report. A `VACUUM` that SQLite refuses as busy throws.
      */
-    suspend fun compact() = oneAtATime.withLock {
+    suspend fun compact(): Checkpoint = oneAtATime.withLock {
         withContext(Dispatchers.IO) {
             val db = database.openHelper.writableDatabase
             db.execSQL("VACUUM")
-            db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+            var answer = Checkpoint(busy = 1, logPages = -1, checkpointedPages = -1, tries = 0)
+            for (attempt in 1..CHECKPOINT_TRIES) {
+                answer = db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { row ->
+                    if (!row.moveToFirst()) {
+                        Checkpoint(busy = 0, logPages = -1, checkpointedPages = -1, tries = attempt)
+                    } else {
+                        Checkpoint(busy = row.getInt(0), logPages = row.getInt(1), checkpointedPages = row.getInt(2), tries = attempt)
+                    }
+                }
+                if (answer.busy == 0) break
+                if (attempt < CHECKPOINT_TRIES) delay(CHECKPOINT_PAUSE_MS * attempt)
+            }
+            answer
         }
+    }
+
+    /**
+     * Closes the database for good (before its files are deleted): waits for the transaction that runs, then closes.
+     * A logbook that still holds this store fails from then on.
+     */
+    suspend fun close() = oneAtATime.withLock {
+        withContext(Dispatchers.IO) { database.close() }
+    }
+
+    /**
+     * The answer of the last `PRAGMA wal_checkpoint(TRUNCATE)` of [compact]: [busy] 0 when the log was emptied;
+     * [logPages] and [checkpointedPages] as SQLite counts them (-1 when it did not say); [tries] how often it was asked.
+     */
+    data class Checkpoint(val busy: Int, val logPages: Int, val checkpointedPages: Int, val tries: Int)
+
+    private companion object {
+        const val CHECKPOINT_TRIES = 5
+        const val CHECKPOINT_PAUSE_MS = 50L
+    }
+}
+
+/**
+ * Turns on `secure_delete` for the database when Room opens it: SQLite then overwrites deleted rows with zeros instead
+ * of leaving them in free pages. The pragma holds per connection; it is set inside a transaction, so on the connection
+ * that writes (the one every delete of a `clear` runs on). The answer (the value now in force) goes to [result]:
+ * `true` when it is on. Android's own SQLite is usually built with it on already; this makes it sure.
+ */
+internal class SecureDelete(private val result: (Boolean) -> Unit) : RoomDatabase.Callback() {
+    override fun onOpen(db: SupportSQLiteDatabase) {
+        val on = try {
+            db.beginTransaction()
+            try {
+                val value = db.query("PRAGMA secure_delete = ON").use { row -> if (row.moveToFirst()) row.getInt(0) else -1 }
+                db.setTransactionSuccessful()
+                value == 1
+            } finally {
+                db.endTransaction()
+            }
+        } catch (_: RuntimeException) {
+            false
+        }
+        result(on)
     }
 }
 
@@ -245,7 +306,9 @@ class RoomLogbooks(private val context: Context, private val apiFor: (String) ->
         // The id names a file: only what an id of the server can be (a UUID).
         require(ACCOUNT_ID.matches(userId)) { "Not an account id." }
         open.getOrPut(userId) {
-            val database = Room.databaseBuilder(context.applicationContext, LogbookDatabase::class.java, logbookStoreName(userId)).build()
+            val database = Room.databaseBuilder(context.applicationContext, LogbookDatabase::class.java, logbookStoreName(userId))
+                .addCallback(SecureDelete { on -> if (!on) logger.log("The logbook's database did not turn on secure_delete.") })
+                .build()
             val store = RoomLogbookStore(database)
             createLogbook(apiFor(userId), store) to store
         }.first
@@ -261,11 +324,37 @@ class RoomLogbooks(private val context: Context, private val apiFor: (String) ->
     suspend fun compact(userId: String) {
         val store = mutex.withLock { open[userId]?.second } ?: return
         try {
-            store.compact()
+            val checkpoint = store.compact()
+            if (checkpoint.busy != 0) {
+                // Numbers only: never anything of the data.
+                logger.log(
+                    "The logbook's write-ahead log could not be emptied after the logout (busy ${checkpoint.busy} after " +
+                        "${checkpoint.tries} tries; log ${checkpoint.logPages} pages, checkpointed ${checkpoint.checkpointedPages}).",
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             logger.log("The logbook could not be compacted after the logout (${e.javaClass.simpleName}).")
+        }
+    }
+
+    /**
+     * Deletes the logbook of [userId] from this device for good: the database is closed (if this process has it open)
+     * and dropped from the cache under the lock, then its files (`databases/<name>` with its `-wal`, `-shm` and
+     * `-journal`) are removed (`Context.deleteDatabase`). `true` when the files are gone or were never there.
+     *
+     * For when the account's data is erased for good (the account was deleted). There is no account deletion on Android
+     * yet, so nothing calls this. Not for a logout: there the store stays cached and is cleared and compacted instead
+     * (see [compact]), because a sync of that logbook may still be finishing. A [Logbook] handed out earlier for this
+     * account fails from then on; the next [logbookFor] opens a new, empty database.
+     */
+    suspend fun deleteForGood(userId: String): Boolean = mutex.withLock {
+        require(ACCOUNT_ID.matches(userId)) { "Not an account id." }
+        open.remove(userId)?.second?.close()
+        val name = logbookStoreName(userId)
+        withContext(Dispatchers.IO) {
+            context.applicationContext.deleteDatabase(name) || !context.applicationContext.getDatabasePath(name).exists()
         }
     }
 

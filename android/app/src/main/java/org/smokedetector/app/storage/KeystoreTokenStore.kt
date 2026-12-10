@@ -14,7 +14,9 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -34,11 +36,16 @@ import javax.crypto.spec.GCMParameterSpec
  * Two kinds of failure, kept apart so that the app can neither lose a good token nor be stuck on "cannot start":
  * - **Can never be read again: no token.** The file is cut short; its tag does not match (`AEADBadTagException`: the
  *   file was damaged, or it was sealed under another key); the key is gone (the Keystore was reset, the phone restored
- *   from an image) or permanently invalidated (`KeyPermanentlyInvalidatedException`). Trying again would fail the same
- *   way for ever, so the file is removed, [read] answers `null`, and the app starts signed out: the user logs in again.
+ *   from an image) or permanently unusable: it cannot be recovered (`UnrecoverableKeyException`) or the cipher refuses
+ *   it (`InvalidKeyException`, among them `KeyPermanentlyInvalidatedException`). Trying again would fail the same way
+ *   for ever, so the file is removed, [read] answers `null`, and the app starts signed out: the user logs in again.
  * - **May pass: "cannot tell".** The Keystore does not answer or throws something else, the file cannot be read now.
  *   Thrown as an [IOException] (without the device's message, which could name anything): the core keeps the user's
  *   state and the start can be tried again.
+ *
+ * Writing: a key that is permanently unusable (the same exceptions) is deleted from the Keystore and a new one is made,
+ * so that a login can store its token; the token sealed under the old key could never be read again anyway. Any other
+ * failure of a write is an [IOException].
  */
 class KeystoreTokenStore(private val file: File, private val logger: CoreLogger) : TokenStore {
     private val mutex = Mutex()
@@ -53,8 +60,8 @@ class KeystoreTokenStore(private val file: File, private val logger: CoreLogger)
                 return@withContext null
             }
             if (bytes.size <= IV_BYTES) return@withContext lost("The stored refresh token is cut short")
-            val key = existingKey() ?: return@withContext lost("The key of the stored refresh token is gone")
             try {
+                val key = existingKey() ?: return@withContext lost("The key of the stored refresh token is gone")
                 storage("read") {
                     val cipher = Cipher.getInstance(TRANSFORMATION)
                     cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
@@ -75,10 +82,19 @@ class KeystoreTokenStore(private val file: File, private val logger: CoreLogger)
 
     override suspend fun write(refreshToken: String): Unit = mutex.withLock {
         withContext(Dispatchers.IO) {
-            storage("write") {
-                val cipher = Cipher.getInstance(TRANSFORMATION)
+            val cipher = storage("write") { Cipher.getInstance(TRANSFORMATION) }
+            try {
                 // The Keystore chooses the IV: a key that is not allowed to take a caller's IV cannot be misused.
-                cipher.init(Cipher.ENCRYPT_MODE, existingKey() ?: newKey())
+                storage("write") { cipher.init(Cipher.ENCRYPT_MODE, existingKey() ?: newKey()) }
+            } catch (e: NeverReadable) {
+                // The key can never be used again: replaced, so that the login can keep its token.
+                logger.log("${e.reason}; the key is replaced.")
+                storage("replace the key") {
+                    keyStore().deleteEntry(ALIAS)
+                    cipher.init(Cipher.ENCRYPT_MODE, newKey())
+                }
+            }
+            storage("write") {
                 val sealed = cipher.iv + cipher.doFinal(refreshToken.toByteArray(Charsets.UTF_8))
                 val stream = atomic.startWrite()
                 try {
@@ -119,7 +135,8 @@ class KeystoreTokenStore(private val file: File, private val logger: CoreLogger)
 
     /**
      * Turns the Keystore's and the cipher's exceptions into an [IOException] without their message (never logged), and
-     * the ones that mean "never readable again" into [NeverReadable].
+     * the ones that mean "never readable again" (a tag that does not match, a key that is permanently unusable) into
+     * [NeverReadable].
      */
     private inline fun <T> storage(what: String, block: () -> T): T = try {
         block()
@@ -129,6 +146,10 @@ class KeystoreTokenStore(private val file: File, private val logger: CoreLogger)
         throw NeverReadable("The stored refresh token does not match its key (${e.javaClass.simpleName})")
     } catch (e: KeyPermanentlyInvalidatedException) {
         throw NeverReadable("The key of the stored refresh token was invalidated (${e.javaClass.simpleName})")
+    } catch (e: InvalidKeyException) {
+        throw NeverReadable("The key of the stored refresh token is refused (${e.javaClass.simpleName})")
+    } catch (e: UnrecoverableKeyException) {
+        throw NeverReadable("The key of the stored refresh token cannot be recovered (${e.javaClass.simpleName})")
     } catch (e: GeneralSecurityException) {
         throw IOException("The refresh token store could not $what (${e.javaClass.simpleName}).")
     } catch (e: RuntimeException) {
