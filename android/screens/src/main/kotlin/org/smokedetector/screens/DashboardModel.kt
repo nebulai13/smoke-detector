@@ -2,6 +2,7 @@ package org.smokedetector.screens
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -162,7 +163,18 @@ public data class DashboardState(
     val message: Text? = null,
     val loggingOut: Boolean = false,
     val logoutQuestion: Text? = null,
-)
+) {
+    /**
+     * Keys and type names only (NFR-06): no count of the day, no name of a friend, no number of the progress. The texts
+     * print their keys ([Text.toString]); the day, the progress and the lists are said only by whether they are there.
+     */
+    override fun toString(): String =
+        "DashboardState(today=${today != null}, count=$count, countWords=$countWords, loadError=$loadError, product=$product, " +
+            "productsOpen=$productsOpen, canLog=$canLog, waiting=$waiting, canUndo=$canUndo, rejections=${rejections.size}, " +
+            "nudges=${nudges.size}, canCheckIn=$canCheckIn, checkedIn=$checkedIn, checkingIn=$checkingIn, " +
+            "celebration=${celebration != null}, openDays=${openDays.size}, progress=${progress != null}, message=$message, " +
+            "loggingOut=$loggingOut, logoutQuestion=$logoutQuestion)"
+}
 
 /**
  * The product each account logged last on this device (the web's `products.ts`, kept in `localStorage` there):
@@ -245,15 +257,23 @@ public class DashboardModel internal constructor(
     //   this run alone. The core's auto sync calls the same function.
     private val lock = Any()
     private val job = SupervisorJob(scope.coroutineContext[Job])
-    private val own = CoroutineScope(scope.coroutineContext + job)
+
+    // Nothing escapes the model (a logbook that throws where nobody expected it, an answer that cannot be read): it is
+    // said on the screen as "something unexpected", never thrown to the thread.
+    private val nothingEscapes = CoroutineExceptionHandler { _, _ -> change { message = words(StringKey.ProblemUnexpected) } }
+    private val own = CoroutineScope(scope.coroutineContext + job + nothingEscapes)
     private val syncing = Mutex()
     private val api = services.apiFor(me.id)
 
     // Guarded by `lock`.
     private var alive = true
     private var serverDay: Day? = null
-    // Raised with every day taken over, so that an older answer does not replace a newer one.
+    // Raised with every day taken over, so that an older answer does not replace a newer one; [progressStamp] the same
+    // for the progress (a check-in's answer is newer than a reload asked before it).
     private var stamp = 0L
+    private var progressStamp = 0L
+    // The date whose two earlier days were loaded; `null` until they were (a failure is asked again at the next reload).
+    private var earlierFor: String? = null
     private var loadedOnce = false
     private var loadError: Text? = null
     private var progress: Progress? = null
@@ -376,6 +396,13 @@ public class DashboardModel internal constructor(
             } catch (_: Exception) {
                 // The choice is lost: the plan's product is the big button's again next time.
             }
+            // A logout came while the product was being written (the write may have landed after the device forgot the
+            // account): forgotten again, and nothing is logged. The logout's clearing is never waited for.
+            if (isLeaving()) {
+                withContext(NonCancellable) { forgetQuietly() }
+                change { unsettled.remove(key) }
+                return@launch
+            }
             val entry = try {
                 logbook().log(LogInput(chosen))
             } catch (e: CancellationException) {
@@ -389,6 +416,16 @@ public class DashboardModel internal constructor(
                 }
                 return@launch
             }
+            // A logout came while the log was being written: what it wrote is taken out again (the logbook may have been
+            // emptied before the write landed).
+            if (isLeaving()) {
+                withContext(NonCancellable) {
+                    quietly { logbook().remove(entry.id) }
+                    forgetQuietly()
+                }
+                change { unsettled.remove(key) }
+                return@launch
+            }
             change {
                 unsettled[key]?.written = true
                 lastLog = LastLog(key, entry.id, entry.count)
@@ -400,29 +437,41 @@ public class DashboardModel internal constructor(
 
     /** "Undo": takes back the last log of this visit. */
     public fun undo(): Job {
-        val (last, key) = synchronized(lock) {
+        val last = synchronized(lock) {
             val last = lastLog ?: return Job().apply { complete() }
+            if (loggingOut || leaving) return Job().apply { complete() }
             lastLog = null
-            // Not counted by the server yet: only this visit's +1 goes. Counted already: one less on top of its count.
-            val key = if (unsettled.remove(last.key) != null) null else "undo-${last.key}".also { unsettled[it] = Unsettled(-last.count) }
             publish()
-            last to key
+            last
         }
 
         return own.launch {
-            val book = try {
-                logbook().also { it.remove(last.id) }
+            try {
+                logbook().remove(last.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Not taken back: the log is still there and still counted, and Undo can be tried again.
+                change {
+                    if (lastLog == null) lastLog = last
+                    message = words(StringKey.ProblemUnexpected)
+                }
+                return@launch
+            }
+            // Taken back. Not counted by the server yet: only this visit's +1 goes. Counted already: one less on top.
+            change {
+                if (unsettled.remove(last.key) == null) unsettled["undo-${last.key}"] = Unsettled(-last.count, written = true)
+                message = null
+            }
+            val waiting = try {
+                logbook().pending()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 change { message = words(StringKey.ProblemUnexpected) }
-                return@launch
+                null
             }
-            val waiting = book.pending()
-            change {
-                if (key != null) unsettled[key]?.written = true
-                pending = waiting
-            }
+            if (waiting != null) change { pending = waiting }
             quietSync()
         }
     }
@@ -458,7 +507,7 @@ public class DashboardModel internal constructor(
     /** "Done for today" ([date] the server's today) or "Check in …" of an open day. */
     public fun checkIn(date: String): Job {
         synchronized(lock) {
-            if (checkingIn || !alive) return Job().apply { complete() }
+            if (checkingIn || !alive || loggingOut || leaving) return Job().apply { complete() }
             checkingIn = true
             message = null
             publish()
@@ -523,29 +572,35 @@ public class DashboardModel internal constructor(
 
     /** `since`: the stamp from which a day taken meanwhile is newer than this answer (default: when it is asked). */
     private suspend fun loadDashboard(since: Long? = null) {
-        val at = since ?: synchronized(lock) { stamp }
+        val (at, progressAt) = synchronized(lock) { (since ?: stamp) to progressStamp }
         val dashboard = try {
             contractJson.decodeFromJsonElement(Dashboard.serializer(), api.get("/me/dashboard") ?: throw unexpected())
+                .also { if (!isDate(it.today.date)) throw unexpected() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             when {
-                // Another account's token: nothing of this account is asked with it, and nothing changes.
-                e is WrongAccountError -> Unit
                 e is ApiProblem && e.type == "plan_required" -> if (isAlive()) onPlanRequired()
-                // Once the dashboard is shown, a reload that fails (in the background) changes nothing.
+                // Once the dashboard is shown, a reload that fails (in the background) changes nothing. Before, the
+                // problem is said with "Try again", also for a token that is another account's (it may be this account's
+                // again by then).
                 else -> change { if (!loadedOnce) loadError = explain(if (e is IllegalArgumentException) unexpected() else e).message }
             }
             return
         }
         var dates: Pair<String?, String>? = null
+        var earlierMissing: String? = null
         change {
             loadedOnce = true
             loadError = null
-            progress = dashboard.progress
+            // An older answer never replaces what a newer one (a check-in) brought.
+            if (progressStamp == progressAt) progress = dashboard.progress
             if (stamp == at) dates = takeDay(dashboard.today)
+            earlierMissing = serverDay?.date?.takeIf { earlierFor != it && dates == null }
         }
         dates?.let { (before, now) -> dateChanged(before, now) }
+        // The earlier days of the same date that could not be loaded before are asked again.
+        earlierMissing?.let { loadEarlier(it) }
     }
 
     /**
@@ -557,10 +612,17 @@ public class DashboardModel internal constructor(
         serverDay = day
         stamp += 1
         if (before == day.date) return null
+        // Everything of the day before goes in the same change: its earlier days, its nudges, its celebration, "Undo"
+        // (it would take back a log of another day) and the optimistic +1s (the logs that wait belong to their day).
+        earlier = emptyList()
+        earlierFor = null
         if (before != null) {
             nudges = emptyList()
             // An answer still on its way may be of the day before: only a question asked from now on counts.
             nudgesAsked += 1
+            celebration = null
+            lastLog = null
+            unsettled.clear()
         }
         return before to day.date
     }
@@ -580,7 +642,17 @@ public class DashboardModel internal constructor(
                 api.get("/days", query = linkedMapOf("from" to date.minusDays(2).toString(), "to" to date.minusDays(1).toString())) ?: return,
             )
         } ?: return
-        change { if (serverDay?.date == today) earlier = list.days }
+        // A day the UI could not write is not shown; that something is wrong is said.
+        if (list.days.any { !isDate(it.date) }) {
+            change { message = words(StringKey.ProblemUnexpected) }
+            return
+        }
+        change {
+            if (serverDay?.date == today) {
+                earlier = list.days
+                earlierFor = today
+            }
+        }
     }
 
     /** Who nudged the user today. Silent on failure: a nudge is a hint, and the dashboard works without it. */
@@ -627,12 +699,19 @@ public class DashboardModel internal constructor(
                 val done = outcome.accepted + outcome.rejected.size
                 sent = sent || done > 0
                 refused = refused || outcome.rejected.isNotEmpty()
+                // Only the day the dashboard knows as today: without it, a day of the answer may be an old one (logs of
+                // yesterday sent after midnight), and nothing is guessed.
                 val date = synchronized(lock) { serverDay?.date }
-                day = (if (date == null) outcome.days.lastOrNull() else outcome.days.firstOrNull { it.date == date }) ?: day
+                day = (if (date == null) null else outcome.days.firstOrNull { it.date == date }) ?: day
                 // Written before the outbox is counted: if it is empty then, these are all in the server's count.
                 val written = synchronized(lock) { unsettled.filterValues { it.written }.keys.toList() }
                 val waiting = book.pending()
-                change { pending = waiting }
+                change {
+                    pending = waiting
+                    // More written changes than items that wait: the oldest have left the outbox (counted by the server,
+                    // or refused), so they are no longer added on top: a reload after a partial sync counts them once.
+                    written.take(maxOf(0, written.size - waiting)).forEach { unsettled.remove(it) }
+                }
                 // More than one batch, or a log that was corrected while its batch was on its way.
                 if (outcome.status == SyncStatus.Synced && waiting > 0 && done > 0 && round < MAX_ROUNDS) continue
                 if (outcome.status == SyncStatus.Synced && waiting == 0) {
@@ -659,6 +738,9 @@ public class DashboardModel internal constructor(
             change { dates = takeDay(taken) }
             dates?.let { (was, now) -> dateChanged(was, now) }
         } else if (sent || before > 0) {
+            // The server's day changed with what was sent: a reload asked before now (the one of the start, say) is
+            // older than this one and must not replace it, whichever answer arrives first.
+            change { stamp += 1 }
             loadDashboard()
         }
     }
@@ -669,6 +751,7 @@ public class DashboardModel internal constructor(
         // What waits first: the check-in confirms the count, which must hold every log (FR-LOG-04).
         syncNow()
         if (logbook().pending() > 0) throw NetworkError()
+        val at = synchronized(lock) { stamp }
         val result = contractJson.decodeFromJsonElement(
             CheckInResult.serializer(),
             api.post("/days/{date}/check-in", pathParams = mapOf("date" to date)) ?: throw unexpected(),
@@ -676,7 +759,12 @@ public class DashboardModel internal constructor(
         var dates: Pair<String?, String>? = null
         change {
             progress = result.progress
-            if (serverDay?.date == result.day.date) dates = takeDay(result.day)
+            progressStamp += 1
+            val current = serverDay
+            if (current?.date == result.day.date) {
+                // A newer day (a sync that brought a log meanwhile) is not replaced; it is checked in all the same.
+                if (stamp == at) dates = takeDay(result.day) else serverDay = current.copy(checkedIn = current.checkedIn || result.day.checkedIn)
+            }
             earlier = earlier.map { if (it.date == result.day.date) result.day else it }
             celebration = celebrate(date, result.events)
         }
@@ -735,6 +823,13 @@ public class DashboardModel internal constructor(
 
     // --- logging out ---
 
+    private fun isLeaving(): Boolean = synchronized(lock) { leaving || !alive }
+
+    /** Forgets what the device keeps for the account (also the product logged last). Never throws. */
+    private suspend fun forgetQuietly() {
+        quietly { device.accountData.forget(me.id) }
+    }
+
     private suspend fun leave() {
         // From here on nothing more is logged: the logbook is being emptied.
         change { leaving = true }
@@ -757,9 +852,15 @@ public class DashboardModel internal constructor(
     }
 
     /** The days before today that are open and not checked in, oldest first. Must be called holding [lock]. */
-    private fun openDays(): List<Day> = earlier
-        .filter { it.status == DayStatus.Provisional && !it.checkedIn && it.date != serverDay?.date }
-        .sortedBy { it.date }
+    private fun openDays(): List<Day> {
+        val today = serverDay?.date ?: return emptyList()
+        val before = LocalDate.parse(today)
+        // Only the two days before the server's today, whatever else an answer holds.
+        val candidates = setOf(before.minusDays(1).toString(), before.minusDays(2).toString())
+        return earlier
+            .filter { it.status == DayStatus.Provisional && !it.checkedIn && it.date in candidates }
+            .sortedBy { it.date }
+    }
 
     /** Builds the whole state from the fields. Must be called holding [lock]. */
     private fun publish() {
@@ -839,6 +940,14 @@ public class DashboardModel internal constructor(
         fun yesterdayOf(date: String?): String? = date?.let { LocalDate.parse(it).minusDays(1).toString() }
 
         fun unexpected() = ApiProblem(200, "unexpected_response", "Unexpected response")
+
+        /** A local day as the contract writes it, `YYYY-MM-DD`, that is a real date. */
+        fun isDate(text: String): Boolean = try {
+            LocalDate.parse(text)
+            true
+        } catch (_: java.time.format.DateTimeParseException) {
+            false
+        }
 
         /** Runs a request whose failure is silent (the nudges, the earlier days, the rejections). */
         inline fun <T> quietly(block: () -> T): T? = try {
