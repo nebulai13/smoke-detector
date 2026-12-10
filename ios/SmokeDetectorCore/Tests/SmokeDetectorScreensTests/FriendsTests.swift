@@ -458,7 +458,7 @@ final class FriendsTests: XCTestCase {
     }
 
     @MainActor
-    func test_FR_FRND_01_the_invite_link_asks_its_owner_as_soon_as_it_is_opened_by_somebody_who_is_signed_in() async throws {
+    func test_FR_FRND_01_the_invite_link_asks_its_owner_once_the_user_confirmed_it_when_opened_by_somebody_who_is_signed_in() async throws {
         let phone = Phone()
         phone.givenSomebodyIsSignedIn()
         phone.givenFriends()
@@ -473,12 +473,16 @@ final class FriendsTests: XCTestCase {
         XCTAssertEqual(app.route, .friends)
         let model = try XCTUnwrap(FriendsModel(app: app))
         await model.open()
+        // Changed in slice 4 (the audit of slice 3, I3): a request from a link is asked first, and sent on `confirm()`.
+        XCTAssertEqual(model.question, .sendInvite(code: INVITE_CODE))
+        XCTAssertEqual(phone.count("POST", "/friends/requests"), 0)
+        await model.confirm()
         XCTAssertEqual(model.status, Phrase(.friendsRequestSent, .text("Erin"), .text("Erin")))
         XCTAssertEqual(phone.bodies("POST", "/friends/requests"), [["code": "K7M2QX9RTB"]])
     }
 
     @MainActor
-    func test_FR_FRND_01_the_invite_link_of_somebody_who_is_signed_out_leads_through_the_login_and_then_asks() async throws {
+    func test_FR_FRND_01_the_invite_link_of_somebody_who_is_signed_out_leads_through_the_login_and_then_asks_once_confirmed() async throws {
         let phone = Phone()
         phone.givenNobodyIsSignedIn()
         let app = phone.app()
@@ -503,6 +507,10 @@ final class FriendsTests: XCTestCase {
         await waitForRoute(app, .friends)
         let model = try XCTUnwrap(FriendsModel(app: app))
         await model.open()
+        // Changed in slice 4 (the audit of slice 3, I3): a request from a link is asked first, and sent on `confirm()`.
+        XCTAssertEqual(model.question, .sendInvite(code: INVITE_CODE))
+        XCTAssertEqual(phone.count("POST", "/friends/requests"), 0)
+        await model.confirm()
         XCTAssertEqual(model.status, Phrase(.friendsRequestSent, .text("Erin"), .text("Erin")))
         XCTAssertEqual(phone.bodies("POST", "/friends/requests"), [["code": "K7M2QX9RTB"]])
     }
@@ -518,6 +526,10 @@ final class FriendsTests: XCTestCase {
         await app.start()
         let first = try XCTUnwrap(FriendsModel(app: app))
         await first.open()
+        // Changed in slice 4 (the audit of slice 3, I3): a request from a link is asked first, and sent on `confirm()`.
+        XCTAssertEqual(first.question, .sendInvite(code: INVITE_CODE))
+        XCTAssertEqual(phone.count("POST", "/friends/requests"), 0)
+        await first.confirm()
         XCTAssertEqual(first.status, Phrase(.friendsRequestSent, .text("Erin"), .text("Erin")))
 
         // Back to the dashboard and to the friends again (the web: the back button).

@@ -555,6 +555,11 @@ public enum FriendsQuestion: Equatable, Sendable {
     case remove(userId: String, name: String)
     case block(userId: String, name: String)
     case renewCode
+    // slice 4 (the audit of slice 3, I3): a friend request from a LINK is sent only after the user confirmed it (any
+    // app or web page can open the app's link). Words: `friends.linkQuestion`, `friends.linkQuestionText` with the
+    // code, `friends.linkKeep` (the safe answer: the invite is dropped), `friends.send` (sends it). See
+    // `FriendsModel.inviteArrived()`.
+    case sendInvite(code: String)
 }
 
 /// The words of a question (an alert): title, text, the safe answer, the answer that acts.

@@ -194,6 +194,35 @@ public actor FileLogbookStore: LogbookStore {
         contents.outbox.append(OutboxEntry(seq: contents.lastGivenSeq, item: item))
     }
 
+    // MARK: - slice 4: what the audit of the dashboard round found (NOT BUILT YET)
+    //
+    // - A3: only a file that was READ and cannot be DECODED is moved aside. A file that cannot be read at all
+    //   (permissions, an I/O error, the data protection of a locked phone) is left exactly as it is and `init` throws:
+    //   its unsent logs may be fine, and the next open tries again. (Changes the rule above "a file that cannot be read
+    //   or decoded is moved aside", and the test `FileLogbookStoreTests.test_NFR_03_a_file_that_cannot_be_read_…`.)
+    // - A4: `erase()` and `FileLogbookStore.erase(userId:directory:)` delete the user's file, every file of this user
+    //   moved aside (`<file>.corrupt`, `<file>.corrupt-N`) and leftover temporary files of this store. The store writes
+    //   through a temporary file of its own, `<file name>.tmp-<anything>` in the same directory, renamed over the file
+    //   (so that a write cut off by a crash leaves a file `erase` knows); nothing of another user is touched.
+    // - A5: a store that started empty because its file could not be decoded answers `takeLossNotice()` with `true`
+    //   once. What the app logs about it is `StorageReport.logsLost.logLine`: never the file's name or the user id.
+    // - A6: `settle` prunes `known` (see `LogbookStore`).
+
+    /// See `LogbookStore.erase()`. Afterwards the store is empty in memory; a later write begins a new file.
+    public func erase() async throws {
+        // NOT BUILT YET
+    }
+
+    /// Deletes the logbook files of `userId` in `directory` without opening them (also a file that cannot be read):
+    /// the file, every file moved aside and the leftover temporary files of this user. Missing files are no error.
+    public static func erase(userId: String, directory: URL) throws {
+        // NOT BUILT YET
+    }
+
+    public func takeLossNotice() async -> Bool {
+        false // NOT BUILT YET
+    }
+
     /// Renames the file to `<name>.corrupt`, or `.corrupt-2`, `.corrupt-3`, … when that exists. Throws when it
     /// cannot be moved.
     private static func moveAside(_ file: URL) throws -> URL {
