@@ -9,6 +9,12 @@ import org.smokedetector.core.session.Session
 import org.smokedetector.core.session.userIdOfToken
 
 /**
+ * The largest answer body the core reads, in bytes (1 MiB). A larger one is not read into memory: the call fails with
+ * `ApiProblem` `unexpected_response` (the contract has no answer near that size).
+ */
+public const val MAX_ANSWER_BYTES: Long = 1L shl 20
+
+/**
  * The access to the API (`/api/v1`, `api/openapi.yaml`), ported from the web core (`web/src/core/api/api.ts`).
  *
  * A call answers with the JSON body of the success (`null` for an answer without a body, such as 204) and throws for
@@ -31,12 +37,6 @@ import org.smokedetector.core.session.userIdOfToken
  * There are no cookies: the client keeps no cookie jar, and the refresh token travels in the body of the auth calls
  * (see [org.smokedetector.core.session.TokenStore]).
  */
-/**
- * The largest answer body the core reads, in bytes (1 MiB). A larger one is not read into memory: the call fails with
- * `ApiProblem` `unexpected_response` (the contract has no answer near that size).
- */
-public const val MAX_ANSWER_BYTES: Long = 1L shl 20
-
 public interface Api {
     public suspend fun get(
         path: String,
@@ -98,7 +98,7 @@ public fun createApi(
     asUser: String? = null,
     timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     httpClient: OkHttpClient? = null,
-): Api = HttpApi(baseUrl.trimEnd('/'), session, asUser, timeoutMs, coreHttpClient(httpClient))
+): Api = HttpApi(checkedBaseUrl(baseUrl), session, asUser, timeoutMs, coreHttpClient(httpClient))
 
 private class HttpApi(
     private val baseUrl: String,
@@ -131,6 +131,8 @@ private class HttpApi(
     ): JsonElement? {
         // Before anything is sent: a parameter that would lead elsewhere fails here, not on the server.
         val url = urlOf(path, pathParams, query)
+        // A rotated refresh token the store could not take before is written now, before anything else goes out.
+        session.writeHeldToken()
         val generationUsed = session.generation()
         val tokenUsed = session.accessToken()
         val first = sendOnce(method, url, body, tokenUsed)
