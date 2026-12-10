@@ -63,11 +63,34 @@ kinds = {
     'dashboard.streakEndedOn': 't', 'dashboard.nudgedBy': 't',
     'event.under_limit_day': 'n', 'event.streak_extended': 'n', 'event.streak_milestone': 'n', 'event.level_up': 'n',
     'progress.days': 'n', 'progress.toNextLevelValue': 'nn', 'logout.lost': 'n',
+    # slice 3: friends, duels, leagues
+    'friends.level': 'n', 'friends.xp': 'n', 'friends.checkInStreak': 'n', 'friends.underLimitStreak': 'n',
+    'friends.badges': 'n',
+    'friends.badgesOf': 't', 'friends.milestonesOf': 't', 'friends.removeName': 't', 'friends.blockName': 't',
+    'friends.incoming': 't', 'friends.acceptName': 't', 'friends.declineName': 't', 'friends.outgoing': 't',
+    'friends.withdrawName': 't', 'friends.requestSent': 'tt', 'friends.nowFriends': 't', 'friends.declined': 't',
+    'friends.withdrawn': 't', 'friends.removeQuestion': 't', 'friends.removeText': 't', 'friends.removeKeep': 't',
+    'friends.removed': 't', 'friends.blockQuestion': 't', 'friends.blockText': 'tt', 'friends.blocked': 't',
+    'friends.unblockName': 't', 'friends.unblocked': 't', 'friends.nudgeName': 't', 'friends.nudged': 'tt',
+    'friends.alreadyNudged': 't', 'friends.problem.friendGone': 't', 'friends.problem.blockGone': 't',
+    'duels.incoming': 'tt', 'duels.answerUntil': 't', 'duels.acceptName': 't', 'duels.declineName': 't',
+    'duels.accepted': 'tt', 'duels.acceptedNoDate': 't', 'duels.declined': 't', 'duels.outgoing': 't',
+    'duels.withdrawName': 't', 'duels.withdrawn': 't', 'duels.against': 't', 'duels.dates': 'ttt',
+    'duels.percentYouLess': 'n', 'duels.percentYouMore': 'n', 'duels.percentTheyLess': 'tn', 'duels.percentTheyMore': 'tn',
+    'duels.counted': 'tn', 'duels.behind': 't', 'duels.showDaysName': 't', 'duels.daysTable': 't',
+    'duels.won': 't', 'duels.lost': 't', 'duels.draw': 't', 'duels.xp': 'n', 'duels.declinedByThem': 't',
+    'duels.expiredMine': 't', 'duels.expiredTheirs': 't', 'duels.challenged': 't',
+    'leagues.dates': 'tt', 'leagues.rank': 'n', 'leagues.percentLess': 'n', 'leagues.percentMore': 'n',
+    'leagues.smokeFree': 'n', 'leagues.checkIns': 'n', 'leagues.counted': 'n',
+    'leagues.award': 'tnn', 'leagues.awardNoXp': 'tn', 'leagues.xp': 'n',
 }
 plural = {
     'problem.rateLimited', 'offline.logged',
     'dashboard.left', 'dashboard.waiting', 'event.under_limit_day', 'event.streak_extended', 'event.streak_milestone',
     'progress.days', 'logout.lost',
+    # slice 3
+    'friends.checkInStreak', 'friends.underLimitStreak', 'friends.badges', 'duels.counted',
+    'leagues.smokeFree', 'leagues.checkIns', 'leagues.counted',
 }
 app_only = {
     'onboarding.disclaimer': (
@@ -89,6 +112,10 @@ app_only = {
     'dashboard.streakEndedOn': (
         '%@ is not checked in yet, and that ended your check-in streak. Check it in while it is open, and the streak goes on.',
         'Für den %@ fehlt noch der Check-in, und das hat deine Check-in-Serie beendet. Hol ihn nach, solange der Tag offen ist, dann läuft die Serie weiter.'),
+    # slice 3: the share sheet in place of the web's clipboard
+    'friends.share': (
+        'Share the link',
+        'Link teilen'),
 }
 
 
@@ -103,6 +130,17 @@ def convert(key, value):
     result = re.sub(r'\{\{[^}]+\}\}', placeholder, value)
     assert next(wanted, None) is None, f'{key}: fewer placeholders on the web than declared'
     return result
+
+
+# slice 3: the sentences with a percentage are the web's words with the percent sign escaped (`%%`), which a format
+# string needs; under keys of the app's own (`TextKey.percentKeysOfTheWeb`).
+percent_keys = {
+    'duels.percentYouLess': 'duels.youLess', 'duels.percentYouMore': 'duels.youMore',
+    'duels.percentTheyLess': 'duels.theyLess', 'duels.percentTheyMore': 'duels.theyMore',
+    'leagues.percentLess': 'leagues.less', 'leagues.percentMore': 'leagues.more',
+}
+for app_key, web_key in percent_keys.items():
+    app_only[app_key] = tuple(convert(app_key, table[web_key].replace('%', '%%')) for table in (en, de))
 
 
 def unit(value):
@@ -124,7 +162,8 @@ for key in keys:
             locs[lang] = unit(convert(key, table[key]))
     strings[key] = {'extractionState': 'manual', 'localizations': locs}
     if key in app_only:
-        strings[key]['comment'] = 'The app\'s own words (not on the web).'
+        strings[key]['comment'] = ('The web\'s words with the percent sign escaped.' if key in percent_keys
+                                   else 'The app\'s own words (not on the web).')
 catalog = {'sourceLanguage': 'en', 'strings': dict(sorted(strings.items())), 'version': '1.0'}
 print(json.dumps(catalog, ensure_ascii=False, indent=2))
 print(len(keys), 'keys', file=sys.stderr)

@@ -326,14 +326,14 @@ public enum TextKey: String, Hashable, Sendable, CaseIterable {
         case .dashboardLog, .inboxSentTo, .dashboardCheckInDay, .dashboardStreakEndedOn, .dashboardNudgedBy:
             [.text]
         default:
-            []
+            TextKey.slice3ArgumentKinds[self] ?? []
         }
     }
 
     /// Whether the catalog has a plural form of the key (English and German: `one` and `other`), chosen by its
     /// `%lld` argument.
     public var isPlural: Bool {
-        TextKey.plurals.contains(self)
+        TextKey.plurals.contains(self) || TextKey.slice3Plurals.contains(self)
     }
 
     /// The keys with plural forms.
@@ -343,9 +343,316 @@ public enum TextKey: String, Hashable, Sendable, CaseIterable {
     ]
 
     /// The keys the web does not have: their words are the app's own.
-    public static let appOnly: Set<TextKey> = [
+    public static let appOnly: Set<TextKey> = TextKey.slice3AppOnly.union([
         .onboardingDisclaimer, .registerOutdatedApp, .inboxThenLogIn, .forgotLinkOpensWeb,
         .dashboardNotKept, .dashboardStreakEndedOn,
+    ])
+
+    // MARK: - slice 3: friends, duels, leagues, the main menu
+    //
+    // The words of the web (`friends.*`, `duels.*`, `leagues.*`, `nav.*`, `social.limit`, `login.invite`,
+    // `badges.name.*`, `milestones.time.*`). Their placeholders are in `slice3ArgumentKinds`, their plurals in
+    // `slice3Plurals`, the app's own in `slice3AppOnly` (read by `argumentKinds`, `isPlural` and `appOnly` above).
+    // Left out on purpose: `friends.copy`, `friends.copied`, `friends.inviteLink`, `friends.inviteLinkHint` (the
+    // browser's clipboard: the app shares the link with the share sheet, `friends.share`), `nav.label` (a tab bar has no
+    // name), `leagues.ordinal*` (`OrdinalWords`).
+
+    // the main menu
+    case navToday = "nav.today"
+    case navFriends = "nav.friends"
+    case navDuels = "nav.duels"
+    case navLeagues = "nav.leagues"
+    case navMore = "nav.more"
+
+    /// The login while an invite link waits.
+    case loginInvite = "login.invite"
+    /// The daily limit of reactions and nudges together (a 429 of `POST /friends/nudge`).
+    case socialLimit = "social.limit"
+
+    // the friends screen
+    case friendsTitle = "friends.title"
+    case friendsListTitle = "friends.listTitle"
+    case friendsNone = "friends.none"
+    /// `%lld`: the level.
+    case friendsLevel = "friends.level"
+    /// `%lld`: the XP.
+    case friendsXp = "friends.xp"
+    /// Plural, `%lld` days.
+    case friendsCheckInStreak = "friends.checkInStreak"
+    /// Plural, `%lld` days.
+    case friendsUnderLimitStreak = "friends.underLimitStreak"
+    /// Plural, `%lld` badges.
+    case friendsBadges = "friends.badges"
+    case friendsBadgesLead = "friends.badgesLead"
+    case friendsMilestonesLead = "friends.milestonesLead"
+    case friendsBadgesOf = "friends.badgesOf"
+    case friendsMilestonesOf = "friends.milestonesOf"
+    case friendsRemove = "friends.remove"
+    case friendsRemoveName = "friends.removeName"
+    case friendsBlock = "friends.block"
+    case friendsBlockName = "friends.blockName"
+    case friendsIncomingTitle = "friends.incomingTitle"
+    case friendsIncoming = "friends.incoming"
+    case friendsAccept = "friends.accept"
+    case friendsAcceptName = "friends.acceptName"
+    case friendsDecline = "friends.decline"
+    case friendsDeclineName = "friends.declineName"
+    case friendsOutgoingTitle = "friends.outgoingTitle"
+    case friendsOutgoing = "friends.outgoing"
+    case friendsWithdraw = "friends.withdraw"
+    case friendsWithdrawName = "friends.withdrawName"
+    case friendsInviteTitle = "friends.inviteTitle"
+    case friendsInviteCode = "friends.inviteCode"
+    case friendsInviteText = "friends.inviteText"
+    /// The app's own: the button that opens the share sheet with the link (the web copies it to the clipboard).
+    case friendsShare = "friends.share"
+    case friendsRenew = "friends.renew"
+    case friendsRenewQuestion = "friends.renewQuestion"
+    case friendsRenewText = "friends.renewText"
+    case friendsRenewKeep = "friends.renewKeep"
+    case friendsRenewed = "friends.renewed"
+    case friendsAddTitle = "friends.addTitle"
+    case friendsCode = "friends.code"
+    case friendsCodeHint = "friends.codeHint"
+    case friendsSend = "friends.send"
+    case friendsCodeRequired = "friends.codeRequired"
+    case friendsCodeFormat = "friends.codeFormat"
+    case friendsCodeAmbiguous = "friends.codeAmbiguous"
+    case friendsLinkBroken = "friends.linkBroken"
+    /// `%@ … %@`: the name, twice.
+    case friendsRequestSent = "friends.requestSent"
+    case friendsNowFriends = "friends.nowFriends"
+    case friendsDeclined = "friends.declined"
+    case friendsWithdrawn = "friends.withdrawn"
+    case friendsRemoveQuestion = "friends.removeQuestion"
+    case friendsRemoveText = "friends.removeText"
+    case friendsRemoveKeep = "friends.removeKeep"
+    case friendsRemoved = "friends.removed"
+    case friendsBlockQuestion = "friends.blockQuestion"
+    /// `%@ … %@`: the name, twice.
+    case friendsBlockText = "friends.blockText"
+    case friendsBlockKeep = "friends.blockKeep"
+    case friendsBlocked = "friends.blocked"
+    case friendsBlockedTitle = "friends.blockedTitle"
+    case friendsBlockedText = "friends.blockedText"
+    case friendsUnblock = "friends.unblock"
+    case friendsUnblockName = "friends.unblockName"
+    case friendsUnblocked = "friends.unblocked"
+    case friendsNudge = "friends.nudge"
+    case friendsNudgeName = "friends.nudgeName"
+    /// `%@ … %@`: the name, twice.
+    case friendsNudged = "friends.nudged"
+    case friendsAlreadyNudged = "friends.alreadyNudged"
+    case friendsProblemInviteNotFound = "friends.problem.inviteNotFound"
+    case friendsProblemOwnInvite = "friends.problem.ownInvite"
+    case friendsProblemAlreadyFriends = "friends.problem.alreadyFriends"
+    case friendsProblemLimit = "friends.problem.limit"
+    case friendsProblemFriendGone = "friends.problem.friendGone"
+    case friendsProblemRequestGone = "friends.problem.requestGone"
+    case friendsProblemBlockGone = "friends.problem.blockGone"
+
+    // the names of the badges (`BadgeKey`)
+    case badgeFirstCheckIn = "badges.name.first_check_in"
+    case badgeFirstSmokeFreeDay = "badges.name.first_smoke_free_day"
+    case badgeCheckInStreak7 = "badges.name.check_in_streak_7"
+    case badgeCheckInStreak30 = "badges.name.check_in_streak_30"
+    case badgeCheckInStreak100 = "badges.name.check_in_streak_100"
+    case badgeCheckInStreak365 = "badges.name.check_in_streak_365"
+    case badgeUnderLimitStreak7 = "badges.name.under_limit_streak_7"
+    case badgeUnderLimitStreak30 = "badges.name.under_limit_streak_30"
+    case badgeLimitHalved = "badges.name.limit_halved"
+    case badgeTargetReached = "badges.name.target_reached"
+    case badgeFirstDuelWon = "badges.name.first_duel_won"
+    case badgeFiveDuelsWon = "badges.name.five_duels_won"
+    case badgeLeagueChampionWeek = "badges.name.league_champion_week"
+    case badgeLeagueChampionMonth = "badges.name.league_champion_month"
+    case badgeLeagueChampionQuarter = "badges.name.league_champion_quarter"
+    case badgeLeagueChampionHalfYear = "badges.name.league_champion_half_year"
+    case badgeCheerleader = "badges.name.cheerleader"
+
+    // the health milestones of a friend, by their time alone (`HealthMilestoneKey`)
+    case milestoneTimeHeartRate = "milestones.time.heart_rate"
+    case milestoneTimeCarbonMonoxide = "milestones.time.carbon_monoxide"
+    case milestoneTimeCirculation = "milestones.time.circulation"
+    case milestoneTimeBreathing = "milestones.time.breathing"
+    case milestoneTimeHeartDiseaseHalved = "milestones.time.heart_disease_halved"
+    case milestoneTimeStroke = "milestones.time.stroke"
+    case milestoneTimeLungCancerHalved = "milestones.time.lung_cancer_halved"
+    case milestoneTimeHeartDiseaseGone = "milestones.time.heart_disease_gone"
+
+    // the duels screen
+    case duelsTitle = "duels.title"
+    case duelsNone = "duels.none"
+    case duelsPeriod7 = "duels.period7"
+    case duelsPeriod30 = "duels.period30"
+    case duelsPeriod90 = "duels.period90"
+    case duelsPeriod180 = "duels.period180"
+    case duelsFormerFriend = "duels.formerFriend"
+    case duelsIncomingTitle = "duels.incomingTitle"
+    /// `%@ … %@`: the name, the period (`.key`).
+    case duelsIncoming = "duels.incoming"
+    /// `%@`: the day and the month.
+    case duelsAnswerUntil = "duels.answerUntil"
+    case duelsAccept = "duels.accept"
+    case duelsAcceptName = "duels.acceptName"
+    case duelsDecline = "duels.decline"
+    case duelsDeclineName = "duels.declineName"
+    /// `%@ … %@`: the name, the day and the month.
+    case duelsAccepted = "duels.accepted"
+    case duelsAcceptedNoDate = "duels.acceptedNoDate"
+    case duelsDeclined = "duels.declined"
+    case duelsOutgoingTitle = "duels.outgoingTitle"
+    case duelsOutgoing = "duels.outgoing"
+    case duelsWithdraw = "duels.withdraw"
+    case duelsWithdrawName = "duels.withdrawName"
+    case duelsWithdrawn = "duels.withdrawn"
+    case duelsRunningTitle = "duels.runningTitle"
+    case duelsAgainst = "duels.against"
+    /// `%@, %@ to %@`: the period (`.key`), the two ends.
+    case duelsDates = "duels.dates"
+    // The four sentences with a percentage are the app's own keys: the web's words (`duels.youLess`, …) with the
+    // percent sign escaped (`%%`), which a format string needs (`TextKey.percentKeysOfTheWeb`).
+    /// `%lld`: the percentage.
+    case duelsYouLess = "duels.percentYouLess"
+    case duelsYouMore = "duels.percentYouMore"
+    /// `%@: %lld`: the name, the percentage.
+    case duelsTheyLess = "duels.percentTheyLess"
+    case duelsTheyMore = "duels.percentTheyMore"
+    /// Plural, `%@: %lld`: the name, the friend's counted days.
+    case duelsCounted = "duels.counted"
+    case duelsAhead = "duels.ahead"
+    case duelsBehind = "duels.behind"
+    case duelsLevel = "duels.level"
+    case duelsNoDayYet = "duels.noDayYet"
+    case duelsStandingLater = "duels.standingLater"
+    case duelsRunningNote = "duels.runningNote"
+    case duelsShowDays = "duels.showDays"
+    case duelsShowDaysName = "duels.showDaysName"
+    case duelsDaysTable = "duels.daysTable"
+    case duelsDay = "duels.day"
+    case duelsYou = "duels.you"
+    case duelsDayLevelSmokeFree = "duels.dayLevel.smoke_free"
+    case duelsDayLevelWellUnder = "duels.dayLevel.well_under"
+    case duelsDayLevelUnder = "duels.dayLevel.under"
+    case duelsDayLevelNotUnder = "duels.dayLevel.not_under"
+    case duelsStillOpen = "duels.stillOpen"
+    case duelsNotFinal = "duels.notFinal"
+    case duelsFinishedTitle = "duels.finishedTitle"
+    case duelsWon = "duels.won"
+    case duelsLost = "duels.lost"
+    case duelsDraw = "duels.draw"
+    case duelsWonAnonymous = "duels.wonAnonymous"
+    case duelsLostAnonymous = "duels.lostAnonymous"
+    case duelsDrawAnonymous = "duels.drawAnonymous"
+    /// `+%lld XP`.
+    case duelsXp = "duels.xp"
+    case duelsDeclinedByThem = "duels.declinedByThem"
+    case duelsDeclinedAnonymous = "duels.declinedAnonymous"
+    case duelsExpiredMine = "duels.expiredMine"
+    case duelsExpiredMineAnonymous = "duels.expiredMineAnonymous"
+    case duelsExpiredTheirs = "duels.expiredTheirs"
+    case duelsExpiredTheirsAnonymous = "duels.expiredTheirsAnonymous"
+    case duelsCancelled = "duels.cancelled"
+    case duelsForfeited = "duels.forfeited"
+    case duelsNewTitle = "duels.newTitle"
+    case duelsWhom = "duels.whom"
+    case duelsPeriod = "duels.period"
+    case duelsChallenge = "duels.challenge"
+    case duelsChallenged = "duels.challenged"
+    case duelsNoFriends = "duels.noFriends"
+    case duelsToFriends = "duels.toFriends"
+    case duelsProblemExists = "duels.problem.exists"
+    case duelsProblemLimit = "duels.problem.limit"
+    case duelsProblemNotFriends = "duels.problem.notFriends"
+    case duelsProblemNotOpen = "duels.problem.notOpen"
+    case duelsProblemNotFound = "duels.problem.notFound"
+    case duelsProblemPlanRequired = "duels.problem.planRequired"
+
+    // the leagues screen
+    case leaguesTitle = "leagues.title"
+    case leaguesWhich = "leagues.which"
+    case leaguesWeek = "leagues.week"
+    case leaguesMonth = "leagues.month"
+    case leaguesQuarter = "leagues.quarter"
+    case leaguesHalfYear = "leagues.halfYear"
+    case leaguesXpOfWeek = "leagues.xpOfWeek"
+    /// `%@ to %@`: the two ends.
+    case leaguesDates = "leagues.dates"
+    case leaguesStandings = "leagues.standings"
+    case leaguesYou = "leagues.you"
+    /// `%lld.`
+    case leaguesRank = "leagues.rank"
+    /// `%lld %% less`: the app's own key, the web's `leagues.less` with the percent sign escaped.
+    case leaguesLess = "leagues.percentLess"
+    /// The web's `leagues.more` with the percent sign escaped.
+    case leaguesMore = "leagues.percentMore"
+    case leaguesAhead = "leagues.ahead"
+    case leaguesLevel = "leagues.level"
+    case leaguesBehind = "leagues.behind"
+    case leaguesNotCompared = "leagues.notCompared"
+    case leaguesNoDayYet = "leagues.noDayYet"
+    case leaguesNoDayCounted = "leagues.noDayCounted"
+    case leaguesTooFewDays = "leagues.tooFewDays"
+    case leaguesAlone = "leagues.alone"
+    case leaguesAddFriends = "leagues.addFriends"
+    /// Plural, `%lld` smoke-free days.
+    case leaguesSmokeFree = "leagues.smokeFree"
+    /// Plural, `%lld` check-ins.
+    case leaguesCheckIns = "leagues.checkIns"
+    /// Plural, `%lld` days counted.
+    case leaguesCounted = "leagues.counted"
+    case leaguesRunning = "leagues.running"
+    case leaguesOverNotFinal = "leagues.overNotFinal"
+    /// `%@ of %lld … %lld XP`: the rank as an ordinal (`OrdinalWords`), the participants, the XP.
+    case leaguesAward = "leagues.award"
+    /// `%@ of %lld`.
+    case leaguesAwardNoXp = "leagues.awardNoXp"
+    case leaguesBefore = "leagues.before"
+    case leaguesCurrent = "leagues.current"
+    case leaguesNotFound = "leagues.notFound"
+    /// `%lld XP`.
+    case leaguesXp = "leagues.xp"
+    case leaguesXpNote = "leagues.xpNote"
+    case leaguesProblemPlanRequired = "leagues.problem.planRequired"
+
+    /// The placeholders of the keys of slice 3 (`argumentKinds`); a key that is not here has none.
+    static let slice3ArgumentKinds: [TextKey: [PhraseArgument.Kind]] = [
+        .friendsLevel: [.number], .friendsXp: [.number], .friendsCheckInStreak: [.number], .friendsUnderLimitStreak: [.number],
+        .friendsBadges: [.number],
+        .friendsBadgesOf: [.text], .friendsMilestonesOf: [.text], .friendsRemoveName: [.text], .friendsBlockName: [.text],
+        .friendsIncoming: [.text], .friendsAcceptName: [.text], .friendsDeclineName: [.text], .friendsOutgoing: [.text],
+        .friendsWithdrawName: [.text], .friendsRequestSent: [.text, .text], .friendsNowFriends: [.text], .friendsDeclined: [.text],
+        .friendsWithdrawn: [.text], .friendsRemoveQuestion: [.text], .friendsRemoveText: [.text], .friendsRemoveKeep: [.text],
+        .friendsRemoved: [.text], .friendsBlockQuestion: [.text], .friendsBlockText: [.text, .text], .friendsBlocked: [.text],
+        .friendsUnblockName: [.text], .friendsUnblocked: [.text], .friendsNudgeName: [.text], .friendsNudged: [.text, .text],
+        .friendsAlreadyNudged: [.text], .friendsProblemFriendGone: [.text], .friendsProblemBlockGone: [.text],
+        .duelsIncoming: [.text, .text], .duelsAnswerUntil: [.text], .duelsAcceptName: [.text], .duelsDeclineName: [.text],
+        .duelsAccepted: [.text, .text], .duelsAcceptedNoDate: [.text], .duelsDeclined: [.text], .duelsOutgoing: [.text],
+        .duelsWithdrawName: [.text], .duelsWithdrawn: [.text], .duelsAgainst: [.text], .duelsDates: [.text, .text, .text],
+        .duelsYouLess: [.number], .duelsYouMore: [.number], .duelsTheyLess: [.text, .number], .duelsTheyMore: [.text, .number],
+        .duelsCounted: [.text, .number], .duelsBehind: [.text], .duelsShowDaysName: [.text], .duelsDaysTable: [.text],
+        .duelsWon: [.text], .duelsLost: [.text], .duelsDraw: [.text], .duelsXp: [.number], .duelsDeclinedByThem: [.text],
+        .duelsExpiredMine: [.text], .duelsExpiredTheirs: [.text], .duelsChallenged: [.text],
+        .leaguesDates: [.text, .text], .leaguesRank: [.number], .leaguesLess: [.number], .leaguesMore: [.number],
+        .leaguesSmokeFree: [.number], .leaguesCheckIns: [.number], .leaguesCounted: [.number],
+        .leaguesAward: [.text, .number, .number], .leaguesAwardNoXp: [.text, .number], .leaguesXp: [.number],
+    ]
+
+    /// The keys of slice 3 with plural forms (`isPlural`).
+    static let slice3Plurals: Set<TextKey> = [
+        .friendsCheckInStreak, .friendsUnderLimitStreak, .friendsBadges, .duelsCounted,
+        .leaguesSmokeFree, .leaguesCheckIns, .leaguesCounted,
+    ]
+
+    /// The keys of slice 3 the web does not have (`appOnly`).
+    static let slice3AppOnly: Set<TextKey> = [
+        .friendsShare, .duelsYouLess, .duelsYouMore, .duelsTheyLess, .duelsTheyMore, .leaguesLess, .leaguesMore,
+    ]
+
+    /// The keys whose words are the web's with the percent sign escaped (`%` → `%%`), and the web's key of each.
+    public static let percentKeysOfTheWeb: [TextKey: String] = [
+        .duelsYouLess: "duels.youLess", .duelsYouMore: "duels.youMore", .duelsTheyLess: "duels.theyLess",
+        .duelsTheyMore: "duels.theyMore", .leaguesLess: "leagues.less", .leaguesMore: "leagues.more",
     ]
 }
 

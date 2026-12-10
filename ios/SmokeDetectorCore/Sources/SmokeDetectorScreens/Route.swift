@@ -26,4 +26,34 @@ public enum Route: Hashable, Sendable {
 
     /// The screens of somebody who is signed out.
     public static let forGuests: Set<Route> = [.login, .register, .forgotPassword]
+
+    // MARK: - slice 3: the main menu of the signed-in app (NOT BUILT YET)
+    //
+    // The web's menu (`MainLayout.tsx`, HLD §6.2 "The main menu"): Today, Friends, Duels, Leagues, More (a tab bar in
+    // the app). The guards are those of `.home`: `AppModel.show(_:)` opens these for somebody with a plan, the onboarding
+    // for somebody without one, the login for somebody signed out. "More" leads to the feed, the progress and the
+    // settings (later slices).
+
+    /// The friends screen (`FriendsModel`).
+    case friends
+    /// The duels screen (`DuelsModel`).
+    case duels
+    /// The leagues screen (`LeaguesModel`).
+    case leagues
+    /// "More".
+    case more
+
+    /// The entries of the main menu, in order: Today (`.home`), Friends, Duels, Leagues, More.
+    public static let mainMenu: [Route] = [] // NOT BUILT YET
+
+    /// The entry of the main menu that is current on this screen (the selected tab); `nil` where the menu is not shown
+    /// (the screens of a guest, the onboarding, the start).
+    public var menuEntry: Route? {
+        nil // NOT BUILT YET
+    }
+
+    /// The words of an entry of the main menu (`nav.today`, `nav.friends`, …); `nil` for any other route.
+    public var menuLabel: TextKey? {
+        nil // NOT BUILT YET
+    }
 }
