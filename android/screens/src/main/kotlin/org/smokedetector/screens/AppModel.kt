@@ -1,11 +1,21 @@
 package org.smokedetector.screens
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.smokedetector.core.Services
+import org.smokedetector.core.api.ApiProblem
+import org.smokedetector.core.api.NetworkError
+import org.smokedetector.core.session.SessionStatus
 
 /**
  * The shell and the account gate of the app (HLD §6.2 "The shell", "The account gate", "Starting without a
@@ -43,38 +53,267 @@ public class AppModel(
     private val scope: CoroutineScope,
     private val connectionBack: Flow<Unit> = emptyFlow(),
 ) : Navigator, SignedInArea {
-    public val route: StateFlow<Route>
-        get() = TODO("not built yet")
+    // How it keeps its state when several coroutines and the session's listener act at once:
+    // - Everything the screens see (route, account, language, offline start, the back stack) changes under [lock], a
+    //   plain monitor: the session calls its listener synchronously, under its own lock, and the change of the route
+    //   must happen then (a logout that is followed by an open() must not find the old route).
+    // - Starting, trying again and loading the account after a login take turns on [settling] (a Mutex), so that two of
+    //   them never load the account at once. [handledGeneration] is the session generation the last one dealt with: a
+    //   login raises it, so the listener's load after a login runs, and the one that the start's own restore set off
+    //   finds nothing left to do.
+    private val lock = Any()
+    private val settling = Mutex()
+    private var handledGeneration: Long? = null
+    private var stack: List<Route> = listOf(Route.Loading)
+    private var offlineFor: String? = null
+    private var started = false
+
+    private val _route = MutableStateFlow<Route>(Route.Loading)
+    private val _account = MutableStateFlow<Me?>(null)
+    private val _language = MutableStateFlow<Language?>(null)
+    private val _offlineStart = MutableStateFlow<OfflineStartModel?>(null)
+
+    public val route: StateFlow<Route> = _route.asStateFlow()
 
     /** The account that is loaded, `null` when none is. */
-    public val account: StateFlow<Me?>
-        get() = TODO("not built yet")
+    public val account: StateFlow<Me?> = _account.asStateFlow()
 
     /** The account's language, `null` when no account is loaded (see above). */
-    public val language: StateFlow<Language?>
-        get() = TODO("not built yet")
+    public val language: StateFlow<Language?> = _language.asStateFlow()
 
     /** The model of the offline start while [route] is [Route.OfflineStart], `null` otherwise. */
-    public val offlineStart: StateFlow<OfflineStartModel?>
-        get() = TODO("not built yet")
+    public val offlineStart: StateFlow<OfflineStartModel?> = _offlineStart.asStateFlow()
 
     /** Restores the session and loads the account. Called once, when the process starts. */
-    public fun start(): Job = TODO("not built yet")
+    public fun start(): Job {
+        val first = synchronized(lock) { !started.also { started = true } }
+        if (first) {
+            services.session.onChange(::sessionChanged)
+            // Listening before anything is asked: "the connection is back" right after the start is not missed.
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                connectionBack.collect { if (route.value is Route.OfflineStart) tryAgain() }
+            }
+        }
+
+        return scope.launch { settle() }
+    }
 
     /** "Try again" of [Route.CannotStart] and of [Route.OfflineStart]. */
-    public fun tryAgain(): Job = TODO("not built yet")
+    public fun tryAgain(): Job = scope.launch { settle() }
 
     /**
      * The account turned out to have no plan (a `409 plan_required` of the dashboard, which a later slice reports here):
      * it is marked as without one, and the app goes to [Route.Onboarding].
      */
-    public fun accountHasNoPlan(): Unit = TODO("not built yet")
+    public fun accountHasNoPlan(): Unit = synchronized(lock) {
+        val me = _account.value ?: return
+        setAccount(me.copy(onboardingComplete = false, plan = null))
+        show(listOf(Route.Onboarding))
+    }
 
-    override fun open(route: Route): Unit = TODO("not built yet")
+    override fun open(route: Route): Unit = synchronized(lock) {
+        val me = _account.value
+        val guest = route == Route.Login || route == Route.Register || route == Route.ForgotPassword
+        when {
+            // Signed out (or not known yet): only the screens for guests; anything else leads to the login.
+            me == null -> if (guest) push(route) else show(listOf(Route.Login))
+            // Signed in without a plan: only the onboarding.
+            !me.onboardingComplete -> show(listOf(Route.Onboarding))
+            // Signed in with a plan: neither the onboarding nor the screens for guests.
+            guest || route == Route.Onboarding || route == Route.Home -> show(listOf(Route.Home))
+            else -> push(route)
+        }
+    }
 
-    override fun back(): Boolean = TODO("not built yet")
+    override fun back(): Boolean = synchronized(lock) {
+        if (stack.size <= 1) return false
+        show(stack.dropLast(1))
+        true
+    }
 
-    override fun planSaved(me: Me): Unit = TODO("not built yet")
+    override fun planSaved(me: Me): Unit = synchronized(lock) {
+        setAccount(me)
+        show(listOf(if (me.onboardingComplete) Route.Home else Route.Onboarding))
+    }
 
-    override fun logOut(): Job = TODO("not built yet")
+    override fun logOut(): Job = scope.launch {
+        val userId = _account.value?.id ?: services.session.userId()
+        if (userId != null) {
+            // A logbook that cannot be emptied does not stop the logout.
+            try {
+                device.logbooks.logbookFor(userId).clear()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+            try {
+                device.accountData.forget(userId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+        forgetLastAccount()
+        services.session.logOut()
+        synchronized(lock) { toSignedOut() }
+    }
+
+    // --- the start and the account gate ---
+
+    /** One start or retry: restores the session when it is not known yet, then loads the account. */
+    private suspend fun settle() = settling.withLock {
+        val fromOffline = synchronized(lock) {
+            when (val now = _route.value) {
+                is Route.OfflineStart -> {
+                    showOnly(now.copy(retrying = true, stillOffline = false))
+                    true
+                }
+                is Route.CannotStart -> {
+                    showOnly(Route.Loading)
+                    false
+                }
+                else -> false
+            }
+        }
+        val session = services.session
+        if (session.status() != SessionStatus.SignedIn) {
+            val status = try {
+                session.restore()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                cannotGoOn(e, fromOffline)
+                return@withLock
+            }
+            if (status == SessionStatus.SignedOut) {
+                forgetLastAccount()
+                synchronized(lock) { toSignedOut() }
+                handledGeneration = session.generation()
+                return@withLock
+            }
+        }
+        loadAccount(fromOffline)
+    }
+
+    /** `GET /me` for the session that is signed in; leads to the onboarding or the home screen. Holding [settling]. */
+    private suspend fun loadAccount(fromOffline: Boolean) {
+        val generation = services.session.generation()
+        handledGeneration = generation
+        val me = try {
+            contractJson.decodeFromJsonElement(Me.serializer(), services.api.get("/me") ?: throw unexpectedAnswer())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is IllegalArgumentException) cannotGoOn(unexpectedAnswer(), fromOffline) else cannotGoOn(e, fromOffline)
+            return
+        }
+        // A logout or another login came in between: that one decides.
+        if (services.session.generation() != generation || services.session.status() != SessionStatus.SignedIn) return
+        try {
+            device.lastAccount.write(me.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The offline start of a later visit is lost then; the app works all the same.
+        }
+        synchronized(lock) {
+            _offlineStart.value = null
+            offlineFor = null
+            setAccount(me)
+            show(listOf(if (me.onboardingComplete) Route.Home else Route.Onboarding))
+        }
+    }
+
+    /**
+     * The start cannot go on. Without a connection and with a remembered account: the offline start for it (the same
+     * model across the retries of this visit). Otherwise: "cannot start" with the words of the problem.
+     */
+    private suspend fun cannotGoOn(error: Throwable, fromOffline: Boolean) {
+        val remembered = if (error is NetworkError) readLastAccount() else null
+        synchronized(lock) {
+            if (remembered == null) {
+                _offlineStart.value = null
+                offlineFor = null
+                showOnly(Route.CannotStart(explain(error).message ?: words(StringKey.ProblemUnexpected)))
+                return
+            }
+            if (offlineFor != remembered || _offlineStart.value == null) {
+                offlineFor = remembered
+                _offlineStart.value = OfflineStartModel(scope) { device.logbooks.logbookFor(remembered) }
+            }
+            showOnly(Route.OfflineStart(retrying = false, stillOffline = fromOffline))
+        }
+    }
+
+    /** The session's listener: called synchronously, under the session's lock; quick, and it launches what takes time. */
+    private fun sessionChanged(status: SessionStatus) {
+        when (status) {
+            SessionStatus.SignedOut -> {
+                val wasSignedIn = synchronized(lock) {
+                    val guest = _route.value == Route.Login || _route.value == Route.Register || _route.value == Route.ForgotPassword
+                    if (!guest) toSignedOut()
+                    !guest
+                }
+                if (wasSignedIn) scope.launch { forgetLastAccount() }
+            }
+            SessionStatus.SignedIn -> scope.launch {
+                settling.withLock {
+                    // Already dealt with (the start's own restore, or a renewal of the same session).
+                    if (services.session.generation() == handledGeneration) return@withLock
+                    if (services.session.status() != SessionStatus.SignedIn) return@withLock
+                    synchronized(lock) { showOnly(Route.Loading) }
+                    loadAccount(fromOffline = false)
+                }
+            }
+            SessionStatus.Unknown -> Unit
+        }
+    }
+
+    private suspend fun readLastAccount(): String? = try {
+        device.lastAccount.read()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // Cannot be read: counts as none (the app says it has no connection, as without one).
+        null
+    }
+
+    private suspend fun forgetLastAccount() {
+        try {
+            device.lastAccount.clear()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    // --- the state; every function below is called holding [lock] ---
+
+    private fun toSignedOut() {
+        setAccount(null)
+        _offlineStart.value = null
+        offlineFor = null
+        show(listOf(Route.Login))
+    }
+
+    private fun setAccount(me: Me?) {
+        _account.value = me
+        _language.value = me?.locale
+    }
+
+    /** A screen on top of the ones before; one that is in the stack already is gone back to instead. */
+    private fun push(route: Route) {
+        val at = stack.indexOf(route)
+        show(if (at >= 0) stack.take(at + 1) else stack + route)
+    }
+
+    private fun show(newStack: List<Route>) {
+        stack = newStack
+        _route.value = newStack.last()
+    }
+
+    /** A screen that has no screen before it (loading, cannot start, the offline start). */
+    private fun showOnly(route: Route) = show(listOf(route))
+
+    private fun unexpectedAnswer() = ApiProblem(200, "unexpected_response", "Unexpected response")
 }
