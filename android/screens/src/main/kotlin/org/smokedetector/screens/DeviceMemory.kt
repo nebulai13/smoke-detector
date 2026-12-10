@@ -35,8 +35,14 @@ public fun interface Logbooks {
      * process holds for it was closed. From its first step on, [logbookFor] of that account opens nothing again in this
      * process (it throws), so neither the dashboard's sync nor the background sync can make the database again. Throws
      * when the files cannot be deleted; the deletion of the account goes on all the same.
+     *
+     * The default (for logbooks that cannot do better, such as the in-memory ones of the earlier tests) empties the
+     * logbook and then throws [UnsupportedOperationException]: what it held is gone, but it was not erased for good.
      */
-    public suspend fun erase(userId: String): Unit = TODO("not built yet")
+    public suspend fun erase(userId: String) {
+        logbookFor(userId).clear()
+        throw UnsupportedOperationException("This logbook store cannot be erased for good.")
+    }
 }
 
 /**
