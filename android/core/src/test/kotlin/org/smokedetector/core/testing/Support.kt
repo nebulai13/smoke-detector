@@ -61,7 +61,11 @@ class MemoryTokenStore(initial: String? = null) : TokenStore {
     @Volatile var writeFails = 0
     @Volatile var clearFails = 0
 
+    /** Runs once at the next read, before it reads: lets a test hold the read and act in between. */
+    @Volatile var onNextRead: (suspend () -> Unit)? = null
+
     override suspend fun read(): String? {
+        onNextRead?.let { hook -> onNextRead = null; hook() }
         if (readFails > 0) { readFails--; throw StorageBroken("read") }
         return token
     }
@@ -89,9 +93,14 @@ class MemoryDeviceFlags(owed: Boolean = false) : DeviceFlags {
     @Volatile var readFails = 0
     @Volatile var writeFails = 0
 
+    /** Runs once at the next read, after the flag was read: lets a test act between the check and what follows it. */
+    @Volatile var afterNextRead: (suspend () -> Unit)? = null
+
     override suspend fun logoutOwed(): Boolean {
         if (readFails > 0) { readFails--; throw StorageBroken("read flag") }
-        return owed
+        val read = owed
+        afterNextRead?.let { hook -> afterNextRead = null; hook() }
+        return read
     }
 
     override suspend fun setLogoutOwed(owed: Boolean) {

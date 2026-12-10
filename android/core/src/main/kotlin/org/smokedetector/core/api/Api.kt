@@ -31,6 +31,12 @@ import org.smokedetector.core.session.userIdOfToken
  * There are no cookies: the client keeps no cookie jar, and the refresh token travels in the body of the auth calls
  * (see [org.smokedetector.core.session.TokenStore]).
  */
+/**
+ * The largest answer body the core reads, in bytes (1 MiB). A larger one is not read into memory: the call fails with
+ * `ApiProblem` `unexpected_response` (the contract has no answer near that size).
+ */
+public const val MAX_ANSWER_BYTES: Long = 1L shl 20
+
 public interface Api {
     public suspend fun get(
         path: String,
@@ -72,6 +78,9 @@ public interface Api {
  *
  * @param baseUrl the API root, e.g. `https://smoke-detector.witch13.org/api/v1` (a trailing slash is ignored). A
  *   native app has no origin to default to, so it is required.
+ *   Only `https://`, except plain `http://` to `localhost`, `127.0.0.1` and `10.0.2.2` (the emulator's host), each
+ *   with or without a port; anything else (also `http://localhost.evil.example`) throws [IllegalArgumentException]
+ *   when the object is made.
  * @param session whose access token is attached and renewed.
  * @param asUser the user every request of this API is for. A request whose token names somebody else
  *   ([org.smokedetector.core.session.userIdOfToken]) is not sent and fails with [WrongAccountError], also the second

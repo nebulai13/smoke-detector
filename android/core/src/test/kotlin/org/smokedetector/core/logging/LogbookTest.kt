@@ -670,4 +670,68 @@ class LogbookTest {
         assertEquals(listOf(id(2)), batches[1].map { (it as JsonObject).id() })
         assertEquals(0, logbook.pending())
     }
+
+    // Second audit of the Android core, findings 2 and 8.
+
+    @Test
+    fun `FR-ACC-08 clear through one logbook keeps the answer of the other's sync out of the cleared store`() = realTime {
+        val asked = Gate()
+        val release = Gate()
+        val given = givenALogbook { items ->
+            asked.open()
+            release.await()
+            json("""{"results":[${items.joinToString(",") { """{"id":"${it.id()}","status":"rejected","reason":"day_finalized"}""" }}],"days":[$DAY]}""")
+        }
+        val syncing = given.logbook
+        // The app in front clears (logout) while the background worker's sync is in the air.
+        val inFront = createLogbook(given.api, given.store, now = { instant(NOW) }, newId = { id(50) })
+        syncing.log(LogInput(ProductType.Cigarette))
+        val inTheAir = async(Dispatchers.Default) { runCatching { syncing.sync() } }
+        kotlinx.coroutines.withContext(Dispatchers.IO) { asked.await() }
+
+        inFront.clear()
+        release.open()
+        inTheAir.await().exceptionOrNull()?.let { if (it is NotImplementedError) throw it }
+
+        assertEquals(emptyList<Rejected>(), inFront.rejections())
+        assertEquals(emptyList<Rejected>(), syncing.rejections())
+        assertEquals(0, inFront.pending())
+    }
+
+    @Test
+    fun `FR-LOG-07 a rejection of an item removed or corrected while its batch was in the air is not kept`() = realTime {
+        for (change in listOf("removed", "corrected")) {
+            val asked = Gate()
+            val release = Gate()
+            val answers = AtomicInteger()
+            val given = givenALogbook { items ->
+                if (answers.incrementAndGet() == 1) {
+                    asked.open()
+                    release.await()
+                    json("""{"results":[${items.joinToString(",") { """{"id":"${it.id()}","status":"rejected","reason":"day_finalized"}""" }}],"days":[]}""")
+                } else {
+                    acceptAll(items)
+                }
+            }
+            val logbook = given.logbook
+            val log = logbook.log(LogInput(ProductType.Cigarette))
+            val inTheAir = async(Dispatchers.Default) { logbook.sync() }
+            kotlinx.coroutines.withContext(Dispatchers.IO) { asked.await() }
+
+            if (change == "removed") {
+                logbook.remove(log.id)
+            } else {
+                logbook.correct(log.id, ProductType.Cigar, 2, instant(NOW))
+            }
+            release.open()
+            val outcome = inTheAir.await()
+
+            // The user deleted it, or sees the new version: a refusal of the old one would only confuse.
+            assertEquals(emptyList<Rejected>(), outcome.rejected, change)
+            assertEquals(emptyList<Rejected>(), logbook.rejections(), change)
+            // The deletion or the correction is still on its way.
+            assertEquals(1, logbook.pending(), change)
+            batches.clear()
+        }
+    }
 }
