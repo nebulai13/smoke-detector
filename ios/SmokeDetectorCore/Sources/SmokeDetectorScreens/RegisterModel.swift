@@ -50,13 +50,13 @@ public final class RegisterModel {
     public private(set) var stage: RegisterStage = .loading
 
     public var displayName = "" {
-        didSet { fieldErrors[.displayName] = nil }
+        didSet { if displayName != oldValue { fieldErrors[.displayName] = nil } }
     }
     public var email = "" {
-        didSet { fieldErrors[.email] = nil }
+        didSet { if email != oldValue { fieldErrors[.email] = nil } }
     }
     public var password = "" {
-        didSet { fieldErrors[.password] = nil }
+        didSet { if password != oldValue { fieldErrors[.password] = nil } }
     }
     /// The consents given; none at first.
     public var consents: Set<ConsentKey> = [] {

@@ -38,10 +38,10 @@ public final class LoginModel {
     @ObservationIgnored public let app: AppModel
 
     public var email = "" {
-        didSet { fieldErrors[.email] = nil }
+        didSet { if email != oldValue { fieldErrors[.email] = nil } }
     }
     public var password = "" {
-        didSet { fieldErrors[.password] = nil }
+        didSet { if password != oldValue { fieldErrors[.password] = nil } }
     }
 
     /// Problems said at the fields.

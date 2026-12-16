@@ -21,7 +21,8 @@ import SmokeDetectorCore
 ///   goes on to `.home`. A failure: at the fields `startingBaseline` and `target`, and in `message`
 ///   (`Problems.swift`). What was typed stays. While the answer is on its way `busy` is true and a second `save()`
 ///   sends nothing.
-/// - Typing in a field removes the problem said at it; choosing the goal removes the problem of the target.
+/// - Typing in a field removes the problem said at it (not writing the same text back, which SwiftUI does when the
+///   field gets the focus: the same in every form); choosing the goal removes the problem of the target.
 /// - "Log out" (the way out of the onboarding) is `app.logOut()`.
 ///
 /// The view's job: the number pad for both numbers, the hint under the number of today
@@ -33,14 +34,14 @@ public final class OnboardingModel {
 
     /// The number of a normal day now, as typed.
     public var baseline = "" {
-        didSet { fieldErrors[.startingBaseline] = nil }
+        didSet { if baseline != oldValue { fieldErrors[.startingBaseline] = nil } }
     }
     public var goalMode: GoalMode = .reduce {
-        didSet { fieldErrors[.target] = nil }
+        didSet { if goalMode != oldValue { fieldErrors[.target] = nil } }
     }
     /// The target, as typed (only with `.reduce`).
     public var target = "" {
-        didSet { fieldErrors[.target] = nil }
+        didSet { if target != oldValue { fieldErrors[.target] = nil } }
     }
     public var taperSpeed: TaperSpeed = .normal
     public var product: ProductType = .cigarette

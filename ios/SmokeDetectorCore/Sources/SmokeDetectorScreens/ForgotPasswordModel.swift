@@ -25,7 +25,7 @@ public final class ForgotPasswordModel {
     @ObservationIgnored public let app: AppModel
 
     public var email = "" {
-        didSet { fieldErrors[.email] = nil }
+        didSet { if email != oldValue { fieldErrors[.email] = nil } }
     }
 
     public private(set) var fieldErrors: [FieldName: Phrase] = [:]

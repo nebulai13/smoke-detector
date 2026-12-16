@@ -89,7 +89,7 @@ public final class FriendsModel {
     public private(set) var working: FriendsWork?
     /// The field "Invite code of a friend". Changing it clears `codeProblem`.
     public var code = "" {
-        didSet { codeProblem = nil }
+        didSet { if code != oldValue { codeProblem = nil } }
     }
     /// What is wrong with the code (at the field); `nil` otherwise.
     public private(set) var codeProblem: Phrase?
