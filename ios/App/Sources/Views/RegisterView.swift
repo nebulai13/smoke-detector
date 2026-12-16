@@ -1,4 +1,5 @@
-// UNVERIFIED on a device: its accessibility code (focus, announcements) has never been run.
+// The simulator's accessibility audit and the UI tests ran it; nobody has heard it with VoiceOver on a device yet
+// (README "What only a device can show").
 //
 // The registration (`RegisterModel`): the consent versions are asked for when it appears; the form, the three
 // consents (none on at first), and "Look into your inbox" afterwards.
@@ -79,29 +80,35 @@ struct RegisterView: View {
                 Text(words(.registerIntro))
             }
             Section {
-                TextField(words(.registerDisplayName), text: $model.displayName)
-                    .textContentType(.nickname)
-                    .focused($field, equals: .displayName)
-                    .accessibilityFocused($voiceOver, equals: .displayName)
+                LabelledField(words(.registerDisplayName)) {
+                    TextField(text: $model.displayName) { EmptyView() }
+                        .textContentType(.nickname)
+                        .focused($field, equals: .displayName)
+                        .accessibilityFocused($voiceOver, equals: .displayName)
+                }
                 Text(words(.registerDisplayNameHint))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Colours.inkSoft)
                 FieldProblem(model.fieldErrors[.displayName])
-                TextField(words(.commonEmail), text: $model.email)
-                    .textContentType(.emailAddress)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($field, equals: .email)
-                    .accessibilityFocused($voiceOver, equals: .email)
+                LabelledField(words(.commonEmail)) {
+                    TextField(text: $model.email) { EmptyView() }
+                        .textContentType(.emailAddress)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($field, equals: .email)
+                        .accessibilityFocused($voiceOver, equals: .email)
+                }
                 FieldProblem(model.fieldErrors[.email])
-                SecureField(words(.commonPassword), text: $model.password)
-                    .textContentType(.newPassword)
-                    .focused($field, equals: .password)
-                    .accessibilityFocused($voiceOver, equals: .password)
+                LabelledField(words(.commonPassword)) {
+                    SecureField(text: $model.password) { EmptyView() }
+                        .textContentType(.newPassword)
+                        .focused($field, equals: .password)
+                        .accessibilityFocused($voiceOver, equals: .password)
+                }
                 Text(words(.commonPasswordHint))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Colours.inkSoft)
                 FieldProblem(model.fieldErrors[.password])
             }
             Section {
@@ -114,7 +121,7 @@ struct RegisterView: View {
                     }
                 }
             } header: {
-                Text(words(.registerConsentsTitle))
+                SectionTitle(words(.registerConsentsTitle))
                     .accessibilityFocused($voiceOver, equals: .consents)
             }
             if let message = model.message {

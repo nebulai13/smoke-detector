@@ -1,4 +1,5 @@
-// UNVERIFIED on a device: its accessibility code (focus, announcements) has never been run.
+// The simulator's accessibility audit and the UI tests ran it; nobody has heard it with VoiceOver on a device yet
+// (README "What only a device can show").
 //
 // Starting without a connection (`OfflineStartModel`): log for the account last signed in here, undo a log of this
 // visit, try again. Shows nothing stored (no name, no count of the day, no history). Made anew for every visit.
@@ -29,11 +30,12 @@ struct OfflineStartView: View {
                         Text(words(product.nameKey)).tag(product)
                     }
                 }
+                .softValue()
                 if let logButton = model.logButton {
                     AsyncButton(words(logButton)) {
                         await model.log()
                     }
-                    .buttonStyle(.borderedProminent)
+                    .prominentButton()
                     .accessibilityFocused($onLogButton)
                 }
                 if let status = model.status {

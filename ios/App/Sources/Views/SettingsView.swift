@@ -1,4 +1,5 @@
-// UNVERIFIED on a device: its accessibility code has never been run.
+// The simulator's accessibility audit and the UI tests ran it; nobody has heard it with VoiceOver on a device yet
+// (README "What only a device can show").
 //
 // The settings (`SettingsModel`, `Route.settings`, a page behind "More"): profile, plan, what friends see,
 // notifications, notifications on this device, the data export, deleting the account. Each part saves by itself and
@@ -75,14 +76,48 @@ private struct PartStatus: View {
 
     var body: some View {
         if !message.isEmpty {
-            Text(message.map { words($0) }.joined(separator: " "))
-                .foregroundStyle(.red)
+            ProblemText(message.map { words($0) }.joined(separator: " "))
         }
         if let status {
             Text(words(status))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Colours.inkSoft)
                 .onAppear { announce(words(status)) }
         }
+    }
+}
+
+/// The time zones to choose from; the chosen one is marked, a tap chooses and goes back. Saved with the profile.
+private struct ZoneList: View {
+    let part: ProfileSettingsModel
+    @Environment(\.words) private var words
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollViewReader { list in
+            List(part.zones, id: \.self) { zone in
+                let chosen = zone == part.timeZone
+                Button {
+                    part.timeZone = zone
+                    dismiss()
+                } label: {
+                    HStack {
+                        Text(verbatim: zone)
+                            .foregroundStyle(Color.primary)
+                        Spacer()
+                        if chosen {
+                            Image(systemName: "checkmark")
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+            .onAppear {
+                list.scrollTo(part.timeZone, anchor: .center)
+            }
+        }
+        .navigationTitle(words(.settingsProfileTimeZone))
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -91,23 +126,30 @@ private struct ProfileSection: View {
     @Environment(\.words) private var words
 
     var body: some View {
-        Section(words(.settingsProfileTitle)) {
-            TextField(words(.settingsProfileDisplayName), text: $part.displayName)
-                .textContentType(.nickname)
+        Section(titled: words(.settingsProfileTitle)) {
+            LabelledField(words(.settingsProfileDisplayName)) {
+                TextField(text: $part.displayName) { EmptyView() }
+                    .textContentType(.nickname)
+            }
             FieldProblem(part.displayNameProblem)
             Picker(words(.settingsProfileAvatar), selection: $part.avatar) {
                 ForEach(Array(ProfileSettingsModel.avatars.enumerated()), id: \.element) { index, avatar in
                     Text(words(Phrase(.settingsProfileAvatarNumber, .number(index + 1)))).tag(avatar)
                 }
             }
+            .softValue()
             Picker(words(.settingsProfileLanguage), selection: $part.language) {
                 Text(words(.settingsLanguageEn)).tag(Language.en)
                 Text(words(.settingsLanguageDe)).tag(Language.de)
             }
-            Picker(words(.settingsProfileTimeZone), selection: $part.timeZone) {
-                ForEach(part.zones, id: \.self) { zone in
-                    Text(verbatim: zone).tag(zone)
-                }
+            .softValue()
+            // A list of its own: some hundred names are too many for a menu, which also cuts the chosen one off. Not the
+            // picker's own `.navigationLink` style: its value stays in the system's grey.
+            NavigationLink {
+                ZoneList(part: part)
+            } label: {
+                LabeledContent(words(.settingsProfileTimeZone), value: part.timeZone)
+                    .softValue()
             }
             if let offer = part.deviceZoneOffer {
                 Button(words(offer)) {
@@ -115,9 +157,10 @@ private struct ProfileSection: View {
                 }
             }
             LabeledContent(words(.settingsProfileEmail), value: part.email)
+                .softValue()
             Text(words(.settingsProfileEmailHint))
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Colours.inkSoft)
             AsyncButton(words(.settingsProfileSave), busy: part.isBusy) {
                 await part.save()
             }
@@ -133,7 +176,7 @@ private struct PlanSection: View {
     @Environment(\.words) private var words
 
     var body: some View {
-        Section(words(.settingsPlanTitle)) {
+        Section(titled: words(.settingsPlanTitle)) {
             if let baseline = part.baselineWords {
                 Text(words(baseline))
             }
@@ -147,10 +190,13 @@ private struct PlanSection: View {
                 Text(words(.onboardingReduce)).tag(GoalMode.reduce)
                 Text(words(.onboardingQuit)).tag(GoalMode.quit)
             }
+            .softValue()
             if part.asksTarget {
-                TextField(words(.onboardingTarget), text: $part.target)
-                    .keyboardType(.numberPad)
-                    .focused(targetFocused)
+                LabelledField(words(.onboardingTarget)) {
+                    TextField(text: $part.target) { EmptyView() }
+                        .keyboardType(.numberPad)
+                        .focused(targetFocused)
+                }
                 FieldProblem(part.targetProblem)
             }
             Picker(words(.onboardingPace), selection: $part.taperSpeed) {
@@ -158,11 +204,13 @@ private struct PlanSection: View {
                 Text(words(.onboardingNormal)).tag(TaperSpeed.normal)
                 Text(words(.onboardingFast)).tag(TaperSpeed.fast)
             }
+            .softValue()
             Picker(words(.onboardingProduct), selection: $part.product) {
                 ForEach(ProductType.allCases, id: \.self) { product in
                     Text(words(product.nameKey)).tag(product)
                 }
             }
+            .softValue()
             AsyncButton(words(.settingsPlanSave), busy: part.isBusy) {
                 targetFocused.wrappedValue = false
                 await part.save()
@@ -177,7 +225,7 @@ private struct PrivacySection: View {
     @Environment(\.words) private var words
 
     var body: some View {
-        Section(words(.settingsPrivacyTitle)) {
+        Section(titled: words(.settingsPrivacyTitle)) {
             if !part.loadProblem.isEmpty {
                 // No form over settings never loaded: it would save defaults over the user's.
                 Text(part.loadProblem.map { words($0) }.joined(separator: " "))
@@ -194,11 +242,20 @@ private struct PrivacySection: View {
                     Button {
                         part.choose(sharing)
                     } label: {
-                        VStack(alignment: .leading) {
-                            Text(words(sharing.labelKey))
-                            Text(words(sharing.hintKey))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(words(sharing.labelKey))
+                                    .foregroundStyle(Color.primary)
+                                Text(words(sharing.hintKey))
+                                    .font(.footnote)
+                                    .foregroundStyle(Colours.inkSoft)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            // The choice, as an inline picker shows it (VoiceOver hears "selected").
+                            Image(systemName: "checkmark")
+                                .fontWeight(.semibold)
+                                .opacity(part.sharing == sharing ? 1 : 0)
+                                .accessibilityHidden(true)
                         }
                     }
                     .accessibilityAddTraits(part.sharing == sharing ? .isSelected : [])
@@ -208,7 +265,7 @@ private struct PrivacySection: View {
                     .accessibilityHint(words(.settingsPrivacyFeedHint))
                 Text(words(.settingsPrivacyFeedHint))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Colours.inkSoft)
                 AsyncButton(words(.settingsSave), busy: part.isBusy) {
                     await part.save()
                 }
@@ -224,7 +281,7 @@ private struct NotificationsSection: View {
     @Environment(\.words) private var words
 
     var body: some View {
-        Section(words(.settingsNotificationsTitle)) {
+        Section(titled: words(.settingsNotificationsTitle)) {
             if !part.loadProblem.isEmpty {
                 Text(part.loadProblem.map { words($0) }.joined(separator: " "))
                 AsyncButton(words(.commonTryAgain), busy: part.isBusy) {
@@ -244,7 +301,7 @@ private struct NotificationsSection: View {
                 }
                 Text(words(.settingsNotificationsQuietNote))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Colours.inkSoft)
                 AsyncButton(words(.settingsSave), busy: part.isBusy) {
                     await part.save()
                 }
@@ -255,12 +312,19 @@ private struct NotificationsSection: View {
     }
 
     private func timePicker(_ field: NotificationTimeField, _ label: TextKey, _ value: String) -> some View {
-        Picker(words(label), selection: Binding(get: { value }, set: { part.setTime(field, $0) })) {
+        Picker(selection: Binding(get: { value }, set: { part.setTime(field, $0) })) {
             ForEach(part.times, id: \.self) { time in
                 Text(verbatim: time).tag(time)
             }
+        } label: {
+            // A time with a problem: its words with the neutral mark, never red.
+            if part.fieldProblems.contains(field) {
+                ProblemText(words(label))
+            } else {
+                Text(words(label))
+            }
         }
-        .foregroundStyle(part.fieldProblems.contains(field) ? .red : .primary)
+        .softValue()
     }
 }
 
@@ -270,7 +334,7 @@ private struct DeviceSection: View {
 
     var body: some View {
         if part.state != .unavailable {
-            Section(words(.settingsDeviceTitle)) {
+            Section(titled: words(.settingsDeviceTitle)) {
                 Text(words(.settingsPushAbout))
                     .font(.footnote)
                 if let status = part.statusWords {
@@ -313,7 +377,7 @@ private struct DataSection: View {
     @Environment(\.words) private var words
 
     var body: some View {
-        Section(words(.settingsDataTitle)) {
+        Section(titled: words(.settingsDataTitle)) {
             Text(words(.settingsDataAbout))
                 .font(.footnote)
             AsyncButton(words(.settingsDataDownload), busy: part.isBusy) {
@@ -337,16 +401,18 @@ private struct DeleteSection: View {
     @Environment(\.words) private var words
 
     var body: some View {
-        Section(words(.settingsDeleteTitle)) {
+        Section(titled: words(.settingsDeleteTitle)) {
             Text(words(.settingsDeleteAbout))
                 .font(.footnote)
             // A plain secure field, no content type: it confirms the password, it does not set one, so the system
             // must not offer to save it (`.password` beside the account's e-mail can make iOS offer that after the
             // deletion). `.oneTimeCode` would be wrong too. Device check: no "Save password?" after a deletion.
-            SecureField(words(.settingsDeletePassword), text: $part.password)
+            LabelledField(words(.settingsDeletePassword)) {
+                SecureField(text: $part.password) { EmptyView() }
+            }
             Text(words(.settingsDeletePasswordHint))
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Colours.inkSoft)
             FieldProblem(part.passwordProblem)
             Toggle(words(.settingsDeleteConfirm), isOn: $part.confirmed)
             FieldProblem(part.confirmProblem)

@@ -1,4 +1,5 @@
-// UNVERIFIED on a device: its accessibility code (focus) has never been run.
+// The simulator's accessibility audit and the UI tests ran it; nobody has heard it with VoiceOver on a device yet
+// (README "What only a device can show").
 //
 // The onboarding (`OnboardingModel`): the plan, once, and the health disclaimer (LEG-04). The number pad has no
 // return key: "Done" above it ends the editing. "Log out" is disabled while the plan is being saved. After a check
@@ -29,13 +30,15 @@ struct OnboardingView: View {
                 Text(words(.onboardingIntro))
             }
             Section {
-                TextField(words(.onboardingBaseline), text: $model.baseline)
-                    .keyboardType(.numberPad)
-                    .focused($field, equals: .baseline)
-                    .accessibilityFocused($voiceOver, equals: .baseline)
+                LabelledField(words(.onboardingBaseline)) {
+                    TextField(text: $model.baseline) { EmptyView() }
+                        .keyboardType(.numberPad)
+                        .focused($field, equals: .baseline)
+                        .accessibilityFocused($voiceOver, equals: .baseline)
+                }
                 Text(words(.onboardingBaselineHint))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Colours.inkSoft)
                 FieldProblem(model.fieldErrors[.startingBaseline])
             }
             Section {
@@ -43,14 +46,17 @@ struct OnboardingView: View {
                     Text(words(.onboardingReduce)).tag(GoalMode.reduce)
                     Text(words(.onboardingQuit)).tag(GoalMode.quit)
                 }
+                .softValue()
                 if model.showsTarget {
-                    TextField(words(.onboardingTarget), text: $model.target)
-                        .keyboardType(.numberPad)
-                        .focused($field, equals: .target)
-                        .accessibilityFocused($voiceOver, equals: .target)
+                    LabelledField(words(.onboardingTarget)) {
+                        TextField(text: $model.target) { EmptyView() }
+                            .keyboardType(.numberPad)
+                            .focused($field, equals: .target)
+                            .accessibilityFocused($voiceOver, equals: .target)
+                    }
                     Text(words(.onboardingTargetHint))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Colours.inkSoft)
                 }
                 FieldProblem(model.fieldErrors[.target])
             }
@@ -60,11 +66,13 @@ struct OnboardingView: View {
                     Text(words(.onboardingNormal)).tag(TaperSpeed.normal)
                     Text(words(.onboardingFast)).tag(TaperSpeed.fast)
                 }
+                .softValue()
                 Picker(words(.onboardingProduct), selection: $model.product) {
                     ForEach(model.products, id: \.self) { product in
                         Text(words(product.nameKey)).tag(product)
                     }
                 }
+                .softValue()
             }
             if let disclaimer = model.disclaimer {
                 Section {

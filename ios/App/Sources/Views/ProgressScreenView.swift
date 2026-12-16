@@ -1,4 +1,5 @@
-// UNVERIFIED on a device: its accessibility code has never been run.
+// The simulator's accessibility audit and the UI tests ran it; nobody has heard it with VoiceOver on a device yet
+// (README "What only a device can show").
 //
 // Badges and health milestones (`ProgressModel`, `Route.progress`, a page behind "More"). Named `ProgressScreenView`, not
 // `ProgressView` (SwiftUI's). Thin. The disclaimer and the lead stand BEFORE the milestones (LEG-04), the sources at
@@ -76,7 +77,7 @@ private struct ProgressContent: View {
             }
             Text(words(.progressScreenWhenAwarded))
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Colours.inkSoft)
             ForEach(model.badges, id: \.key) { badge in
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -91,12 +92,12 @@ private struct ProgressContent: View {
                         .font(.footnote)
                     Text(words(badge.state))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Colours.inkSoft)
                 }
                 .accessibilityElement(children: .combine)
             }
         } header: {
-            Text(words(.progressScreenBadges))
+            SectionTitle(words(.progressScreenBadges))
         }
     }
 
@@ -128,15 +129,15 @@ private struct ProgressContent: View {
                         .font(.footnote)
                     Text(words(milestone.state))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Colours.inkSoft)
                 }
                 .accessibilityElement(children: .combine)
             }
             Text(words(.progressScreenSources))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Colours.inkSoft)
         } header: {
-            Text(words(.progressScreenHealth))
+            SectionTitle(words(.progressScreenHealth))
         }
     }
 }

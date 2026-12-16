@@ -1,4 +1,5 @@
-// UNVERIFIED on a device: its accessibility code has never been run.
+// The simulator's accessibility audit and the UI tests ran it; nobody has heard it with VoiceOver on a device yet
+// (README "What only a device can show").
 //
 // The feed (`FeedModel`, `Route.feed`, a page behind "More"): one sentence per entry, the three reactions of a friend's
 // entry as toggle buttons, who reacted to an own entry. Thin. VoiceOver: the group of an entry's buttons is named with
@@ -41,12 +42,11 @@ private struct FeedContent: View {
             }
             if let message = model.message {
                 Section {
-                    Text(words(message))
-                        .foregroundStyle(.red)
+                    ProblemText(words(message))
                 }
             }
             if model.isLoaded {
-                Section(words(.feedList)) {
+                Section(titled: words(.feedList)) {
                     if model.entries.isEmpty {
                         Text(words(.feedEmpty))
                     }
@@ -87,7 +87,7 @@ private struct FeedRow: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(words(entry.sentence))
             if !entry.offers.isEmpty {
-                HStack {
+                AdaptiveStack {
                     ForEach(entry.offers, id: \.self) { reaction in
                         Button {
                             Task { await model.react(entryId: entry.id, reaction) }
@@ -98,8 +98,7 @@ private struct FeedRow: View {
                                 Text(words(reaction.nameKey))
                             }
                         }
-                        .buttonStyle(.bordered)
-                        .tint(entry.chosen == reaction ? .accentColor : .secondary)
+                        .buttonStyle(ChoiceButtonStyle(chosen: entry.chosen == reaction))
                         .accessibilityAddTraits(entry.chosen == reaction ? .isSelected : [])
                         .disabled(model.isBusy)
                     }

@@ -72,6 +72,11 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        # The tint of the whole app: the colour set in Resources/Assets.xcassets (the web's --link, AA contrast; the
+        # system blue is 4.0:1 on white). Not set by XcodeGen or Xcode's defaults.
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # No icon yet (the artwork does not exist): XcodeGen would ask for an "AppIcon" and the build would fail.
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
         INFOPLIST_KEY_CFBundleDisplayName: Smoke Detector
         # The string catalog is compiled into en.lproj and de.lproj (the views look words up in the app's language).
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES

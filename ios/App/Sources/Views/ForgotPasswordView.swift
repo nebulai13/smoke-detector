@@ -1,4 +1,5 @@
-// UNVERIFIED on a device: its accessibility code (focus, announcements) has never been run.
+// The simulator's accessibility audit and the UI tests ran it; nobody has heard it with VoiceOver on a device yet
+// (README "What only a device can show").
 //
 // Asking for a password reset (`ForgotPasswordModel`). The link of the mail opens the web page. NFR-09: after "Send
 // the link" VoiceOver goes to the notice that heads the screen now; after "Ask again" the focus is on the address.
@@ -52,13 +53,15 @@ struct ForgotPasswordView: View {
             } else {
                 Section {
                     Text(words(.forgotIntro))
-                    TextField(words(.commonEmail), text: $model.email)
-                        .textContentType(.emailAddress)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($addressFocused)
-                        .accessibilityFocused($voiceOver, equals: .address)
+                    LabelledField(words(.commonEmail)) {
+                        TextField(text: $model.email) { EmptyView() }
+                            .textContentType(.emailAddress)
+                            .keyboardType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($addressFocused)
+                            .accessibilityFocused($voiceOver, equals: .address)
+                    }
                     FieldProblem(model.fieldErrors[.email])
                     AsyncButton(words(.forgotSubmit), busy: model.busy) {
                         await model.send()

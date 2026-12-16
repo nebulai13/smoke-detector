@@ -119,7 +119,7 @@ struct MoreView: View {
                                 .font(.headline)
                             Text(words(entry.line))
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Colours.inkSoft)
                         }
                     }
                 }

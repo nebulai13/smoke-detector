@@ -1,4 +1,5 @@
-// UNVERIFIED on a device: its accessibility code (focus, announcements) has never been run.
+// The simulator's accessibility audit and the UI tests ran it; nobody has heard it with VoiceOver on a device yet
+// (README "What only a device can show").
 //
 // The dashboard (`DashboardModel`, `Route.home`): the count, the big log button with the product choice, undo, what
 // waits, refused logs, the check-in and its celebration, earlier open days, nudges, the progress, and the logout
@@ -40,6 +41,8 @@ private struct DashboardContent: View {
     /// `open()` once per appearance: a `.task` SwiftUI runs again does not load twice.
     @State private var opened = false
     @AccessibilityFocusState private var onLogButton: Bool
+    /// The count's size: 56 points at the default text size, growing and shrinking with it.
+    @ScaledMetric(relativeTo: .largeTitle) private var countSize: CGFloat = 56
 
     var body: some View {
         List {
@@ -53,17 +56,16 @@ private struct DashboardContent: View {
             }
             if let message = model.message {
                 Section {
-                    Text(words(message))
-                        .foregroundStyle(.red)
+                    ProblemText(words(message))
                 }
             }
             countSection
             logSection
             if let notice = model.storageNotice {
                 Section {
-                    HStack {
+                    AdaptiveStack {
                         Text(words(notice))
-                        Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         Button(words(.dashboardOk)) {
                             model.dismissStorageNotice()
                         }
@@ -73,9 +75,9 @@ private struct DashboardContent: View {
             if !model.notes.isEmpty {
                 Section {
                     ForEach(model.notes, id: \.id) { note in
-                        HStack {
+                        AdaptiveStack {
                             Text(words(note.text))
-                            Spacer()
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             AsyncButton(words(.dashboardOk)) {
                                 await model.dismiss(id: note.id)
                             }
@@ -84,7 +86,7 @@ private struct DashboardContent: View {
                 }
             }
             if !model.nudges.isEmpty {
-                Section(words(.dashboardNudgesTitle)) {
+                Section(titled: words(.dashboardNudgesTitle)) {
                     ForEach(Array(model.nudges.enumerated()), id: \.offset) { _, nudge in
                         Text(words(nudge))
                     }
@@ -92,7 +94,7 @@ private struct DashboardContent: View {
             }
             checkInSection
             if !model.openDayRows.isEmpty {
-                Section(words(.dashboardOpenTitle)) {
+                Section(titled: words(.dashboardOpenTitle)) {
                     ForEach(model.openDayRows, id: \.date) { row in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(words(row.label))
@@ -186,12 +188,15 @@ private struct DashboardContent: View {
     }
 
     private var countSection: some View {
-        Section(words(.dashboardCountTitle)) {
+        Section(titled: words(.dashboardCountTitle)) {
             if let count = model.count {
                 VStack(alignment: .leading, spacing: 4) {
                     // One element, read as a whole when it changes ("4 of 5", not "4").
                     Text(words(count))
-                        .font(.system(size: 56, weight: .bold, design: .rounded))
+                        .font(.system(size: countSize, weight: .bold, design: .rounded))
+                        // On one line, made smaller rather than cut off at the largest sizes ("12 of 80").
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
                         .accessibilityAddTraits(.updatesFrequently)
                     if let countWords = model.countWords {
                         Text(words(countWords))
@@ -208,7 +213,7 @@ private struct DashboardContent: View {
                 await model.log()
             }
             .font(.title)
-            .buttonStyle(.borderedProminent)
+            .prominentButton()
             .disabled(!model.canLog)
             .accessibilityFocused($onLogButton)
             Button(words(.dashboardOther)) {
@@ -224,7 +229,7 @@ private struct DashboardContent: View {
             }
             if let waiting = model.waiting {
                 Text(words(waiting))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Colours.inkSoft)
             }
             if model.canUndo {
                 AsyncButton(words(.dashboardUndo)) {
@@ -250,7 +255,7 @@ private struct DashboardContent: View {
             }
         }
         if let celebration = model.celebration {
-            Section(words(.dashboardCelebration)) {
+            Section(titled: words(.dashboardCelebration)) {
                 ForEach(Array(celebration.lines.enumerated()), id: \.offset) { _, line in
                     Text(words(line))
                 }
@@ -262,12 +267,17 @@ private struct DashboardContent: View {
     private var progressSection: some View {
         if let progress = model.progress {
             let language = words.language
-            Section(words(.progressTitle)) {
+            Section(titled: words(.progressTitle)) {
                 LabeledContent(words(.progressCheckInStreak), value: model.checkInStreak.map { words($0) } ?? "")
+                    .softValue()
                 LabeledContent(words(.progressUnderLimitStreak), value: model.underLimitStreak.map { words($0) } ?? "")
+                    .softValue()
                 LabeledContent(words(.progressFreezes), value: NumberWords.format(progress.freezes, language: language))
+                    .softValue()
                 LabeledContent(words(.progressLevel), value: NumberWords.format(progress.level.number, language: language))
+                    .softValue()
                 LabeledContent(words(.progressXp), value: NumberWords.format(progress.xp, language: language))
+                    .softValue()
                 ProgressView(
                     value: Double(progress.level.xpIntoLevel),
                     total: Double(max(1, progress.level.xpForNextLevel))
@@ -278,7 +288,7 @@ private struct DashboardContent: View {
                 if progress.provisional {
                     Text(words(.progressProvisional))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Colours.inkSoft)
                 }
             }
         }

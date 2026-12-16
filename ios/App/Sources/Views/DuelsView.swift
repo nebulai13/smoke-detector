@@ -1,4 +1,5 @@
-// UNVERIFIED on a device: its accessibility code (labels, focus, announcements) has never been run.
+// The simulator's accessibility audit and the UI tests ran it; nobody has heard it with VoiceOver on a device yet
+// (README "What only a device can show").
 //
 // The duels screen (`DuelsModel`, `Route.duels`): challenges to the user and of the user, the running duels (of the
 // friend only the counted days: the model holds nothing more), the finished ones, a new challenge, and the days of a
@@ -44,8 +45,7 @@ private struct DuelsContent: View {
             }
             if let message = model.message {
                 Section {
-                    Text(words(message))
-                        .foregroundStyle(.red)
+                    ProblemText(words(message))
                 }
             }
             if model.isLoaded {
@@ -55,7 +55,7 @@ private struct DuelsContent: View {
                     }
                 }
                 listSection(.duelsIncomingTitle, model.incoming) { row in
-                    HStack {
+                    AdaptiveStack {
                         rowButton(.duelsAccept, .duelsAcceptName, row, busy: model.working == .accept(duelId: row.duelId)) {
                             await model.accept(duelId: row.duelId)
                             onNewDuel = true
@@ -76,7 +76,7 @@ private struct DuelsContent: View {
                     Section {
                         Text(words(.duelsRunningNote))
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Colours.inkSoft)
                     }
                 }
                 listSection(.duelsRunningTitle, model.running) { row in
@@ -116,14 +116,14 @@ private struct DuelsContent: View {
     @ViewBuilder
     private func listSection(_ title: TextKey, _ rows: [DuelRow], @ViewBuilder actions: @escaping (DuelRow) -> some View) -> some View {
         if !rows.isEmpty {
-            Section(words(title)) {
+            Section(titled: words(title)) {
                 ForEach(rows, id: \.duelId) { row in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(words(row.title))
                             .font(.headline)
                         if let detail = row.detail {
                             Text(words(detail))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Colours.inkSoft)
                         }
                         if let standing = row.standing {
                             Text(words(standing))
@@ -175,6 +175,7 @@ private struct DuelsContent: View {
                         Text(verbatim: person.name).tag(person.userId)
                     }
                 }
+                .softValue()
                 Picker(words(.duelsPeriod), selection: $model.period) {
                     ForEach(model.periods, id: \.self) { period in
                         Text(words(period.nameKey)).tag(period)
@@ -187,8 +188,7 @@ private struct DuelsContent: View {
                 .disabled(model.isBusy)
             }
         } header: {
-            Text(words(.duelsNewTitle))
-                .accessibilityAddTraits(.isHeader)
+            SectionTitle(words(.duelsNewTitle))
                 .accessibilityFocused($onNewDuel)
         }
     }

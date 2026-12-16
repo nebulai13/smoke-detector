@@ -84,7 +84,7 @@ struct StartFailedView: View {
             AsyncButton(words(.commonTryAgain)) {
                 await app.tryAgain()
             }
-            .buttonStyle(.borderedProminent)
+            .prominentButton()
         }
         .padding()
     }

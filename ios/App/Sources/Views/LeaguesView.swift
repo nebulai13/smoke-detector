@@ -1,4 +1,5 @@
-// UNVERIFIED on a device: its accessibility code (selected states, announcements) has never been run.
+// The simulator's accessibility audit and the UI tests ran it; nobody has heard it with VoiceOver on a device yet
+// (README "What only a device can show").
 //
 // The leagues screen (`LeaguesModel`, `Route.leagues`): the five toggles, the dates of what is shown (one place,
 // announced when it changes), the note, the award, the standings (of a friend in a running league only ahead, level
@@ -28,20 +29,21 @@ struct LeaguesView: View {
 private struct LeaguesContent: View {
     let model: LeaguesModel
     @Environment(\.words) private var words
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var opened = false
 
     var body: some View {
         List {
-            Section(words(.leaguesWhich)) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        ForEach(model.kinds, id: \.self) { kind in
-                            Button(words(kind.labelKey)) {
-                                Task { await model.choose(kind) }
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(model.kind == kind ? .accentColor : .secondary)
-                            .accessibilityAddTraits(model.kind == kind ? .isSelected : [])
+            Section(titled: words(.leaguesWhich)) {
+                // Side by side (scrolled), one under the other at the accessibility text sizes: never cut off.
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 8) {
+                        kindButtons
+                    }
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            kindButtons
                         }
                     }
                 }
@@ -58,7 +60,7 @@ private struct LeaguesContent: View {
                 if let note = model.note {
                     Text(words(note))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Colours.inkSoft)
                 }
                 if let award = model.award {
                     Text(words(award))
@@ -71,7 +73,7 @@ private struct LeaguesContent: View {
                 }
             }
             if !model.rows.isEmpty {
-                Section(words(.leaguesStandings)) {
+                Section(titled: words(.leaguesStandings)) {
                     ForEach(model.rows, id: \.userId) { row in
                         StandingRowView(row: row)
                     }
@@ -116,6 +118,16 @@ private struct LeaguesContent: View {
             }
         }
     }
+
+    private var kindButtons: some View {
+        ForEach(model.kinds, id: \.self) { kind in
+            Button(words(kind.labelKey)) {
+                Task { await model.choose(kind) }
+            }
+            .buttonStyle(ChoiceButtonStyle(chosen: model.kind == kind))
+            .accessibilityAddTraits(model.kind == kind ? .isSelected : [])
+        }
+    }
 }
 
 /// A row of the standings: the rank (when there is one to show), the name ("You" for the user, marked), the facts,
@@ -124,8 +136,14 @@ private struct StandingRowView: View {
     let row: StandingRow
     @Environment(\.words) private var words
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        // One under the other at the accessibility text sizes, where the result would squeeze the name.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+        layout {
             if let rank = row.rank {
                 Text(words(rank))
                     .monospacedDigit()
@@ -136,10 +154,10 @@ private struct StandingRowView: View {
                 if !row.facts.isEmpty {
                     Text(row.facts.map { words($0) }.joined(separator: " · "))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Colours.inkSoft)
                 }
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let result = row.result {
                 // A percentage and its sign stay on one line.
                 Text(words(result))

@@ -119,7 +119,7 @@ extension EnvironmentValues {
     }
 }
 
-/// A problem said at a field, or nothing.
+/// A problem said at a field (`ProblemText`), or nothing.
 struct FieldProblem: View {
     let phrase: Phrase?
     @Environment(\.words) private var words
@@ -130,9 +130,8 @@ struct FieldProblem: View {
 
     var body: some View {
         if let phrase {
-            Text(words(phrase))
+            ProblemText(words(phrase))
                 .font(.footnote)
-                .foregroundStyle(.red)
         }
     }
 }
@@ -142,7 +141,7 @@ struct FieldProblem: View {
 struct AsyncButton: View {
     let title: String
     let busy: Bool
-    /// `.destructive` for a button that deletes (the system colours it and says so to VoiceOver).
+    /// `.destructive` for a button that deletes (`Colours.destructive`, the system's red is too weak).
     let role: ButtonRole?
     let action: @MainActor () async -> Void
     @Environment(\.words) private var words
@@ -159,7 +158,12 @@ struct AsyncButton: View {
             Task { await action() }
         } label: {
             HStack {
-                Text(title)
+                if role == .destructive {
+                    Text(title)
+                        .foregroundStyle(Colours.destructive)
+                } else {
+                    Text(title)
+                }
                 if busy {
                     ProgressView()
                         .accessibilityLabel(words(.commonLoading))
@@ -170,8 +174,8 @@ struct AsyncButton: View {
     }
 }
 
-/// Says `text` to VoiceOver now (a notice that appeared: `login.resent`, `offline.logged`, …). UNVERIFIED (never run):
-/// `AccessibilityNotification.Announcement` of iOS 17.
+/// Says `text` to VoiceOver now (a notice that appeared: `login.resent`, `offline.logged`, …). It runs; nobody
+/// has heard it on a device yet (README "What only a device can show").
 @MainActor
 func announce(_ text: String) {
     AccessibilityNotification.Announcement(text).post()

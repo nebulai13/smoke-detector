@@ -1,4 +1,5 @@
-// UNVERIFIED on a device: its accessibility code (labels, focus, announcements) has never been run.
+// The simulator's accessibility audit and the UI tests ran it; nobody has heard it with VoiceOver on a device yet
+// (README "What only a device can show").
 //
 // The friends screen (`FriendsModel`, `Route.friends`): requests to the user, the friends with their cards, the own
 // requests, the own invite (shared with the share sheet), adding by code, blocks, nudging, and the questions as
@@ -45,8 +46,7 @@ private struct FriendsContent: View {
             }
             if let message = model.message {
                 Section {
-                    Text(words(message))
-                        .foregroundStyle(.red)
+                    ProblemText(words(message))
                 }
             }
             if model.isLoaded {
@@ -112,13 +112,13 @@ private struct FriendsContent: View {
     @ViewBuilder
     private var incomingSection: some View {
         if !model.incoming.isEmpty {
-            Section(words(.friendsIncomingTitle)) {
+            Section(titled: words(.friendsIncomingTitle)) {
                 ForEach(model.incoming, id: \.userId) { person in
                     VStack(alignment: .leading, spacing: 8) {
                         if let line = person.line {
                             Text(words(line))
                         }
-                        HStack {
+                        AdaptiveStack {
                             personButton(.friendsAccept, .friendsAcceptName, person.name, busy: model.working == .accept(userId: person.userId)) {
                                 await model.accept(userId: person.userId)
                                 voiceOver = .friendsHeading
@@ -149,8 +149,7 @@ private struct FriendsContent: View {
                 FriendCardView(card: friend, model: model, voiceOver: $voiceOver)
             }
         } header: {
-            Text(words(.friendsListTitle))
-                .accessibilityAddTraits(.isHeader)
+            SectionTitle(words(.friendsListTitle))
                 .accessibilityFocused($voiceOver, equals: .friendsHeading)
         }
     }
@@ -158,13 +157,15 @@ private struct FriendsContent: View {
     @ViewBuilder
     private var outgoingSection: some View {
         if !model.outgoing.isEmpty {
-            Section(words(.friendsOutgoingTitle)) {
+            Section(titled: words(.friendsOutgoingTitle)) {
                 ForEach(model.outgoing, id: \.userId) { person in
-                    HStack {
+                    AdaptiveStack {
                         if let line = person.line {
                             Text(words(line))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Spacer()
                         }
-                        Spacer()
                         personButton(.friendsWithdraw, .friendsWithdrawName, person.name, busy: model.working == .withdraw(userId: person.userId)) {
                             await model.withdraw(userId: person.userId)
                             voiceOver = .friendsHeading
@@ -179,17 +180,22 @@ private struct FriendsContent: View {
     @ViewBuilder
     private var inviteSection: some View {
         if let invite = model.invite {
-            Section(words(.friendsInviteTitle)) {
+            Section(titled: words(.friendsInviteTitle)) {
                 LabeledContent(words(.friendsInviteCode)) {
                     Text(verbatim: invite.code)
                         .font(.system(.title3, design: .monospaced))
+                        // Never broken over two lines: the hyphen put there would be read as part of the code.
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
                         .textSelection(.enabled)
                 }
+                .softValue()
                 Text(words(.friendsInviteText))
                     .font(.footnote)
                 if let link = URL(string: invite.url) {
                     ShareLink(item: link) {
-                        Label(words(.friendsShare), systemImage: "square.and.arrow.up")
+                        // No icon: at the largest text sizes the second line would begin under it.
+                        Text(words(.friendsShare))
                     }
                     .disabled(model.isBusy)
                 }
@@ -202,17 +208,19 @@ private struct FriendsContent: View {
     }
 
     private var addSection: some View {
-        Section(words(.friendsAddTitle)) {
-            TextField(words(.friendsCode), text: $model.code)
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-                .textContentType(nil)
-                .focused($codeFocused)
-                .accessibilityFocused($voiceOver, equals: .code)
-                .accessibilityHint(model.codeProblem.map { words($0) } ?? words(.friendsCodeHint))
+        Section(titled: words(.friendsAddTitle)) {
+            LabelledField(words(.friendsCode)) {
+                TextField(text: $model.code) { EmptyView() }
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    .textContentType(nil)
+                    .focused($codeFocused)
+                    .accessibilityFocused($voiceOver, equals: .code)
+                    .accessibilityHint(model.codeProblem.map { words($0) } ?? words(.friendsCodeHint))
+            }
             Text(words(.friendsCodeHint))
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Colours.inkSoft)
             FieldProblem(model.codeProblem)
             AsyncButton(words(.friendsSend), busy: model.working == .send) {
                 await model.send()
@@ -233,9 +241,9 @@ private struct FriendsContent: View {
         if !model.blocked.isEmpty {
             Section {
                 ForEach(model.blocked, id: \.userId) { person in
-                    HStack {
+                    AdaptiveStack {
                         Text(verbatim: person.name)
-                        Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         personButton(.friendsUnblock, .friendsUnblockName, person.name, busy: model.working == .unblock(userId: person.userId)) {
                             await model.unblock(userId: person.userId)
                             voiceOver = .friendsHeading
@@ -244,9 +252,10 @@ private struct FriendsContent: View {
                     }
                 }
             } header: {
-                Text(words(.friendsBlockedTitle))
+                SectionTitle(words(.friendsBlockedTitle))
             } footer: {
                 Text(words(.friendsBlockedText))
+                    .foregroundStyle(Colours.inkSoft)
             }
         }
     }
@@ -293,7 +302,7 @@ private struct FriendCardView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(words(Phrase(.friendsBadgesOf, .text(card.name))))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Colours.inkSoft)
                     ForEach(card.badges, id: \.self) { badge in
                         Text(words(badge.nameKey))
                             .font(.footnote)
@@ -306,7 +315,7 @@ private struct FriendCardView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(words(Phrase(.friendsMilestonesOf, .text(card.name))))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Colours.inkSoft)
                     ForEach(card.milestones, id: \.self) { milestone in
                         Text(words(milestone.timeKey))
                             .font(.footnote)
@@ -319,7 +328,7 @@ private struct FriendCardView: View {
                     .font(.footnote)
                     .accessibilityFocused(voiceOver, equals: .note(card.userId))
             }
-            HStack {
+            AdaptiveStack {
                 if card.nudgeNote == nil {
                     AsyncButton(words(.friendsNudge), busy: model.working == .nudge(userId: card.userId)) {
                         await model.nudge(userId: card.userId)

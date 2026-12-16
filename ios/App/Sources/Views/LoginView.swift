@@ -1,4 +1,5 @@
-// UNVERIFIED on a device: its accessibility code (focus, announcements) has never been run.
+// The simulator's accessibility audit and the UI tests ran it; nobody has heard it with VoiceOver on a device yet
+// (README "What only a device can show").
 //
 // The login (`LoginModel`): binds the fields, calls the actions, shows the state. Nothing is decided here. The view's
 // part of NFR-09: after a check that failed the focus goes to the first field with a problem; after a refusal
@@ -40,20 +41,24 @@ struct LoginView: View {
                 Text(words(.loginIntro))
             }
             Section {
-                TextField(words(.commonEmail), text: $model.email)
-                    .textContentType(.username)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($field, equals: .email)
-                    .accessibilityFocused($voiceOver, equals: .email)
-                    .accessibilityHint(model.fieldErrors[.email].map { words($0) } ?? "")
+                LabelledField(words(.commonEmail)) {
+                    TextField(text: $model.email) { EmptyView() }
+                        .textContentType(.username)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($field, equals: .email)
+                        .accessibilityFocused($voiceOver, equals: .email)
+                        .accessibilityHint(model.fieldErrors[.email].map { words($0) } ?? "")
+                }
                 FieldProblem(model.fieldErrors[.email])
-                SecureField(words(.commonPassword), text: $model.password)
-                    .textContentType(.password)
-                    .focused($field, equals: .password)
-                    .accessibilityFocused($voiceOver, equals: .password)
-                    .accessibilityHint(model.fieldErrors[.password].map { words($0) } ?? "")
+                LabelledField(words(.commonPassword)) {
+                    SecureField(text: $model.password) { EmptyView() }
+                        .textContentType(.password)
+                        .focused($field, equals: .password)
+                        .accessibilityFocused($voiceOver, equals: .password)
+                        .accessibilityHint(model.fieldErrors[.password].map { words($0) } ?? "")
+                }
                 FieldProblem(model.fieldErrors[.password])
             }
             if let problem = model.problem {
@@ -86,7 +91,7 @@ struct LoginView: View {
                     model.app.show(.forgotPassword)
                 }
             }
-            Section(words(.loginNewHere)) {
+            Section(titled: words(.loginNewHere)) {
                 Button(words(.loginRegister)) {
                     model.app.show(.register)
                 }
