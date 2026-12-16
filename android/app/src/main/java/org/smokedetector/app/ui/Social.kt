@@ -67,6 +67,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.smokedetector.app.R
@@ -99,7 +102,8 @@ import org.smokedetector.screens.Text as ScreenText
 /**
  * The signed-in area with its main menu: [content] above a bottom bar of the five entries of [MainTab]. The bar's
  * entries are tabs of one group ("Main"), the current one marked by more than colour (bold words and a bar under them)
- * and announced as selected; each is at least 56 dp high, its words cut with "…" when they do not fit. An entry calls
+ * and announced as selected; each is at least 56 dp high. With a large font a longer word gets more of the width, and
+ * one that still does not fit is written smaller, not cut ("Freunde" at 200 % on a narrow phone). An entry calls
  * [AppModel.openMain]; the system back button is the app model's (from any entry to "Today", from "Today" out).
  */
 @Composable
@@ -120,6 +124,8 @@ fun MainArea(model: AppModel, content: @Composable () -> Unit) {
 @Composable
 private fun MainBar(current: MainTab?, open: (MainTab) -> Unit) {
     val label = stringResource(R.string.nav_label)
+    val largeFont = LocalConfiguration.current.fontScale > 1.3f
+    val style = MaterialTheme.typography.labelLarge
     Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp, shadowElevation = 3.dp) {
         Row(
             modifier = Modifier
@@ -133,18 +139,20 @@ private fun MainBar(current: MainTab?, open: (MainTab) -> Unit) {
         ) {
             for (tab in MainTab.entries) {
                 val selected = tab == current
+                val name = words(ScreenText.Str(tab.words))
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(if (largeFont) name.length.toFloat() else 1f)
                         .heightIn(min = 56.dp)
                         .selectable(selected = selected, role = Role.Tab) { open(tab) }
                         .padding(horizontal = 2.dp, vertical = 6.dp),
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = words(ScreenText.Str(tab.words)),
-                            style = MaterialTheme.typography.labelLarge,
+                            text = name,
+                            style = style,
+                            autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = style.fontSize),
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

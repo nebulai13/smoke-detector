@@ -3,10 +3,17 @@ package org.smokedetector.app.ui
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 
 // The colours of docs/BRAND.md, light and dark, used as the web client uses them (web/src/ui/tokens.css, where the
 // contrast is worked out): white text on --air is only 3.3:1, so filled buttons and links use --air-deep in light mode
@@ -80,7 +87,27 @@ private fun ColorScheme.inTheBrandsColours(): ColorScheme = copy(
 
 @Composable
 fun SmokeDetectorTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
+    val locale = LocalConfiguration.current.locales[0]
+    val typography = remember(locale) { hyphenated(LocaleList(locale.toLanguageTag())) }
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, typography = typography, content = content)
+}
+
+/**
+ * Material's type, with long words broken where the language on the screen breaks them, with a hyphen: at 200 % font a
+ * word like "Gesundheits-Meilensteine" is wider than a phone. The language has to be named: without it the device's
+ * would be taken, and the account's may be another one.
+ */
+private fun hyphenated(language: LocaleList): Typography {
+    fun TextStyle.broken() = copy(hyphens = Hyphens.Auto, lineBreak = LineBreak.Paragraph, localeList = language)
+    return Typography().run {
+        copy(
+            displayLarge.broken(), displayMedium.broken(), displaySmall.broken(),
+            headlineLarge.broken(), headlineMedium.broken(), headlineSmall.broken(),
+            titleLarge.broken(), titleMedium.broken(), titleSmall.broken(),
+            bodyLarge.broken(), bodyMedium.broken(), bodySmall.broken(),
+            labelLarge.broken(), labelMedium.broken(), labelSmall.broken(),
+        )
+    }
 }
 
 /** `--gold` of docs/BRAND.md (XP, levels, badges): the edge of an earned badge, which only adds to its words. */
