@@ -1,6 +1,7 @@
 package org.smokedetector.app.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -30,7 +31,7 @@ private val Light = lightColorScheme(
     onError = Color.White,
     errorContainer = Color(0xFFEEF2F4),
     onErrorContainer = Color(0xFF1C2A33),
-)
+).inTheBrandsColours()
 
 private val Dark = darkColorScheme(
     primary = Color(0xFF3DD4AC), // --air
@@ -40,6 +41,7 @@ private val Dark = darkColorScheme(
     secondary = Color(0xFF3DD4AC),
     onSecondary = Color(0xFF0E191E),
     tertiary = Color(0xFF6CC4F2), // --sky
+    onTertiary = Color(0xFF0E191E),
     background = Color(0xFF0E191E), // --cloud
     onBackground = Color(0xFFE8F1F0), // --ink
     surface = Color(0xFF15242A),
@@ -51,6 +53,29 @@ private val Dark = darkColorScheme(
     onError = Color(0xFF0E191E),
     errorContainer = Color(0xFF1B2D34),
     onErrorContainer = Color(0xFFE8F1F0),
+).inTheBrandsColours()
+
+/**
+ * The roles that have no name of their own above, from those that do. Left out, each would get Material's own colour,
+ * a shade of purple: dialogs, chosen chips, the track of a progress bar and the edge of a button were
+ * (`ThemeTest` finds every role, also one that a later Material adds).
+ */
+private fun ColorScheme.inTheBrandsColours(): ColorScheme = copy(
+    // Chosen chips and the track of a progress bar.
+    secondaryContainer = primaryContainer, onSecondaryContainer = onPrimaryContainer,
+    tertiaryContainer = surfaceVariant, onTertiaryContainer = onSurface,
+    // The edge of a button.
+    outlineVariant = outline,
+    // Dialogs (containerHigh) are --surface, as on the web; a switch that is off (containerHighest) is --notice-bg.
+    surfaceDim = surface, surfaceBright = surface, surfaceContainerLowest = surface, surfaceContainerLow = surface,
+    surfaceContainer = surface, surfaceContainerHigh = surface, surfaceContainerHighest = surfaceVariant,
+    inverseSurface = onSurface, inverseOnSurface = surface, inversePrimary = primaryContainer,
+    primaryFixed = primaryContainer, primaryFixedDim = primaryContainer,
+    onPrimaryFixed = onPrimaryContainer, onPrimaryFixedVariant = onPrimaryContainer,
+    secondaryFixed = primaryContainer, secondaryFixedDim = primaryContainer,
+    onSecondaryFixed = onPrimaryContainer, onSecondaryFixedVariant = onPrimaryContainer,
+    tertiaryFixed = surfaceVariant, tertiaryFixedDim = surfaceVariant,
+    onTertiaryFixed = onSurface, onTertiaryFixedVariant = onSurface,
 )
 
 @Composable

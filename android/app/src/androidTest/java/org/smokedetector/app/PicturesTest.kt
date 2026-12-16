@@ -110,6 +110,7 @@ class PicturesTest : AppTest() {
 
     /** Every page of the screen from the top, a little of the page before at the top of each. */
     private fun shoot(name: String) {
+        waitFor("nothing is loading") { !shows(hasText(str(R.string.common_loading))) }
         for (page in 1..MAX_PAGES) {
             shot("$name-$page")
             if (!shows(hasScrollAction())) return
