@@ -168,6 +168,7 @@ private fun FeedEntry(model: FeedModel, state: FeedState, entry: FeedEntryView) 
                         enabled = !state.locked,
                         onClick = { spot.asks { model.react(entry.id, reaction) } },
                         modifier = Modifier.heightIn(min = 48.dp).then(spot.modifier),
+                        colors = chipColors(),
                         label = {
                             Row {
                                 Text(reaction.emoji, modifier = Modifier.clearAndSetSemantics { })

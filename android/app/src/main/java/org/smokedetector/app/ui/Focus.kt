@@ -56,6 +56,7 @@ internal class Spot(val kind: SpotKind, private val accessibility: Accessibility
 
     private val requester = FocusRequester()
     private var focused = false
+    private var taking = false
     private var allowed by mutableStateOf(false)
     private var coordinates: LayoutCoordinates? = null
 
@@ -66,6 +67,8 @@ internal class Spot(val kind: SpotKind, private val accessibility: Accessibility
         .focusRequester(requester)
         .onFocusChanged {
             if (focused && !it.isFocused) allowed = false
+            // The person went to a field: the focus stays there, also when something asked for before ends only now.
+            if (!focused && it.isFocused && !taking && kind == SpotKind.Field) group?.typed()
             focused = it.isFocused
         }
         .onPlaced { coordinates = it }
@@ -80,11 +83,14 @@ internal class Spot(val kind: SpotKind, private val accessibility: Accessibility
      */
     fun take(anyway: Boolean = false): Boolean {
         if (anyway || kind == SpotKind.Heading || accessibility?.isTouchExplorationEnabled == true) allowed = true
+        taking = true
         val taken = try {
             requester.requestFocus()
         } catch (_: IllegalStateException) {
             // Not attached (any more, or not yet).
             false
+        } finally {
+            taking = false
         }
         if (!taken && !focused) allowed = false
         return taken
@@ -158,7 +164,7 @@ internal class FocusGroup(private val parent: FocusGroup?, private val scope: Co
         spot.take()
     }
 
-    /** The person types: the focus stays in that field, also when something asked for before ends only now. */
+    /** The person is in a field or types in it: the focus stays there, also when something asked for before ends only now. */
     fun typed() {
         screen.moving?.cancel()
     }

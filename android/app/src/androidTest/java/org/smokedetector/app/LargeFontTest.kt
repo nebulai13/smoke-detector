@@ -80,11 +80,18 @@ class LargeFontTest : AppTest() {
         val screen = str(title)
         assertEquals("$screen: cut off", emptyList<String>(), texts.filter(::isCut).map { it.layoutInput.text.text })
         val words = texts.filter { it.layoutInput.text.any(Char::isLetter) }
+        assertEquals("$screen: a code with a hyphen", emptyList<String>(),
+            words.filter { it.layoutInput.text.text.matches(CODE) && it.layoutInput.style.hyphens == Hyphens.Auto }.map { it.layoutInput.text.text })
         assertEquals(
             "$screen: not hyphenated as German", emptyList<String>(),
-            words.filter { it.layoutInput.style.hyphens != Hyphens.Auto || it.layoutInput.style.localeList?.firstOrNull()?.language != "de" }
+            words.filterNot { it.layoutInput.text.text.matches(CODE) }.filter { it.layoutInput.style.hyphens != Hyphens.Auto || it.layoutInput.style.localeList?.firstOrNull()?.language != "de" }
                 .map { it.layoutInput.text.text },
         )
+    }
+
+    private companion object {
+        /** An invite code: the one text that must not get a hyphen. */
+        val CODE = Regex("[A-Z0-9]{10}")
     }
 
     /** An ellipsis, a line that has no room in the height, or one wider than its place. (`hasVisualOverflow` is also true for a text that only has a wider line box.) */

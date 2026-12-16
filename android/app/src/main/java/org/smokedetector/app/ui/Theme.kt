@@ -2,7 +2,9 @@ package org.smokedetector.app.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -25,8 +27,9 @@ private val Light = lightColorScheme(
     primaryContainer = Color(0xFFE3F5EF), // --mint-soft
     onPrimaryContainer = Color(0xFF0B7A5E),
     secondary = Color(0xFF12A07C), // --air: progress, the big "+1"
-    onSecondary = Color(0xFF1C2A33),
+    onSecondary = Color(0xFF0E191E), // darker than --ink, which is 4.4:1 here
     tertiary = Color(0xFF1C97DC), // --focus, from --sky
+    onTertiary = Color(0xFF0E191E),
     background = Color(0xFFF5FBF9), // --cloud
     onBackground = Color(0xFF1C2A33), // --ink
     surface = Color.White,
@@ -68,7 +71,7 @@ private val Dark = darkColorScheme(
  * (`ThemeTest` finds every role, also one that a later Material adds).
  */
 private fun ColorScheme.inTheBrandsColours(): ColorScheme = copy(
-    // Chosen chips and the track of a progress bar.
+    // The track of a progress bar (a chosen chip: chipColors).
     secondaryContainer = primaryContainer, onSecondaryContainer = onPrimaryContainer,
     tertiaryContainer = surfaceVariant, onTertiaryContainer = onSurface,
     // The edge of a button.
@@ -109,6 +112,13 @@ private fun hyphenated(language: LocaleList): Typography {
         )
     }
 }
+
+/** A chip that is chosen is filled like a button, as on the web (`.toggle`): a tint alone hardly shows on the page. */
+@Composable
+fun chipColors(): SelectableChipColors = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = MaterialTheme.colorScheme.primary,
+    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+)
 
 /** `--gold` of docs/BRAND.md (XP, levels, badges): the edge of an earned badge, which only adds to its words. */
 @Composable

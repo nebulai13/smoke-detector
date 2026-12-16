@@ -333,7 +333,7 @@ fun SwitchRow(text: String, checked: Boolean, description: String? = null, enabl
  * [searchable] a field above it narrows the list (the letters anywhere in the option, ignoring case). Choosing closes
  * the dialog; the button "Close" under the list, the back button and a tap outside close it without a change (a visible
  * way out for whoever does not know the gestures, and for TalkBack). [problem] is read as the row's error.
- * Closed, the row has the focus back. With a [spot] of its own the screen can move the focus to the row (after "Use this
+ * Closed, the row has the focus back (with a keyboard or TalkBack). With a [spot] of its own the screen can move the focus to the row (after "Use this
  * device's time zone").
  */
 @Composable

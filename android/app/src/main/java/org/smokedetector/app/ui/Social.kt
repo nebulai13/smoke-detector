@@ -65,6 +65,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalConfiguration
@@ -101,7 +102,7 @@ import org.smokedetector.screens.Text as ScreenText
 /**
  * The signed-in area with its main menu: [content] above a bottom bar of the five entries of [MainTab]. The bar's
  * entries are tabs of one group ("Main"), the current one marked by more than colour (bold words and a bar under them)
- * and announced as selected; each is at least 56 dp high. With a large font a longer word gets more of the width, and
+ * and announced as selected; each is at least 56 dp high and 48 dp wide. With a large font a longer word gets more of the width, and
  * one that still does not fit is written smaller, not cut ("Freunde" at 200 % on a narrow phone). An entry calls
  * [AppModel.openMain]; the system back button is the app model's (from any entry to "Today", from "Today" out).
  */
@@ -142,7 +143,7 @@ private fun MainBar(current: MainTab?, open: (MainTab) -> Unit) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .weight(if (largeFont) name.length.toFloat() else 1f)
+                        .weight(if (largeFont) maxOf(name.length, 6).toFloat() else 1f)
                         .heightIn(min = 56.dp)
                         .selectable(selected = selected, role = Role.Tab) { open(tab) }
                         .padding(horizontal = 2.dp, vertical = 6.dp),
@@ -233,7 +234,7 @@ internal fun NamedList(lead: String, name: String, items: List<String>) {
 }
 
 /**
- * A question of a model as a modal dialog: the safe answer ([safe]) has the focus and is the dismissal (also the back
+ * A question of a model as a modal dialog: the safe answer ([safe]) has the focus (with a keyboard or TalkBack) and is the dismissal (also the back
  * button and a tap outside); [act] makes the change. After the safe answer the button that asked has the focus back, after
  * the other one it goes as after any button. [byItself]: no button asked (an invite link did). Stands inside [Screen].
  */
@@ -436,7 +437,8 @@ private fun OwnInvite(model: FriendsModel, state: FriendsState, invite: InviteVi
     Heading(stringResource(R.string.friends_inviteTitle))
     Text(stringResource(R.string.friends_inviteCode), style = MaterialTheme.typography.labelLarge)
     SelectionContainer {
-        Text(invite.code, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace)
+        // A code that does not fit in its line breaks without a hyphen: the hyphen would look like a part of it.
+        Text(invite.code, style = MaterialTheme.typography.headlineSmall.copy(hyphens = Hyphens.None), fontFamily = FontFamily.Monospace)
     }
     Paragraph(stringResource(R.string.friends_inviteText), muted = true)
     Actions {
@@ -734,6 +736,7 @@ fun LeaguesScreen(app: SmokeDetectorApp, accountId: String) {
                     selected = kind == state.kind,
                     onClick = { spot.asks { focus?.during(model.show(kind)) } },
                     modifier = spot.modifier,
+                    colors = chipColors(),
                     label = { Text(words(ScreenText.Str(kind.words))) },
                 )
             }

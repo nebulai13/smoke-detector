@@ -40,7 +40,9 @@ object LocalServer {
     fun signedIn(person: Person): Signed {
         val signed = try {
             logIn(person.email)
-        } catch (_: Problem) {
+        } catch (e: Problem) {
+            // 401: nobody of that name yet. Anything else (the limit of logins) is a problem of its own.
+            if (e.status != 401) throw e
             register(person)
             confirm(person.email)
             logIn(person.email)

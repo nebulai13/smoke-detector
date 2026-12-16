@@ -10,6 +10,8 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
@@ -104,6 +106,20 @@ class FocusTest : AppTest() {
     }
 
     @Test
+    fun NFR_09_who_goes_to_a_field_while_a_button_works_stays_there() {
+        LocalServer.signedIn(ANN)
+        seeScreen(R.string.login_title)
+        type(str(R.string.common_email), ANN.email)
+        type(str(R.string.common_password), "not-the-password")
+        tap(str(R.string.login_submit))
+        // The answer is still on its way: no waiting for it here.
+        compose.onAllNodes(hasText(str(R.string.common_email)) and hasSetTextAction()).onFirst().performClick()
+        see(str(R.string.problem_invalidCredentials))
+        android.os.SystemClock.sleep(500)
+        fieldHasFocus(str(R.string.common_email))
+    }
+
+    @Test
     fun NFR_09_a_part_of_the_settings_keeps_to_its_own_problems() {
         LocalServer.signedIn(ANN)
         logIn(ANN)
@@ -152,6 +168,18 @@ class FocusTest : AppTest() {
         tap(str(R.string.dashboard_other))
         back()
         see(hasText(str(R.string.dashboard_other)) and isFocused())
+    }
+
+    @Test
+    fun NFR_09_who_only_touches_sees_no_focus_mark_on_a_button() {
+        LocalServer.signedIn(ANN)
+        logIn(ANN)
+        tap(hasText("+1", substring = true) and hasClickAction())
+        tap(str(R.string.dashboard_undo))
+        compose.waitForIdle()
+        android.os.SystemClock.sleep(500)
+        compose.waitForIdle()
+        check(!shows(isFocused() and hasClickAction())) { "a button has the focus after a tap" }
     }
 
     @Test
