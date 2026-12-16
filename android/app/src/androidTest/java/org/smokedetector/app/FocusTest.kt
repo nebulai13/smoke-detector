@@ -42,6 +42,9 @@ class FocusTest : AppTest() {
         compose.waitForIdle()
     }
 
+    /** An address without an account, a new one each time: the server locks an address after a few refused logins. */
+    private fun nobody() = "android-nobody-${android.os.SystemClock.elapsedRealtimeNanos()}@example.org"
+
     @After
     fun touchAgain() = InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
 
@@ -98,9 +101,8 @@ class FocusTest : AppTest() {
 
     @Test
     fun NFR_09_a_problem_of_no_field_has_the_focus_and_typing_takes_it_back() {
-        LocalServer.signedIn(ANN)
         seeScreen(R.string.login_title)
-        type(str(R.string.common_email), ANN.email)
+        type(str(R.string.common_email), nobody())
         type(str(R.string.common_password), "not-the-password")
         tap(str(R.string.login_submit))
         see(hasText(str(R.string.problem_invalidCredentials)) and isFocused())
@@ -112,9 +114,8 @@ class FocusTest : AppTest() {
 
     @Test
     fun NFR_09_who_goes_to_a_field_while_a_button_works_stays_there() {
-        LocalServer.signedIn(ANN)
         seeScreen(R.string.login_title)
-        type(str(R.string.common_email), ANN.email)
+        type(str(R.string.common_email), nobody())
         type(str(R.string.common_password), "not-the-password")
         tap(str(R.string.login_submit))
         // The answer is still on its way: no waiting for it here.
