@@ -176,11 +176,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     /// A tapped notification: its `type` alone decides the screen (`PushTarget`); no id is read. The response (not
-    /// `Sendable`) stays here; only the `String` goes to the main actor.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    /// `Sendable`) stays here; only the `String` goes to the main actor. The form with the completion handler, not the
+    /// `async` one: UIKit draws in the handler and must get it on the main thread, and the `async` form calls it on a
+    /// thread of its own when the app was not in front (the app crashed: "Call must be made on main thread").
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    ) {
         let type = response.notification.request.content.userInfo["type"] as? String
-        await MainActor.run {
+        Task { @MainActor in
             self.tapped(type)
+            completionHandler()
         }
     }
 

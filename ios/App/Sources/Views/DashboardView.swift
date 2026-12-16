@@ -59,6 +59,17 @@ private struct DashboardContent: View {
             }
             countSection
             logSection
+            if let notice = model.storageNotice {
+                Section {
+                    HStack {
+                        Text(words(notice))
+                        Spacer()
+                        Button(words(.dashboardOk)) {
+                            model.dismissStorageNotice()
+                        }
+                    }
+                }
+            }
             if !model.notes.isEmpty {
                 Section {
                     ForEach(model.notes, id: \.id) { note in
@@ -130,6 +141,11 @@ private struct DashboardContent: View {
         .onChange(of: model.waiting) { _, waiting in
             if let waiting {
                 announce(words(waiting))
+            }
+        }
+        .onChange(of: model.storageNotice) { _, notice in
+            if let notice {
+                announce(words(notice))
             }
         }
         .onChange(of: model.notes) { old, notes in
