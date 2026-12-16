@@ -361,6 +361,10 @@ public final class DashboardModel {
         await loadEarlier(for: date)
     }
 
+    /// How many logs of this visit the device has kept: it grows as soon as a log is in the logbook, before anything is
+    /// sent. The view plays the "+1 saved" haptic when it changes.
+    public private(set) var keptLogs = 0
+
     /// The big "+1".
     public func log() async {
         await log(product: product)
@@ -702,6 +706,7 @@ public final class DashboardModel {
             message = Phrase(.dashboardNotKept)
             return
         }
+        keptLogs += 1
         unsettled[key]?.written = true
         writtenOrder.append(key)
         outboxIds[key] = entry.id

@@ -39,6 +39,11 @@ targets:
         APIBaseURL: $(SMOKE_DETECTOR_API_BASE_URL)
         # The app uses only the system's TLS (URLSession) and Keychain: no encryption of its own (export compliance).
         ITSAppUsesNonExemptEncryption: false
+        # Sending the waiting logs in the background (`BGAppRefreshTask`, App/Sources/BackgroundRefresh.swift): the
+        # task's name is the bundle id and `.send-logs`, the same in the code (`Bundle.main.bundleIdentifier`).
+        BGTaskSchedulerPermittedIdentifiers:
+          - $(PRODUCT_BUNDLE_IDENTIFIER).send-logs
+        UIBackgroundModes: [fetch]
     # Push needs the "Push Notifications" capability, the entitlement `aps-environment` (development / production).
     # Only an account of the PAID Apple Developer Program can sign it (the owner's issue): until then it is left out,
     # and the app builds and runs without push (the settings' part "Notifications on this device" then cannot get a

@@ -7,7 +7,8 @@
 // (`.becameActive`, `.enteredBackground`), the connection watch (`.connectionRestored`) and
 // `significantTimeChangeNotification` (`dayMayHaveChanged()`).
 //
-// Sounds and haptics are TODO calls (`Feedback`): no assets yet (BRAND.md, OQ-1).
+// Haptics (`Feedback`): the package's `Haptic` chooses them, this file plays them. No sounds: no sound file exists yet
+// (BRAND.md, OQ-1).
 
 import SmokeDetectorCore
 import SmokeDetectorScreens
@@ -138,6 +139,9 @@ private struct DashboardContent: View {
                 announce(words(new.text))
             }
         }
+        .onChange(of: model.keptLogs) { _, _ in
+            Feedback.logged()
+        }
         .onChange(of: model.celebration) { _, celebration in
             guard let celebration else {
                 return
@@ -186,7 +190,6 @@ private struct DashboardContent: View {
     private var logSection: some View {
         Section {
             AsyncButton(words(model.logButton)) {
-                Feedback.logged()
                 await model.log()
             }
             .font(.title)
@@ -199,7 +202,6 @@ private struct DashboardContent: View {
             .disabled(!model.canLog)
             ForEach(model.productChoices, id: \.self) { product in
                 AsyncButton(words(product.nameKey)) {
-                    Feedback.logged()
                     await model.log(product)
                     onLogButton = true
                 }
@@ -274,20 +276,55 @@ private struct DashboardContent: View {
     }
 }
 
-/// The sounds and haptics of the dashboard (BRAND.md). TODO: none are made yet: no assets (OQ-1), and the haptics are
-/// to be chosen with the sounds. Each call below is the hook where they go.
+/// The haptics of the dashboard (FR-GAME-06, NFR-09; BRAND.md). Which ones is the package's (`Haptic`); here each
+/// becomes the system's generator. Several are played one after the other with a short pause, never overlapping
+/// (a new call waits for the ones before it), and never blocking the main thread (the pause is a `Task.sleep`).
+/// No sounds: BRAND.md describes them, but no sound file exists yet (OQ-1). UNVERIFIED: haptics cannot be felt on a
+/// simulator; a device must show them.
 @MainActor
 enum Feedback {
-    /// The subtle "+1 saved" of a log; never anything negative over the limit (FR-LOG-06).
+    /// The pause between two haptics of one celebration.
+    private static let pause: Duration = .milliseconds(150)
+    /// The haptics asked for so far, played in order.
+    private static var playing: Task<Void, Never>?
+
+    /// The subtle "+1 saved" of a log (FR-LOG-01), once it is kept on the device (`DashboardModel.keptLogs`), not once
+    /// it is sent. Nothing over the limit or otherwise negative (FR-LOG-06).
     static func logged() {
-        // TODO: sound "+1 saved" and a light impact haptic.
+        play([Haptic.logged])
     }
 
-    /// One sound and haptic per event, in the order of the answer; simpler with Reduce Motion.
+    /// One haptic per event, in the order of the answer; one with Reduce Motion.
     static func celebrate(_ events: [DayEventType], reduceMotion: Bool) {
-        // TODO: for each event of `events`, in order, its sound and haptic (BRAND.md); the animation simplified when
-        // `reduceMotion`.
-        _ = events
-        _ = reduceMotion
+        play(Haptic.celebration(events, reduceMotion: reduceMotion))
+    }
+
+    private static func play(_ haptics: [Haptic]) {
+        guard !haptics.isEmpty else {
+            return
+        }
+        let before = playing
+        playing = Task { @MainActor in
+            await before?.value
+            for (index, haptic) in haptics.enumerated() {
+                if index > 0 {
+                    try? await Task.sleep(for: pause)
+                }
+                fire(haptic)
+            }
+            // A short pause after the last, so that the next call does not start on top of it.
+            try? await Task.sleep(for: pause)
+        }
+    }
+
+    private static func fire(_ haptic: Haptic) {
+        switch haptic {
+        case .light:
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .medium:
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case .success:
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
     }
 }

@@ -16,7 +16,8 @@
 // - Push: `AppModel.push` (the system's permission, APNs, the device id and the owner in `UserDefaults`), the app
 //   delegate for the device token and a tapped notification (`Push/SystemPush.swift`); storage problems are logged by
 //   `LoggerStorageReporter`.
-// Not yet: `BGAppRefreshTask`.
+// - Sending the waiting logs in the background (`BackgroundRefresh.swift`): a `BGAppRefreshTask` asked for when the app
+//   goes to the background while logs wait, run with the same `Services` as the screens.
 
 import Network
 import os
@@ -31,6 +32,9 @@ struct SmokeDetectorApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var app: AppModel
     @State private var connection = ConnectionWatch()
+    @Environment(\.scenePhase) private var scenePhase
+    /// The background run's decisions, on the same `Services` and `LastAccountStore` as `app`.
+    private let backgroundSend: BackgroundSend
 
     /// The API of the server this build talks to. No server is named in the code: the address comes from the build
     /// setting `SMOKE_DETECTOR_API_BASE_URL` (`project.yml` puts it into the Info.plist as `APIBaseURL`). A debug
@@ -56,9 +60,11 @@ struct SmokeDetectorApp: App {
         ) { userId in
             try LogbookFiles.open(userId: userId)
         }
+        let lastAccount = DefaultsLastAccount()
+        backgroundSend = BackgroundSend(services: services, lastAccount: lastAccount)
         let model = AppModel(
             services: services,
-            lastAccount: DefaultsLastAccount(),
+            lastAccount: lastAccount,
             accountData: DefaultsAccountData(),
             language: Self.deviceLanguage(),
             timeZone: TimeZone.current.identifier
@@ -106,6 +112,19 @@ struct SmokeDetectorApp: App {
                         app.openLink(url)
                     }
                 }
+        }
+        // Into the background: a background run is asked for while logs wait, and cancelled otherwise.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .background else {
+                return
+            }
+            Task { [backgroundSend] in
+                await BackgroundRefresh.askIfWanted(backgroundSend)
+            }
+        }
+        // Registered with the system by SwiftUI before the launch finishes; cancelled when the system's time is up.
+        .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) { [backgroundSend] in
+            await BackgroundRefresh.run(backgroundSend)
         }
     }
 
