@@ -22,7 +22,9 @@ class UITestCase: XCTestCase {
     static let shots = environment["SD_SHOTS"].flatMap { $0.isEmpty ? nil : $0 }
 
     override func setUp() async throws {
-        continueAfterFailure = false
+        // The helpers throw at the first failure. `continueAfterFailure = false` would end an `async` test by an
+        // Objective-C exception, and the run hangs then (seen with Xcode 27.3).
+        continueAfterFailure = true
     }
 
     override func tearDown() async throws {
@@ -46,10 +48,10 @@ class UITestCase: XCTestCase {
         app.launch()
     }
 
-    func logIn(_ account: Account, words: (email: String, password: String, submit: String) = ("E-mail address", "Password", "Log in")) {
-        type(account.email, into: app.textFields[words.email])
-        type(account.password, into: app.secureTextFields[words.password])
-        tap(app.buttons[words.submit])
+    func logIn(_ account: Account, words: (email: String, password: String, submit: String) = ("E-mail address", "Password", "Log in")) throws {
+        try type(account.email, into: app.textFields[words.email])
+        try type(account.password, into: app.secureTextFields[words.password])
+        try tap(app.buttons[words.submit])
         dismissSavePassword()
     }
 
@@ -57,32 +59,56 @@ class UITestCase: XCTestCase {
     func start(_ name: String) throws -> Account {
         let account = try account(name)
         launch()
-        logIn(account)
-        see(app.tabBars.buttons["Today"])
+        try logIn(account)
+        try see(app.tabBars.buttons["Today"])
         return account
     }
 
-    /// iOS may offer to save the password after a login.
-    func dismissSavePassword() {
-        for owner in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
-            let notNow = owner.buttons["Not Now"]
-            if notNow.waitForExistence(timeout: 1.5) {
-                notNow.tap()
+    /// iOS may offer to save the password after a login: "Not Now", again when the tap came while it was sliding in.
+    func dismissSavePassword(timeout: TimeInterval = 4) {
+        let offer = app.buttons["Not Now"]
+        guard offer.waitForExistence(timeout: timeout) else {
+            return
+        }
+        for _ in 0..<5 {
+            usleep(700_000)
+            if offer.exists {
+                offer.tap()
+            }
+            if offer.waitForNonExistence(timeout: 2) {
                 return
             }
         }
     }
 
+    /// iOS offers a strong password when the field of a new password is tapped: the sheet is closed.
+    func closeStrongPassword() {
+        let close = app.buttons["Close"]
+        if close.waitForExistence(timeout: 4) {
+            close.tap()
+        }
+    }
+
     // MARK: - Finding and touching
+
+    struct Stop: Error {}
+
+    /// Records the failure at the caller's line and ends the test.
+    private func require(_ condition: Bool, _ message: String, _ file: StaticString, _ line: UInt) throws {
+        if !condition {
+            XCTFail(message, file: file, line: line)
+            throw Stop()
+        }
+    }
 
     /// The element is there (waits for it, then scrolls the list down and up again).
     @discardableResult
-    func see(_ element: XCUIElement, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+    func see(_ element: XCUIElement, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) throws -> XCUIElement {
         if element.waitForExistence(timeout: timeout) {
             return element
         }
         scroll(to: element) { $0.exists }
-        XCTAssertTrue(element.exists, "not on the screen: \(element)", file: file, line: line)
+        try require(element.exists, "not on the screen: \(element)", file, line)
         return element
     }
 
@@ -91,25 +117,27 @@ class UITestCase: XCTestCase {
         app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", words)).firstMatch
     }
 
-    func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) throws {
         if !(element.waitForExistence(timeout: 3) && element.isHittable && !coveredByABar(element)) {
+            dismissSavePassword(timeout: 0.5)
             scroll(to: element) { $0.exists && $0.isHittable && !self.coveredByABar($0) }
         }
-        XCTAssertTrue(element.exists, "nothing to tap: \(element)", file: file, line: line)
+        try require(element.exists, "nothing to tap: \(element)", file, line)
         element.tap()
     }
 
-    func type(_ words: String, into field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        tap(field, file: file, line: line)
+    func type(_ words: String, into field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) throws {
+        try tap(field, file: file, line: line)
         field.typeText(words)
     }
 
     /// A switch of SwiftUI: its row is the element, the switch itself is at its trailing end.
-    func flip(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    func flip(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) throws {
         if !(element.waitForExistence(timeout: 3) && element.isHittable && !coveredByABar(element)) {
+            dismissSavePassword(timeout: 0.5)
             scroll(to: element) { $0.exists && $0.isHittable && !self.coveredByABar($0) }
         }
-        XCTAssertTrue(element.exists, "no switch: \(element)", file: file, line: line)
+        try require(element.exists, "no switch: \(element)", file, line)
         let before = element.value as? String
         let inner = element.switches.firstMatch
         (inner.exists ? inner : element).tap()
@@ -131,7 +159,7 @@ class UITestCase: XCTestCase {
 
     private func scroll(to element: XCUIElement, until done: (XCUIElement) -> Bool) {
         for direction in [true, false] {
-            for _ in 0..<14 {
+            for _ in 0..<(direction ? 14 : 18) {
                 if done(element) {
                     return
                 }
@@ -142,21 +170,30 @@ class UITestCase: XCTestCase {
         }
     }
 
-    func openTab(_ name: String) {
+    func openTab(_ name: String) throws {
         let tab = app.tabBars.buttons[name]
-        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        try require(tab.waitForExistence(timeout: 10), "no tab \(name)", #filePath, #line)
         tab.tap()
     }
 
     /// A page behind "More", by its title there.
-    func openMore(_ page: String) {
-        openTab("More")
-        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", page)).firstMatch)
-        see(app.navigationBars[page])
+    /// Opens a link as a tap in another app does. (`app.open` would start the app anew, with its launch arguments.)
+    func openLink(_ url: URL) {
+        XCUIDevice.shared.system.open(url)
+        let ask = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+        if ask.waitForExistence(timeout: 3) {
+            ask.tap()
+        }
     }
 
-    func gone(_ element: XCUIElement, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(element.waitForNonExistence(timeout: timeout), "still there: \(element)", file: file, line: line)
+    func openMore(_ page: String) throws {
+        try openTab("More")
+        try tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", page)).firstMatch)
+        try see(app.navigationBars[page])
+    }
+
+    func gone(_ element: XCUIElement, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) throws {
+        try require(element.waitForNonExistence(timeout: timeout), "still there: \(element)", file, line)
     }
 
     /// A picture of the screen into `SD_SHOTS` (local only), when asked for.
@@ -240,5 +277,38 @@ enum Mails {
     private static func get(_ url: String) async throws -> [String: Any] {
         let (data, _) = try await URLSession.shared.data(from: URL(string: url)!)
         return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+    }
+}
+
+/// What only the Mac can do for a test: `ios/tools/ui_tests.sh` answers.
+enum Host {
+    struct NoAnswer: Error {}
+
+    /// Delivers a notification with this `type` (or none) to the app.
+    static func push(type: String?) throws {
+        var payload: [String: Any] = ["aps": ["alert": ["title": "Smoke Detector", "body": "A test"]]]
+        payload["type"] = type
+        _ = try ask("push", String(decoding: JSONSerialization.data(withJSONObject: payload), as: UTF8.self))
+    }
+
+    /// The app's data container.
+    static func container() throws -> URL {
+        URL(fileURLWithPath: try ask("container", ""))
+    }
+
+    private static func ask(_ verb: String, _ text: String) throws -> String {
+        guard let folder = ProcessInfo.processInfo.environment["SD_HOST"], !folder.isEmpty else {
+            throw XCTSkip("run by ios/tools/ui_tests.sh only")
+        }
+        let question = URL(fileURLWithPath: folder).appendingPathComponent("\(UUID().uuidString).\(verb)")
+        let answer = question.appendingPathExtension("answer")
+        try text.write(to: question, atomically: true, encoding: .utf8)
+        for _ in 0..<60 {
+            if let found = try? String(contentsOf: answer, encoding: .utf8) {
+                return found.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            usleep(250_000)
+        }
+        throw NoAnswer()
     }
 }

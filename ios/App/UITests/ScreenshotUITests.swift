@@ -23,19 +23,19 @@ final class ScreenshotUITests: UITestCase {
         let words = german ? ("E-Mail-Adresse", "Passwort", "Anmelden") : ("E-mail address", "Password", "Log in")
         func open() { launch(language: language, locale: german ? "de_AT" : "en_US") }
         open()
-        see(app.navigationBars[words.2])
+        try see(app.navigationBars[words.2])
         try shot("\(prefix)-01-login")
         app.buttons.element(boundBy: app.buttons.count - 1).tap()
-        see(app.secureTextFields.firstMatch)
+        try see(app.secureTextFields.firstMatch)
         try shots("\(prefix)-02-register", pages: 2)
         open()
-        logIn(newcomer, words: words)
-        see(app.textFields.firstMatch)
-        gone(app.secureTextFields.firstMatch)
+        try logIn(newcomer, words: words)
+        try see(app.textFields.firstMatch)
+        try gone(app.secureTextFields.firstMatch)
         try shots("\(prefix)-03-onboarding", pages: 2)
         open()
-        logIn(account, words: words)
-        see(app.tabBars.firstMatch)
+        try logIn(account, words: words)
+        try see(app.tabBars.firstMatch)
         sleep(2)
         try shots("\(prefix)-04-today", pages: 2)
         for (index, name) in ["05-friends", "06-duels", "07-leagues", "08-more"].enumerated() {
@@ -45,7 +45,7 @@ final class ScreenshotUITests: UITestCase {
         }
         for (page, name, pages) in [(german ? "Feed" : "Feed", "09-feed", 1), (german ? "Fortschritt" : "Progress", "10-progress", 4), (german ? "Einstellungen" : "Settings", "11-settings", 6)] {
             app.tabBars.buttons.element(boundBy: 4).tap()
-            tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", page)).firstMatch)
+            try tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", page)).firstMatch)
             sleep(2)
             try shots("\(prefix)-\(name)", pages: pages)
             let back = app.navigationBars.buttons.firstMatch

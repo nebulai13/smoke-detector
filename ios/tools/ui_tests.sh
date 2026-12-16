@@ -16,7 +16,7 @@ work=${SD_WORK:-$(mktemp -d)}
 mkdir -p "$work"
 
 onboarded="restarts reinstall leaver logger overlimit checker reader frienda friendb askera askerb duela duelb leaguer \
-feeder linka linkb outlinka outlinkb profiler planner private notifier exporter pusher progressor deutsch english \
+feeder linka linkb outlinka outlinkb lostlogs tapper profiler planner private notifier exporter pusher progressor deutsch english \
 audita auditb shota shotb deshota deshotb"
 new="wrongpw newcomer auditnew shotanew deshotanew"
 list=$(for name in $onboarded; do printf 'onboarded:%s,' "$name"; done; for name in $new; do printf 'new:%s,' "$name"; done)
@@ -24,7 +24,26 @@ python3 -I "$here/dev_accounts.py" "${list%,}" > "$work/accounts.json"
 
 (while :; do docker exec smoke-detector-api php bin/console mail:send > /dev/null 2>&1 || true; sleep 2; done) &
 mails=$!
-trap 'kill $mails' EXIT
+
+# What only the Mac can do for a test (`Host` in Support.swift asks by a file, the answer is a file): a notification
+# as Apple's service would deliver it, and where the app keeps its files. These two, nothing else.
+host="$work/host"
+rm -rf "$host" && mkdir -p "$host"
+app=org.example.smokedetector
+(while :; do
+    for ask in "$host"/*.push "$host"/*.container; do
+        [ -f "$ask" ] || continue
+        case $ask in
+            *.push) answer=$(xcrun simctl push "$device" $app "$ask" 2>&1 || true) ;;
+            *.container) answer=$(xcrun simctl get_app_container "$device" $app data 2>&1 || true) ;;
+        esac
+        rm -f "$ask"
+        printf '%s' "$answer" > "$ask.part" && mv "$ask.part" "$ask.answer"
+    done
+    sleep 0.3
+done) &
+helper=$!
+trap 'kill $mails $helper' EXIT
 
 case $device in
     *-*-*-*-*) destination="platform=iOS Simulator,id=$device" ;;
@@ -32,6 +51,6 @@ case $device in
 esac
 cd "$here/../App"
 xcodegen generate --quiet
-TEST_RUNNER_SD_ACCOUNTS="$work/accounts.json" TEST_RUNNER_SD_SHOTS="${SD_SHOTS:-}" xcodebuild test \
+TEST_RUNNER_SD_ACCOUNTS="$work/accounts.json" TEST_RUNNER_SD_HOST="$host" TEST_RUNNER_SD_SHOTS="${SD_SHOTS:-}" xcodebuild test \
     -project SmokeDetector.xcodeproj -scheme SmokeDetector -destination "$destination" \
     -derivedDataPath "$work/DerivedData" ${only:+-only-testing:SmokeDetectorUITests/$only}
