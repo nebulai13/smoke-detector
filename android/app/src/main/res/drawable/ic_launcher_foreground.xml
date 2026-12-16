@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The placeholder's foreground on the 108 dp canvas of an adaptive icon (the safe zone is the circle of 66 dp in the
+    middle): a round detector, its LED ring smiling. White on the brand colour "air"; also the monochrome layer of themed icons.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- The detector's body: a ring. -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:pathData="M54,30 a24,24 0 1,0 0.01,0 Z" />
+    <!-- The eyes. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M45,48 a3.5,3.5 0 1,0 0.01,0 Z M63,48 a3.5,3.5 0 1,0 0.01,0 Z" />
+    <!-- The smile of the LED ring. -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M42,60 Q54,70 66,60" />
+</vector>
