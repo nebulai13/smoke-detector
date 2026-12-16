@@ -560,6 +560,7 @@
     <string name="settings_plan_save">Plan speichern</string>
     <string name="settings_plan_saved">Plan gespeichert. Nichts von dem, was du erreicht hast, wird zurückgesetzt.</string>
     <string name="settings_plan_unchanged">Es wurde nichts geändert.</string>
+    <string name="picker_close">Schließen</string>
     <plurals name="problem_rateLimited">
         <item quantity="one">Zu viele Versuche. Versuch es in %1$d Minute nochmal.</item>
         <item quantity="other">Zu viele Versuche. Versuch es in %1$d Minuten nochmal.</item>

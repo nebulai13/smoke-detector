@@ -687,6 +687,7 @@ val StringKey.res: Int
         StringKey.SettingsPlanSave -> R.string.settings_plan_save
         StringKey.SettingsPlanSaved -> R.string.settings_plan_saved
         StringKey.SettingsPlanUnchanged -> R.string.settings_plan_unchanged
+        StringKey.PickerClose -> R.string.picker_close
     }
 
 @get:PluralsRes

@@ -59,7 +59,7 @@ class SettingsTest : AppTest() {
         see(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("lisb")
         see(hasText("Europe/Lisbon") and isSelectable())
         assertFalse(shows(hasText("Europe/Berlin")))
-        tap(str(R.string.dashboard_ok))
+        tap(str(R.string.picker_close))
         compose.waitUntil("the picker closes", PATIENCE_MS) { !shows(isDialog()) }
         see(row and hasText("Europe/Vienna"))
         tap(str(R.string.settings_profile_save))

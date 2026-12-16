@@ -110,5 +110,10 @@
   "settings_plan_unchanged": {
     "en": "Nothing was changed.",
     "de": "Es wurde nichts geändert."
+  },
+  "_slice4_picker": "slice 4: the button under the list of a picker (a time zone, a time of day): it closes the list without a change. The web's pickers are the browser's.",
+  "picker_close": {
+    "en": "Close",
+    "de": "Schließen"
   }
 }
