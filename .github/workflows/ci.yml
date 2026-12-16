@@ -109,3 +109,76 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest tools/test_traceability.py
       - run: python3 tools/traceability.py
+
+  # The iOS client (ios/). Workflow-level path filters would also stop the three jobs above, which may be
+  # required checks, so the filtering is done here: this small job decides, the macOS job below waits for it.
+  ios-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.filter.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The whole history, so the commit a push started from is there to compare with.
+          fetch-depth: 0
+          persist-credentials: false
+      - id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          # What counts: the iOS client, the web client's words (the package's catalog tests compare with
+          # them), and this workflow. When the changed files cannot be listed, run the job (fail safe).
+          base="$PUSH_BEFORE_SHA"
+          if [ "$EVENT_NAME" = "pull_request" ]; then base="$PR_BASE_SHA"; fi
+          run=true
+          if [ -n "$base" ] && ! printf '%s' "$base" | grep -qE '^0+$' \
+            && git cat-file -e "$base^{commit}" 2>/dev/null \
+            && files=$(git diff --name-only "$base" "$HEAD_SHA"); then
+            if printf '%s\n' "$files" | grep -qE '^(ios/|web/src/i18n/|\.github/workflows/ci\.yml$)'; then
+              run=true
+            else
+              run=false
+            fi
+          fi
+          echo "run=$run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  ios:
+    needs: ios-changes
+    if: needs.ios-changes.outputs.run == 'true'
+    # macOS 26 on Apple silicon; its default Xcode (26.x) brings Swift 6, which the package needs (tools 6.0).
+    # The label is pinned to the OS image, the Xcode is the image's default, so no Xcode version is hard-coded.
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      # The package's catalog tests read the web client's words from the checkout.
+      SMOKE_DETECTOR_REPO: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version && swift --version
+      - name: Package tests
+        working-directory: ios/SmokeDetectorCore
+        run: swift test
+      - name: Install XcodeGen
+        run: brew install xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      - name: Generate the Xcode project
+        working-directory: ios/App
+        run: xcodegen generate
+      - name: Build for the simulator
+        working-directory: ios/App
+        run: >-
+          xcodebuild build
+          -project SmokeDetector.xcodeproj
+          -scheme SmokeDetector
+          -configuration Debug
+          -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO
