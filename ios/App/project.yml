@@ -86,5 +86,20 @@ targets:
         # command line or in an untracked .xcconfig. Without it the app stops at its first start and says why.
         Release:
           SMOKE_DETECTOR_API_BASE_URL: ""
+    scheme:
+      testTargets: [SmokeDetectorUITests]
+  # The UI tests: the real app against the local development server (`ios/tools/ui_tests.sh`).
+  SmokeDetectorUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: SmokeDetector
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.example.smokedetector.uitests
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
 # Known regions: XcodeGen derives them from the .lproj folders it finds, and a string catalog has none. Verified:
 # xcodegen 2.49.1 puts de and en into knownRegions of the generated project.
