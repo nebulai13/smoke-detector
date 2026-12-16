@@ -212,6 +212,7 @@ private struct PrivacySection: View {
                 AsyncButton(words(.settingsSave), busy: part.isBusy) {
                     await part.save()
                 }
+                .accessibilityIdentifier("settings.save.sharing")
                 PartStatus(status: part.status, message: part.message)
             }
         }
@@ -247,6 +248,7 @@ private struct NotificationsSection: View {
                 AsyncButton(words(.settingsSave), busy: part.isBusy) {
                     await part.save()
                 }
+                .accessibilityIdentifier("settings.save.notifications")
                 PartStatus(status: part.status, message: part.message)
             }
         }

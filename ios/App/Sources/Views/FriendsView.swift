@@ -219,6 +219,9 @@ private struct FriendsContent: View {
                 if model.codeProblem != nil || model.message != nil {
                     codeFocused = true
                     voiceOver = .code
+                } else {
+                    // Sent: the keyboard would cover the answer and the tab bar.
+                    codeFocused = false
                 }
             }
             .disabled(model.isBusy)

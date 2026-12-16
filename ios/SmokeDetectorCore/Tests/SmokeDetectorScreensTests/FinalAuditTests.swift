@@ -528,6 +528,26 @@ final class FinalAuditTests: XCTestCase {
         XCTAssertEqual(phone.count("POST", "/friends/requests"), 0)
     }
 
+    /// Found with the app running: after "Do not send" and a look at another tab, a tap on the same link did nothing.
+    @MainActor
+    func test_FR_FRND_01_a_link_answered_with_no_asks_again_when_it_is_opened_from_another_screen() async throws {
+        let phone = Phone()
+        let (app, model, _) = try await openFriends(phone)
+        app.openLink(inviteURL)
+        await model.inviteArrived()
+        model.keep()
+        XCTAssertNil(model.question)
+
+        app.show(.home)
+        app.openLink(inviteURL)
+
+        XCTAssertEqual(app.route, .friends)
+        let visit = try XCTUnwrap(FriendsModel(app: app))
+        await visit.open()
+        XCTAssertEqual(visit.question, .sendInvite(code: INVITE_CODE))
+        XCTAssertEqual(phone.count("POST", "/friends/requests"), 0)
+    }
+
     @MainActor
     func test_FR_FRND_01_an_invite_that_arrives_while_an_action_is_on_its_way_is_asked_once_it_is_done() async throws {
         let phone = Phone()

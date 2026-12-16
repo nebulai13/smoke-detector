@@ -369,11 +369,12 @@ public final class AppModel {
             return
         }
         // The same link delivered twice (`onOpenURL` and a universal link's activity), or the one a question is open
-        // about: one question, one request (I4).
+        // about: one question, one request (I4). The question is the friends screen's: once that was left, the link asks
+        // again.
         if let held = heldInvite, held.code == code {
             return
         }
-        if let code, askedInvite == code {
+        if let code, askedInvite == code, route == .friends {
             return
         }
         heldInvite = HeldInvite(code: code)
