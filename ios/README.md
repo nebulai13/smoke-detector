@@ -858,8 +858,11 @@ builds (`SWIFT_EMIT_LOC_STRINGS`): do not keep such changes; the catalog comes f
 
 ## What only a device can show
 
-Open, in this order. The first three need nothing but an iPhone; push and the early launch by push need the paid Apple
-Developer Program.
+Open, in this order. **Points 2 to 8 and most of point 1 need a login, and so a server the phone reaches over `https`**
+(the first deployment, issue #52, or a test server; the build gets its address as in "The server address" above). The
+development server on the Mac does not do: on a phone `localhost` is the phone itself, and the core accepts plain http
+from nowhere else. Without such a server only the screens before the login can be tried on a phone. Push, and the early
+launch by push, need the paid Apple Developer Program as well; point 9 needs signing, but no server.
 
 1. **VoiceOver**, heard by a person: every field with its label, hint and problem; the focus after a refusal, after a
    change whose button is gone and after a question; the announcements (a notice, the count, a status, the leagues'
