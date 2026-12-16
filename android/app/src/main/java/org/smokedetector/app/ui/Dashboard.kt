@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -24,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -34,7 +34,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -80,20 +79,22 @@ fun DashboardScreen(app: SmokeDetectorApp, accountId: String) {
             if (waiting) BackgroundSyncSchedule.logsWaiting(app)
         }
     }
-    // The back button closes the list of products first (the model's closeProducts), then the app model decides.
-    BackHandler(enabled = state.productsOpen) { model.closeProducts() }
     Screen(stringResource(R.string.dashboard_title)) {
-        state.loadError?.let { problem ->
-            Alert(problem)
-            MainButton(stringResource(R.string.common_tryAgain)) { model.retry() }
+        FocusRegion {
+            val focus = LocalFocusGroup.current
+            state.loadError?.let { problem ->
+                Alert(problem)
+                MainButton(stringResource(R.string.common_tryAgain)) { focus?.during(model.retry()) }
+            }
         }
         Count(state)
         LogButtons(model, state)
         state.waiting?.let { Status(words(it)) }
         for (rejection in state.rejections) {
-            Note(words(rejection.text)) {
-                TextButton(onClick = { model.dismiss(rejection.id) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.dashboard_ok))
+            key(rejection.id) {
+                Note(words(rejection.text)) {
+                    val focus = LocalFocusGroup.current
+                    LinkButton(stringResource(R.string.dashboard_ok)) { focus?.during(model.dismiss(rejection.id)) }
                 }
             }
         }
@@ -104,16 +105,16 @@ fun DashboardScreen(app: SmokeDetectorApp, accountId: String) {
         state.progress?.let { ProgressSection(it) }
         Alert(state.message)
         LinkButton(stringResource(R.string.account_logOut), busy = state.loggingOut) { model.logOut() }
-    }
-    state.logoutQuestion?.let { lost ->
-        // A modal dialog: the safe answer ("Stay logged in") is its dismissal, also the back button and a tap outside.
-        AlertDialog(
-            onDismissRequest = { model.stayLoggedIn() },
-            title = { Text(stringResource(R.string.logout_question)) },
-            text = { Text(words(lost)) },
-            confirmButton = { TextButton(onClick = { model.logOutAnyway() }) { Text(stringResource(R.string.logout_anyway)) } },
-            dismissButton = { TextButton(onClick = { model.stayLoggedIn() }) { Text(stringResource(R.string.logout_stay)) } },
-        )
+        state.logoutQuestion?.let { lost ->
+            Question(
+                title = stringResource(R.string.logout_question),
+                text = words(lost),
+                safe = stringResource(R.string.logout_stay),
+                act = stringResource(R.string.logout_anyway),
+                onSafe = { model.stayLoggedIn() },
+                onAct = { model.logOutAnyway() },
+            )
+        }
     }
 }
 
@@ -166,36 +167,52 @@ private fun Count(state: DashboardState) {
 @Composable
 private fun LogButtons(model: DashboardModel, state: DashboardState) {
     val haptics = LocalHapticFeedback.current
+    val big = rememberSpot(SpotKind.Button)
+    val other = rememberSpot(SpotKind.Button)
+    // The back button closes the list of products first (the model's closeProducts), then the app model decides.
+    BackHandler(enabled = state.productsOpen) {
+        model.closeProducts()
+        other.group?.to(other)
+    }
     Button(
         onClick = {
-            model.log()
-            logged(haptics)
+            big.asks {
+                model.log()
+                logged(haptics)
+            }
         },
         enabled = state.canLog,
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
         ),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).then(big.modifier),
     ) {
         Text(
             words(ScreenText.Str(StringKey.DashboardLog, listOf(ScreenText.Str(state.product.nameKey)))),
             style = MaterialTheme.typography.titleLarge,
         )
     }
-    OutlinedButton(onClick = { model.toggleProducts() }, enabled = state.canLog, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+    OutlinedButton(
+        onClick = { model.toggleProducts() },
+        enabled = state.canLog,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(other.modifier),
+    ) {
         Text(stringResource(R.string.dashboard_other))
     }
     if (state.productsOpen) {
         Column {
             for (product in state.otherProducts) {
+                val spot = rememberSpot(SpotKind.Button)
                 TextButton(
                     onClick = {
-                        model.log(product)
-                        logged(haptics)
+                        spot.asks(to = big) {
+                            model.log(product)
+                            logged(haptics)
+                        }
                     },
                     enabled = state.canLog,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(spot.modifier),
                 ) {
                     Text(words(ScreenText.Str(StringKey.DashboardLog, listOf(ScreenText.Str(product.nameKey)))))
                 }
@@ -203,7 +220,11 @@ private fun LogButtons(model: DashboardModel, state: DashboardState) {
         }
     }
     if (state.canUndo) {
-        OutlinedButton(onClick = { model.undo() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        val undo = rememberSpot(SpotKind.Button)
+        OutlinedButton(
+            onClick = { undo.asks(to = big) { model.undo() } },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(undo.modifier),
+        ) {
             Text(stringResource(R.string.dashboard_undo))
         }
     }
@@ -240,13 +261,16 @@ private fun OpenDays(model: DashboardModel, state: DashboardState) {
     if (state.openDays.isEmpty()) return
     Heading(stringResource(R.string.dashboard_openTitle))
     for (day in state.openDays) {
-        Paragraph(words(day.text))
-        OutlinedButton(
-            onClick = { model.checkIn(day.date) },
-            enabled = !state.checkingIn,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) {
-            Text(words(day.checkInLabel))
+        key(day.date) {
+            Paragraph(words(day.text))
+            val spot = rememberSpot(SpotKind.Button, busy = state.checkingIn)
+            OutlinedButton(
+                onClick = { spot.asks { model.checkIn(day.date) } },
+                enabled = !state.checkingIn,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(spot.modifier),
+            ) {
+                Text(words(day.checkInLabel))
+            }
         }
     }
 }
@@ -287,7 +311,7 @@ private fun ProgressSection(progress: ProgressView) {
 /** The heading of a section of a screen (TalkBack's heading navigation finds it). */
 @Composable
 fun Heading(text: String) {
-    Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+    Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.headingSpot())
 }
 
 @Composable

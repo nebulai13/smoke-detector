@@ -41,13 +41,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -57,7 +57,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -174,14 +173,26 @@ private fun MainBar(current: MainTab?, open: (MainTab) -> Unit) {
 
 // --- shared pieces ---
 
-/** A secondary action whose button shows [text] (the verb) and is read by TalkBack as [spoken] (with the person). */
+/**
+ * A secondary action whose button shows [text] (the verb) and is read by TalkBack as [spoken] (with the person). [works]
+ * false: it only hands something over (the clipboard), the focus stays where it is.
+ */
 @Composable
-internal fun ActionButton(text: String, spoken: String? = null, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
+internal fun ActionButton(
+    text: String,
+    spoken: String? = null,
+    enabled: Boolean = true,
+    busy: Boolean = false,
+    works: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val spot = rememberSpot(SpotKind.Button, busy = busy)
     OutlinedButton(
-        onClick = onClick,
+        onClick = { if (works) spot.asks(act = onClick) else onClick() },
         enabled = enabled && !busy,
         modifier = Modifier
             .heightIn(min = 48.dp)
+            .then(spot.modifier)
             .semantics { if (spoken != null) contentDescription = spoken },
     ) {
         if (busy) {
@@ -223,32 +234,55 @@ internal fun NamedList(lead: String, name: String, items: List<String>) {
 
 /**
  * A question of a model as a modal dialog: the safe answer ([safe]) has the focus and is the dismissal (also the back
- * button and a tap outside); [act] makes the change.
+ * button and a tap outside); [act] makes the change. After the safe answer the button that asked has the focus back, after
+ * the other one it goes as after any button. [byItself]: no button asked (an invite link did). Stands inside [Screen].
  */
 @Composable
-internal fun Question(title: String, text: String?, safe: String, act: String, onSafe: () -> Unit, onAct: () -> Unit) {
-    val focus = remember { FocusRequester() }
+internal fun Question(
+    title: String,
+    text: String?,
+    safe: String,
+    act: String,
+    onSafe: () -> Unit,
+    onAct: () -> Unit,
+    byItself: Boolean = false,
+) {
+    val focus = LocalFocusGroup.current
+    val keep = {
+        onSafe()
+        focus?.questionKept(byItself)
+        Unit
+    }
+    LaunchedEffect(title) { focus?.questionOpened() }
     AlertDialog(
-        onDismissRequest = onSafe,
+        onDismissRequest = keep,
         title = { Text(title) },
         text = text?.let { { Text(it) } },
-        confirmButton = { TextButton(onClick = onAct, modifier = Modifier.heightIn(min = 48.dp)) { Text(act) } },
+        confirmButton = {
+            TextButton(
+                onClick = { if (focus != null) focus.questionDone(byItself, onAct) else onAct() },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text(act) }
+        },
         dismissButton = {
-            TextButton(onClick = onSafe, modifier = Modifier.heightIn(min = 48.dp).focusRequester(focus)) { Text(safe) }
+            val spot = rememberFreeSpot(SpotKind.Button)
+            TextButton(onClick = keep, modifier = Modifier.heightIn(min = 48.dp).then(spot.modifier)) { Text(safe) }
+            LaunchedEffect(title) {
+                // The dialog's window may not be attached yet on the first frames.
+                repeat(DIALOG_FRAMES) {
+                    withFrameNanos { }
+                    if (spot.take()) return@LaunchedEffect
+                }
+            }
         },
     )
-    LaunchedEffect(title) {
-        // The dialog's window may not be attached yet on the first frame: then the focus simply stays where it lands.
-        try {
-            focus.requestFocus()
-        } catch (_: IllegalStateException) {
-        }
-    }
 }
 
-/** "Loading…", or the load error with "Try again", for a screen whose lists load. */
+private const val DIALOG_FRAMES = 10
+
+/** "Loading…", or the load error with "Try again", for a screen whose lists load (a [FocusRegion] as [RegionLoad]). */
 @Composable
-internal fun LoadLine(loaded: Boolean, error: ScreenText?, retrying: Boolean, retry: () -> Unit) {
+internal fun LoadLine(loaded: Boolean, error: ScreenText?, retrying: Boolean, retry: () -> Unit) = FocusRegion {
     if (error != null) {
         Alert(error)
         MainButton(stringResource(R.string.common_tryAgain), busy = retrying) { retry() }
@@ -273,24 +307,25 @@ fun FriendsScreen(app: SmokeDetectorApp, accountId: String) {
             FriendList(model, state)
             Requests(model, state)
             state.invite?.let { OwnInvite(model, state, it) }
-            AddFriend(model, state)
+            // The field's problem is its own button's: "Block" of a friend does not lead to it.
+            FocusRegion { AddFriend(model, state) }
             Blocked(model, state)
         }
+        state.question?.let { FriendsQuestionDialog(model, it) }
     }
-    state.question?.let { FriendsQuestionDialog(model, it) }
 }
 
 @Composable
 private fun FriendList(model: FriendsModel, state: FriendsState) {
     Heading(stringResource(R.string.friends_listTitle))
     state.noFriends?.let { Paragraph(words(it), muted = true) }
-    for (card in state.friends) FriendCardView(model, state, card)
+    for (card in state.friends) key(card.userId) { FriendCardView(model, state, card) }
 }
 
 @Composable
 private fun FriendCardView(model: FriendsModel, state: FriendsState, card: FriendCard) {
     Card {
-        Text(card.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        Text(card.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.headingSpot())
         Text("${words(card.level)} · ${words(card.xp)}", style = MaterialTheme.typography.bodyLarge)
         Text(words(card.checkInStreak), style = MaterialTheme.typography.bodyMedium)
         Text(words(card.underLimitStreak), style = MaterialTheme.typography.bodyMedium)
@@ -344,27 +379,29 @@ private fun Requests(model: FriendsModel, state: FriendsState) {
     if (state.incoming.isNotEmpty()) {
         Heading(stringResource(R.string.friends_incomingTitle))
         for (person in state.incoming) {
-            Card {
-                person.line?.let { Text(words(it), style = MaterialTheme.typography.bodyLarge) }
-                Actions {
-                    ActionButton(
-                        stringResource(R.string.friends_accept),
-                        words(ScreenText.Str(StringKey.FriendsAcceptName, listOf(person.name))),
-                        enabled = !state.locked,
-                        busy = state.working == FriendsAction.Accept(person.userId),
-                    ) { model.accept(person.userId) }
-                    ActionButton(
-                        stringResource(R.string.friends_decline),
-                        words(ScreenText.Str(StringKey.FriendsDeclineName, listOf(person.name))),
-                        enabled = !state.locked,
-                        busy = state.working == FriendsAction.Decline(person.userId),
-                    ) { model.decline(person.userId) }
-                    ActionButton(
-                        stringResource(R.string.friends_block),
-                        words(ScreenText.Str(StringKey.FriendsBlockName, listOf(person.name))),
-                        enabled = !state.locked,
-                        busy = state.working == FriendsAction.Block(person.userId),
-                    ) { model.askBlock(person.userId) }
+            key(person.userId) {
+                Card {
+                    person.line?.let { Text(words(it), style = MaterialTheme.typography.bodyLarge) }
+                    Actions {
+                        ActionButton(
+                            stringResource(R.string.friends_accept),
+                            words(ScreenText.Str(StringKey.FriendsAcceptName, listOf(person.name))),
+                            enabled = !state.locked,
+                            busy = state.working == FriendsAction.Accept(person.userId),
+                        ) { model.accept(person.userId) }
+                        ActionButton(
+                            stringResource(R.string.friends_decline),
+                            words(ScreenText.Str(StringKey.FriendsDeclineName, listOf(person.name))),
+                            enabled = !state.locked,
+                            busy = state.working == FriendsAction.Decline(person.userId),
+                        ) { model.decline(person.userId) }
+                        ActionButton(
+                            stringResource(R.string.friends_block),
+                            words(ScreenText.Str(StringKey.FriendsBlockName, listOf(person.name))),
+                            enabled = !state.locked,
+                            busy = state.working == FriendsAction.Block(person.userId),
+                        ) { model.askBlock(person.userId) }
+                    }
                 }
             }
         }
@@ -372,14 +409,16 @@ private fun Requests(model: FriendsModel, state: FriendsState) {
     if (state.outgoing.isNotEmpty()) {
         Heading(stringResource(R.string.friends_outgoingTitle))
         for (person in state.outgoing) {
-            Card {
-                person.line?.let { Text(words(it), style = MaterialTheme.typography.bodyLarge) }
-                ActionButton(
-                    stringResource(R.string.friends_withdraw),
-                    words(ScreenText.Str(StringKey.FriendsWithdrawName, listOf(person.name))),
-                    enabled = !state.locked,
-                    busy = state.working == FriendsAction.Withdraw(person.userId),
-                ) { model.withdraw(person.userId) }
+            key(person.userId) {
+                Card {
+                    person.line?.let { Text(words(it), style = MaterialTheme.typography.bodyLarge) }
+                    ActionButton(
+                        stringResource(R.string.friends_withdraw),
+                        words(ScreenText.Str(StringKey.FriendsWithdrawName, listOf(person.name))),
+                        enabled = !state.locked,
+                        busy = state.working == FriendsAction.Withdraw(person.userId),
+                    ) { model.withdraw(person.userId) }
+                }
             }
         }
     }
@@ -401,11 +440,11 @@ private fun OwnInvite(model: FriendsModel, state: FriendsState, invite: InviteVi
     }
     Paragraph(stringResource(R.string.friends_inviteText), muted = true)
     Actions {
-        ActionButton(stringResource(R.string.friends_copy)) {
+        ActionButton(stringResource(R.string.friends_copy), works = false) {
             copyLink(context, clipLabel, invite.link)
             copied = true
         }
-        ActionButton(stringResource(R.string.friends_share)) { shareLink(context, invite.link) }
+        ActionButton(stringResource(R.string.friends_share), works = false) { shareLink(context, invite.link) }
         ActionButton(stringResource(R.string.friends_renew), enabled = !state.locked, busy = state.working == FriendsAction.Renew) {
             model.askRenew()
         }
@@ -463,14 +502,16 @@ private fun Blocked(model: FriendsModel, state: FriendsState) {
     Heading(stringResource(R.string.friends_blockedTitle))
     Paragraph(stringResource(R.string.friends_blockedText), muted = true)
     for (person in state.blocked) {
-        Card {
-            Text(person.name, style = MaterialTheme.typography.bodyLarge)
-            ActionButton(
-                stringResource(R.string.friends_unblock),
-                words(ScreenText.Str(StringKey.FriendsUnblockName, listOf(person.name))),
-                enabled = !state.locked,
-                busy = state.working == FriendsAction.Unblock(person.userId),
-            ) { model.unblock(person.userId) }
+        key(person.userId) {
+            Card {
+                Text(person.name, style = MaterialTheme.typography.bodyLarge)
+                ActionButton(
+                    stringResource(R.string.friends_unblock),
+                    words(ScreenText.Str(StringKey.FriendsUnblockName, listOf(person.name))),
+                    enabled = !state.locked,
+                    busy = state.working == FriendsAction.Unblock(person.userId),
+                ) { model.unblock(person.userId) }
+            }
         }
     }
 }
@@ -479,13 +520,15 @@ private fun Blocked(model: FriendsModel, state: FriendsState) {
 private fun FriendsQuestionDialog(model: FriendsModel, question: FriendsQuestion) {
     // The question of an invite link shows the code it would send.
     val text = question.text?.let { words(it) } ?: question.code?.takeIf { question.kind == FriendsQuestionKind.Invite }
+    val focus = LocalFocusGroup.current
     Question(
         title = words(question.title),
         text = text,
         safe = words(question.safe),
         act = words(question.act),
         onSafe = { model.keep() },
-        onAct = { model.confirm() },
+        onAct = { focus?.during(model.confirm()) },
+        byItself = question.kind == FriendsQuestionKind.Invite,
     )
 }
 
@@ -516,22 +559,24 @@ private fun Challenges(model: DuelsModel, state: DuelsState) {
     if (state.incoming.isNotEmpty()) {
         Heading(stringResource(R.string.duels_incomingTitle))
         for (challenge in state.incoming) {
-            Card {
-                Text(words(challenge.line), style = MaterialTheme.typography.bodyLarge)
-                challenge.answerUntil?.let { Text(words(it), style = MaterialTheme.typography.bodyMedium) }
-                Actions {
-                    ActionButton(
-                        stringResource(R.string.duels_accept),
-                        challenge.actions.getOrNull(0)?.let { words(it) },
-                        enabled = !state.locked,
-                        busy = state.working == DuelsAction.Accept(challenge.duelId),
-                    ) { model.accept(challenge.duelId) }
-                    ActionButton(
-                        stringResource(R.string.duels_decline),
-                        challenge.actions.getOrNull(1)?.let { words(it) },
-                        enabled = !state.locked,
-                        busy = state.working == DuelsAction.Decline(challenge.duelId),
-                    ) { model.decline(challenge.duelId) }
+            key(challenge.duelId) {
+                Card {
+                    Text(words(challenge.line), style = MaterialTheme.typography.bodyLarge)
+                    challenge.answerUntil?.let { Text(words(it), style = MaterialTheme.typography.bodyMedium) }
+                    Actions {
+                        ActionButton(
+                            stringResource(R.string.duels_accept),
+                            challenge.actions.getOrNull(0)?.let { words(it) },
+                            enabled = !state.locked,
+                            busy = state.working == DuelsAction.Accept(challenge.duelId),
+                        ) { model.accept(challenge.duelId) }
+                        ActionButton(
+                            stringResource(R.string.duels_decline),
+                            challenge.actions.getOrNull(1)?.let { words(it) },
+                            enabled = !state.locked,
+                            busy = state.working == DuelsAction.Decline(challenge.duelId),
+                        ) { model.decline(challenge.duelId) }
+                    }
                 }
             }
         }
@@ -539,15 +584,17 @@ private fun Challenges(model: DuelsModel, state: DuelsState) {
     if (state.outgoing.isNotEmpty()) {
         Heading(stringResource(R.string.duels_outgoingTitle))
         for (challenge in state.outgoing) {
-            Card {
-                Text(words(challenge.line), style = MaterialTheme.typography.bodyLarge)
-                Text(words(challenge.period), style = MaterialTheme.typography.bodyMedium)
-                ActionButton(
-                    stringResource(R.string.duels_withdraw),
-                    challenge.actions.getOrNull(0)?.let { words(it) },
-                    enabled = !state.locked,
-                    busy = state.working == DuelsAction.Withdraw(challenge.duelId),
-                ) { model.withdraw(challenge.duelId) }
+            key(challenge.duelId) {
+                Card {
+                    Text(words(challenge.line), style = MaterialTheme.typography.bodyLarge)
+                    Text(words(challenge.period), style = MaterialTheme.typography.bodyMedium)
+                    ActionButton(
+                        stringResource(R.string.duels_withdraw),
+                        challenge.actions.getOrNull(0)?.let { words(it) },
+                        enabled = !state.locked,
+                        busy = state.working == DuelsAction.Withdraw(challenge.duelId),
+                    ) { model.withdraw(challenge.duelId) }
+                }
             }
         }
     }
@@ -559,13 +606,15 @@ private fun Running(model: DuelsModel, state: DuelsState) {
     Heading(stringResource(R.string.duels_runningTitle))
     Paragraph(stringResource(R.string.duels_runningNote), muted = true)
     for (duel in state.running) {
-        Card {
-            Text(words(duel.against), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-            Text(words(duel.dates), style = MaterialTheme.typography.bodyMedium)
-            Text(words(duel.standing), style = MaterialTheme.typography.bodyLarge)
-            duel.own?.let { Text(words(it), style = MaterialTheme.typography.bodyMedium) }
-            duel.theirCounted?.let { Text(words(it), style = MaterialTheme.typography.bodyMedium) }
-            duel.showDays?.let { DaysToggle(model, state, duel.duelId, words(it)) }
+        key(duel.duelId) {
+            Card {
+                Text(words(duel.against), style = MaterialTheme.typography.titleMedium, modifier = Modifier.headingSpot())
+                Text(words(duel.dates), style = MaterialTheme.typography.bodyMedium)
+                Text(words(duel.standing), style = MaterialTheme.typography.bodyLarge)
+                duel.own?.let { Text(words(it), style = MaterialTheme.typography.bodyMedium) }
+                duel.theirCounted?.let { Text(words(it), style = MaterialTheme.typography.bodyMedium) }
+                duel.showDays?.let { DaysToggle(model, state, duel.duelId, words(it)) }
+            }
         }
     }
 }
@@ -575,13 +624,15 @@ private fun Finished(model: DuelsModel, state: DuelsState) {
     if (state.finished.isEmpty()) return
     Heading(stringResource(R.string.duels_finishedTitle))
     for (duel in state.finished) {
-        Card {
-            Text(words(duel.ending), style = MaterialTheme.typography.bodyLarge)
-            Text(words(duel.dates), style = MaterialTheme.typography.bodyMedium)
-            duel.own?.let { Text(words(it), style = MaterialTheme.typography.bodyMedium) }
-            duel.theirs?.let { Text(words(it), style = MaterialTheme.typography.bodyMedium) }
-            duel.xp?.let { Text(words(it), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold) }
-            duel.showDays?.let { DaysToggle(model, state, duel.duelId, words(it)) }
+        key(duel.duelId) {
+            Card {
+                Text(words(duel.ending), style = MaterialTheme.typography.bodyLarge)
+                Text(words(duel.dates), style = MaterialTheme.typography.bodyMedium)
+                duel.own?.let { Text(words(it), style = MaterialTheme.typography.bodyMedium) }
+                duel.theirs?.let { Text(words(it), style = MaterialTheme.typography.bodyMedium) }
+                duel.xp?.let { Text(words(it), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold) }
+                duel.showDays?.let { DaysToggle(model, state, duel.duelId, words(it)) }
+            }
         }
     }
 }
@@ -590,11 +641,14 @@ private fun Finished(model: DuelsModel, state: DuelsState) {
 @Composable
 private fun DaysToggle(model: DuelsModel, state: DuelsState, duelId: String, spoken: String) {
     val table = state.days[duelId]
+    val spot = rememberSpot(SpotKind.Button, busy = duelId in state.loadingDays)
     OutlinedButton(
-        onClick = { model.toggleDays(duelId) },
+        // Closing the table is no work that could fail: the focus stays.
+        onClick = { if (table == null) spot.asks { model.toggleDays(duelId) } else model.toggleDays(duelId) },
         enabled = duelId !in state.loadingDays,
         modifier = Modifier
             .heightIn(min = 48.dp)
+            .then(spot.modifier)
             .semantics {
                 contentDescription = spoken
                 selected = table != null
@@ -670,13 +724,16 @@ fun LeaguesScreen(app: SmokeDetectorApp, accountId: String) {
         ?: return Loading(stringResource(R.string.common_loading))
     val state by model.state.collectAsStateWithLifecycle()
     Screen(stringResource(R.string.leagues_title)) {
+        val focus = LocalFocusGroup.current
         // The toggles: one pressed at a time, each read with its state.
         Text(stringResource(R.string.leagues_which), style = MaterialTheme.typography.titleMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup()) {
             for (kind in LeagueKind.entries) {
+                val spot = rememberSpot(SpotKind.Button)
                 FilterChip(
                     selected = kind == state.kind,
-                    onClick = { model.show(kind) },
+                    onClick = { spot.asks { focus?.during(model.show(kind)) } },
+                    modifier = spot.modifier,
                     label = { Text(words(ScreenText.Str(kind.words))) },
                 )
             }
@@ -690,7 +747,7 @@ fun LeaguesScreen(app: SmokeDetectorApp, accountId: String) {
         if (state.loading) Paragraph(stringResource(R.string.common_loading))
         state.loadError?.let {
             Alert(it)
-            MainButton(stringResource(R.string.common_tryAgain)) { model.retry() }
+            MainButton(stringResource(R.string.common_tryAgain)) { focus?.during(model.retry()) }
         }
         state.note?.let { Paragraph(words(it), muted = true) }
         state.award?.let { Status(words(it)) }
@@ -703,8 +760,8 @@ fun LeaguesScreen(app: SmokeDetectorApp, accountId: String) {
             LinkButton(stringResource(R.string.leagues_addFriends)) { app.appModel.openMain(MainTab.Friends) }
         }
         Actions {
-            if (state.canGoBefore) LinkButton(stringResource(R.string.leagues_before)) { model.before() }
-            if (state.canGoCurrent) LinkButton(stringResource(R.string.leagues_current)) { model.current() }
+            if (state.canGoBefore) LinkButton(stringResource(R.string.leagues_before)) { focus?.during(model.before()) }
+            if (state.canGoCurrent) LinkButton(stringResource(R.string.leagues_current)) { focus?.during(model.current()) }
         }
     }
 }

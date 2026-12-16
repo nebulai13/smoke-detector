@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -45,14 +46,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.error
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -68,12 +66,13 @@ import org.smokedetector.app.R
 import org.smokedetector.screens.Text as ScreenText
 
 // The few building blocks every screen uses, so that the rules hold everywhere: the title is a heading and the pane's
-// title (TalkBack says it when the screen opens), a form scrolls and stays above the keyboard, a field reads its label,
-// its hint and its problem, buttons are at least 48 dp, and a status or an alert is a live region.
+// title (TalkBack says it when the screen opens, and it has the focus then), a form scrolls and stays above the keyboard,
+// a field reads its label, its hint and its problem, buttons are at least 48 dp, and a status or an alert is a live
+// region. After a button the focus goes where Focus.kt says.
 
 /** A screen: [title] as heading and pane title, the content in a column that scrolls, at most 560 dp wide. */
 @Composable
-fun Screen(title: String, content: @Composable ColumnScope.() -> Unit) {
+fun Screen(title: String, content: @Composable ColumnScope.() -> Unit) = FocusRegion {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
             Column(
@@ -88,7 +87,7 @@ fun Screen(title: String, content: @Composable ColumnScope.() -> Unit) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.headlineMedium,
-                    modifier = Modifier.semantics { heading() },
+                    modifier = Modifier.titleSpot(),
                 )
                 content()
             }
@@ -124,9 +123,13 @@ fun Field(
     onSubmit: (() -> Unit)? = null,
 ) {
     val problem = error?.let { words(it) }
+    val spot = rememberSpot(SpotKind.Field, problem = problem != null)
     OutlinedTextField(
         value = value,
-        onValueChange = onValueChange,
+        onValueChange = {
+            spot.group?.typed()
+            onValueChange(it)
+        },
         label = { Text(label) },
         supportingText = (problem ?: hint)?.let { { Text(it) } },
         isError = problem != null,
@@ -138,9 +141,10 @@ fun Field(
             imeAction = if (onSubmit != null) ImeAction.Done else ImeAction.Next,
             autoCorrectEnabled = false,
         ),
-        keyboardActions = KeyboardActions(onDone = onSubmit?.let { submit -> { submit() } }),
+        keyboardActions = KeyboardActions(onDone = onSubmit?.let { submit -> { spot.asks { submit() } } }),
         modifier = Modifier
             .fillMaxWidth()
+            .then(spot.modifier)
             .semantics {
                 if (contentType != null) this.contentType = contentType
                 if (problem != null) error(problem)
@@ -148,7 +152,7 @@ fun Field(
     )
 }
 
-/** The alert of a screen: a problem that belongs to no field. Read at once when it appears. */
+/** The alert of a screen: a problem that belongs to no field. Read at once when it appears; after a button it has the focus. */
 @Composable
 fun Alert(text: ScreenText?) {
     if (text == null) return
@@ -166,7 +170,9 @@ fun AlertWords(text: String) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp)
-                .semantics { liveRegion = LiveRegionMode.Assertive },
+                .semantics { liveRegion = LiveRegionMode.Assertive }
+                .then(rememberSpot(SpotKind.Alert).modifier)
+                .focusable(),
         )
     }
 }
@@ -194,10 +200,11 @@ fun Status(text: String, live: Boolean = true, locale: String? = null) {
 /** The main action of a screen. While [busy], it is disabled and shows that it works. */
 @Composable
 fun MainButton(text: String, busy: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val spot = rememberSpot(SpotKind.Button, busy = busy)
     Button(
-        onClick = onClick,
+        onClick = { spot.asks(act = onClick) },
         enabled = enabled && !busy,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(spot.modifier),
     ) {
         if (busy) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -207,10 +214,15 @@ fun MainButton(text: String, busy: Boolean = false, enabled: Boolean = true, onC
     }
 }
 
-/** A secondary action, shown as a link. */
+/** A secondary action, shown as a link. [works] false: it only opens something, the focus stays where it is. */
 @Composable
-fun LinkButton(text: String, busy: Boolean = false, onClick: () -> Unit) {
-    TextButton(onClick = onClick, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+fun LinkButton(text: String, busy: Boolean = false, works: Boolean = true, onClick: () -> Unit) {
+    val spot = rememberSpot(SpotKind.Button, busy = busy)
+    TextButton(
+        onClick = { if (works) spot.asks(act = onClick) else onClick() },
+        enabled = !busy,
+        modifier = Modifier.heightIn(min = 48.dp).then(spot.modifier),
+    ) {
         Text(text)
     }
 }
@@ -239,12 +251,14 @@ fun <T> Choices(label: String, options: List<T>, chosen: T, name: @Composable (T
 /** A checkbox with its whole text; the whole row ticks it. [problem] is read with it. */
 @Composable
 fun CheckRow(text: String, checked: Boolean, problem: String?, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    val spot = rememberSpot(SpotKind.Field, problem = problem != null)
     Column {
         Row(
             verticalAlignment = Alignment.Top,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
+                .then(spot.modifier)
                 .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange)
                 .semantics { if (problem != null) error(problem) },
         ) {
@@ -276,10 +290,11 @@ fun Loading(text: String) {
 
 /**
  * A region that could not be loaded: [lead] ("The settings could not be loaded.") with the problem's words as one alert,
- * and "Try again" for this region alone. While nothing was loaded and nothing failed: "Loading…".
+ * and "Try again" for this region alone. While nothing was loaded and nothing failed: "Loading…". A [FocusRegion] of its
+ * own, so that no other button of the screen leads to a load error nobody asked for.
  */
 @Composable
-fun RegionLoad(lead: String, loaded: Boolean, error: ScreenText?, retrying: Boolean, retry: () -> Unit) {
+fun RegionLoad(lead: String, loaded: Boolean, error: ScreenText?, retrying: Boolean, retry: () -> Unit) = FocusRegion {
     if (error != null) {
         AlertWords("$lead ${words(error)}")
         MainButton(stringResource(R.string.common_tryAgain), busy = retrying) { retry() }
@@ -318,10 +333,11 @@ fun SwitchRow(text: String, checked: Boolean, description: String? = null, enabl
  * [searchable] a field above it narrows the list (the letters anywhere in the option, ignoring case). Choosing closes
  * the dialog; the button "Close" under the list, the back button and a tap outside close it without a change (a visible
  * way out for whoever does not know the gestures, and for TalkBack). [problem] is read as the row's error.
- * [focus] lets the screen move the focus to the row (after "Use this device's time zone").
+ * Closed, the row has the focus back. With a [spot] of its own the screen can move the focus to the row (after "Use this
+ * device's time zone").
  */
 @Composable
-fun PickerField(
+internal fun PickerField(
     label: String,
     value: String,
     options: List<String>,
@@ -330,15 +346,19 @@ fun PickerField(
     hint: String? = null,
     enabled: Boolean = true,
     searchable: Boolean = false,
-    focus: FocusRequester? = null,
+    spot: Spot = rememberSpot(SpotKind.Field, problem = problem != null),
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     val error = problem?.let { words(it) }
+    fun close() {
+        open = false
+        spot.group?.to(spot)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+            .then(spot.modifier)
             .clickable(enabled = enabled, role = Role.DropdownList, onClickLabel = label) { open = true }
             .semantics(mergeDescendants = true) { if (error != null) error(error) }
             .padding(vertical = 4.dp),
@@ -360,7 +380,7 @@ fun PickerField(
         }
         val list = rememberLazyListState(initialFirstVisibleItemIndex = options.indexOf(value).coerceAtLeast(0))
         AlertDialog(
-            onDismissRequest = { open = false },
+            onDismissRequest = ::close,
             title = { Text(label) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -382,7 +402,7 @@ fun PickerField(
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
                                     .selectable(selected = option == value, role = Role.RadioButton) {
-                                        open = false
+                                        close()
                                         onChoose(option)
                                     },
                             ) {
@@ -395,7 +415,7 @@ fun PickerField(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { open = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+                TextButton(onClick = ::close, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(stringResource(R.string.picker_close))
                 }
             },

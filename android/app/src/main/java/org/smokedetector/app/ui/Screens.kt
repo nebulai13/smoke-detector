@@ -137,8 +137,9 @@ private fun productName(product: ProductType): String = words(ScreenText.Str(pro
 @Composable
 private fun CannotStartScreen(route: Route.CannotStart, model: AppModel) {
     Screen(stringResource(R.string.start_failedTitle)) {
+        val focus = LocalFocusGroup.current
         Alert(route.message)
-        MainButton(stringResource(R.string.common_tryAgain)) { model.tryAgain() }
+        MainButton(stringResource(R.string.common_tryAgain)) { focus?.during(model.tryAgain()) }
     }
 }
 
@@ -221,7 +222,7 @@ private fun RegisterScreen(app: SmokeDetectorApp) {
             Paragraph(stringResource(R.string.inbox_validity))
             Paragraph(stringResource(R.string.inbox_password))
             Paragraph(stringResource(R.string.mail_opensInBrowser))
-            LinkButton(stringResource(R.string.mail_nothingArrived)) { model.toggleNothingArrived() }
+            LinkButton(stringResource(R.string.mail_nothingArrived), works = false) { model.toggleNothingArrived() }
             if (inbox.nothingArrivedOpen) {
                 Paragraph(stringResource(R.string.mail_spam), muted = true)
                 Paragraph(stringResource(R.string.mail_newLinkCost), muted = true)
@@ -238,8 +239,9 @@ private fun RegisterScreen(app: SmokeDetectorApp) {
         when (val versions = state.versions) {
             ConsentVersions.Loading -> Paragraph(stringResource(R.string.common_loading))
             is ConsentVersions.Failed -> {
+                val focus = LocalFocusGroup.current
                 Alert(versions.message)
-                MainButton(stringResource(R.string.common_tryAgain)) { model.load() }
+                MainButton(stringResource(R.string.common_tryAgain)) { focus?.during(model.load()) }
             }
             ConsentVersions.Outdated -> Alert(ScreenText.Str(StringKey.RegisterOutdatedApp))
             ConsentVersions.Ready -> {
@@ -290,7 +292,7 @@ private fun ForgotPasswordScreen(app: SmokeDetectorApp) {
         } else {
             Status(stringResource(R.string.forgot_sent))
             Paragraph(stringResource(R.string.mail_opensInBrowser))
-            LinkButton(stringResource(R.string.mail_nothingArrived)) { model.toggleNothingArrived() }
+            LinkButton(stringResource(R.string.mail_nothingArrived), works = false) { model.toggleNothingArrived() }
             if (state.nothingArrivedOpen) {
                 Paragraph(stringResource(R.string.mail_spam), muted = true)
                 Paragraph(stringResource(R.string.mail_newLinkCost), muted = true)
@@ -361,18 +363,24 @@ private fun OfflineStartScreen(route: Route.OfflineStart, appModel: AppModel) {
     Screen(stringResource(R.string.offline_title)) {
         Paragraph(stringResource(R.string.offline_about))
         Choices(stringResource(R.string.offline_product), state.products, state.product, { productName(it) }, model::chooseProduct)
+        val focus = LocalFocusGroup.current
+        val big = rememberSpot(SpotKind.Button)
         Button(
-            onClick = { model.log() },
+            onClick = { big.asks { focus?.during(model.log()) } },
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             ),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).then(big.modifier),
         ) {
             Text(words(ScreenText.Str(StringKey.DashboardLog, listOf(ScreenText.Str(state.product.nameKey)))), style = MaterialTheme.typography.titleLarge)
         }
         if (state.canUndo) {
-            OutlinedButton(onClick = { model.undo() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            val undo = rememberSpot(SpotKind.Button)
+            OutlinedButton(
+                onClick = { undo.asks(to = big) { focus?.during(model.undo()) } },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(undo.modifier),
+            ) {
                 Text(stringResource(R.string.dashboard_undo))
             }
         }

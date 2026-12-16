@@ -15,11 +15,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
@@ -47,8 +45,8 @@ import org.smokedetector.screens.nameKey
 import org.smokedetector.screens.Text as ScreenText
 
 // Slice 4: the settings (HLD §6.2 "The settings screen", "Deleting the account", "Notifications in this browser" for a
-// phone). Seven regions, each a heading and the state of its own model, each saved with its own button; a region that
-// could not be loaded shows no form, only its problem and "Try again".
+// phone). Seven regions, each a heading and the state of its own model, each saved with its own button (which never leads
+// the focus to another region's problem); a region that could not be loaded shows no form, only its problem and "Try again".
 
 /** The settings ([org.smokedetector.screens.Route.Settings]) of [accountId]. */
 @Composable
@@ -56,19 +54,19 @@ fun SettingsScreen(app: SmokeDetectorApp, accountId: String) {
     val model = viewModel(key = "settings-$accountId") { SettingsViewModel(app) }.model
         ?: return Loading(stringResource(R.string.common_loading))
     Screen(stringResource(R.string.settings_title)) {
-        ProfileRegion(model.profile)
+        FocusRegion { ProfileRegion(model.profile) }
         Divider()
-        PlanRegion(model.plan)
+        FocusRegion { PlanRegion(model.plan) }
         Divider()
-        PrivacyRegion(model.privacy)
+        FocusRegion { PrivacyRegion(model.privacy) }
         Divider()
-        NotificationSettingsRegion(model.notifications)
+        FocusRegion { NotificationSettingsRegion(model.notifications) }
         Divider()
-        PushRegion(model.push)
+        FocusRegion { PushRegion(model.push) }
         Divider()
-        DataRegion(app, model.data)
+        FocusRegion { DataRegion(app, model.data) }
         Divider()
-        DeleteRegion(model.delete)
+        FocusRegion { DeleteRegion(model.delete) }
     }
 }
 
@@ -82,7 +80,7 @@ private fun Divider() {
 @Composable
 private fun ProfileRegion(model: ProfileModel) {
     val state by model.state.collectAsStateWithLifecycle()
-    val zoneFocus = remember { FocusRequester() }
+    val zone = rememberSpot(SpotKind.Field, problem = state.zoneError != null)
     Heading(stringResource(R.string.settings_profile_title))
     Field(
         state.displayName, model::typeName, stringResource(R.string.settings_profile_displayName), state.nameError,
@@ -108,16 +106,12 @@ private fun ProfileRegion(model: ProfileModel) {
         hint = stringResource(R.string.settings_profile_timeZoneHint),
         enabled = !state.working,
         searchable = true,
-        focus = zoneFocus,
+        spot = zone,
     )
     state.deviceZoneOffer?.let { offer ->
-        LinkButton(words(offer), busy = state.working) {
+        LinkButton(words(offer), busy = state.working, works = false) {
             model.useDeviceZone()
-            try {
-                zoneFocus.requestFocus()
-            } catch (_: IllegalStateException) {
-                // Not attached in this frame: the focus stays on the button.
-            }
+            zone.group?.to(zone)
         }
     }
     Column {

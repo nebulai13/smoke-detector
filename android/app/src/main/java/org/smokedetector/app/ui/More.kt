@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -116,7 +117,7 @@ fun FeedScreen(app: SmokeDetectorApp, accountId: String) {
                 },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                for (entry in state.entries) FeedEntry(model, state, entry)
+                for (entry in state.entries) key(entry.id) { FeedEntry(model, state, entry) }
             }
         }
     }
@@ -161,11 +162,12 @@ private fun FeedEntry(model: FeedModel, state: FeedState, entry: FeedEntryView) 
             ) {
                 for (reaction in ReactionKey.entries) {
                     val chosen = entry.chosen == reaction
+                    val spot = rememberSpot(SpotKind.Button, busy = state.locked)
                     FilterChip(
                         selected = chosen,
                         enabled = !state.locked,
-                        onClick = { model.react(entry.id, reaction) },
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        onClick = { spot.asks { model.react(entry.id, reaction) } },
+                        modifier = Modifier.heightIn(min = 48.dp).then(spot.modifier),
                         label = {
                             Row {
                                 Text(reaction.emoji, modifier = Modifier.clearAndSetSemantics { })
