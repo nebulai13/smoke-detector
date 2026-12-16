@@ -33,7 +33,9 @@ public enum BackgroundSendOutcome: String, Sendable, Equatable {
 ///
 /// Cancellation (the system's expiration handler cancels the task): the run ends at once with `.notSent`. What is in
 /// the air goes on and settles in the logbook only when its answer comes; until then everything stays pending, so
-/// nothing that was not accepted is lost.
+/// no log that was not accepted is lost. The login can be: cut off while the session is renewed, and suspended before the
+/// answer comes, the app never learns the new refresh token, and the old one is refused later (issue #61). That is why
+/// nothing is renewed unless something waits.
 public final class BackgroundSend: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     private let services: Services
     private let lastAccount: any LastAccountStore
@@ -43,12 +45,16 @@ public final class BackgroundSend: Sendable, CustomStringConvertible, CustomDebu
         self.lastAccount = lastAccount
     }
 
-    /// Whether a background run is worth asking the system for: logs wait for the remembered account. Sends nothing.
+    /// Whether a background run is worth asking the system for: logs wait for the remembered account, or its logbook
+    /// cannot be read now (the phone not unlocked since it started), which is "cannot tell". Sends nothing.
     public func isWanted() async -> Bool {
-        guard let account = lastAccount.lastAccount(), let logbook = try? services.logbook(for: account) else {
+        guard let account = lastAccount.lastAccount() else {
             return false
         }
-        return ((try? await logbook.pending()) ?? 0) > 0
+        guard let logbook = try? services.logbook(for: account), let pending = try? await logbook.pending() else {
+            return true
+        }
+        return pending > 0
     }
 
     public func run() async -> BackgroundSendOutcome {

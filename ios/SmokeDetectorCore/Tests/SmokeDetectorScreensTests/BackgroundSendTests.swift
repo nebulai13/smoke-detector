@@ -169,6 +169,21 @@ final class BackgroundSendTests: XCTestCase {
     }
 
     /// The same rule as everywhere (NFR-06): what the outcome prints tells nothing about the account.
+    /// "Cannot tell" is no "nothing waits": a run that met a locked phone must be asked for again, or the logs stay until
+    /// somebody opens the app.
+    func test_FR_LOG_02_a_background_run_stays_wanted_while_the_logbook_cannot_be_opened() async throws {
+        struct Locked: Error {}
+        let phone = Phone(lastAccount: anna)
+        let services = Services(baseURL: baseURL, transport: phone.transport, tokenStore: phone.device.tokens, flags: phone.device.flags) { _ in
+            throw Locked()
+        }
+
+        let wanted = await sender(phone, services: services).isWanted()
+
+        XCTAssertTrue(wanted)
+        XCTAssertEqual(phone.transport.sent.count, 0)
+    }
+
     func test_NFR_06_what_the_background_run_prints_names_nobody() async throws {
         let phone = Phone(lastAccount: anna)
         phone.givenSomebodyIsSignedIn()

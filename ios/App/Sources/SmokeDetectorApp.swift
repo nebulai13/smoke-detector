@@ -113,8 +113,11 @@ struct SmokeDetectorApp: App {
             guard phase == .background else {
                 return
             }
+            // The logbook is read first, for a moment: the system must not suspend the app before the request is made.
+            let time = UIApplication.shared.beginBackgroundTask()
             Task { [backgroundSend] in
                 await BackgroundRefresh.askIfWanted(backgroundSend)
+                UIApplication.shared.endBackgroundTask(time)
             }
         }
         // Registered with the system by SwiftUI before the launch finishes; cancelled when the system's time is up.
