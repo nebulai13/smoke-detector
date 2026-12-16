@@ -3,7 +3,7 @@ PHP = docker compose run --rm php
 # Without the database: unit tests, static analysis and mutation testing must not need it.
 PHP_NO_DB = docker compose run --rm --no-deps php
 
-.PHONY: setup test test-unit test-integration migrate stan trace mutation check web-setup web-test web-check
+.PHONY: setup test test-unit test-integration migrate serve mail stan trace mutation check web-setup web-test web-check
 
 setup:            ## build the PHP image and install backend dependencies
 	docker compose build php
@@ -20,6 +20,14 @@ test-integration: ## integration tests: real MariaDB (schema smoke_detector_test
 
 migrate:          ## run the database migrations on the local dev schema (smoke_detector)
 	$(PHP) php bin/console migrate
+
+DEV = docker compose -f docker-compose.yml -f docker-compose.dev.yml
+
+serve:            ## development only: the API of the local dev schema at http://localhost:8080/api/v1 (Ctrl-C stops it)
+	$(DEV) run --rm --name smoke-detector-api -p 127.0.0.1:8080:8080 -e PHP_CLI_SERVER_WORKERS=4 php php -S 0.0.0.0:8080 public/index.php
+
+mail:             ## development only: send the waiting mails to the local mail catcher (read them at http://localhost:8025)
+	$(DEV) run --rm php php bin/console mail:send
 
 stan:             ## static analysis (PHPStan, max level)
 	$(PHP_NO_DB) vendor/bin/phpstan analyse --no-progress --memory-limit=512M
