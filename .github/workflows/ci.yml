@@ -134,7 +134,10 @@ jobs:
           java-version: "17"
       - run: python3 -I tools/test_gen_strings.py
         if: steps.changes.outputs.android == 'true'
-      - run: ./gradlew --no-daemon :core:test :screens:test :app:assembleDebug :app:lintDebug
+      # gradle.properties keeps Gradle small for a shared development machine; Lint ran out of metaspace with that here.
+      - run: >-
+          ./gradlew --no-daemon "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          :core:test :screens:test :app:assembleDebug :app:lintDebug
         if: steps.changes.outputs.android == 'true'
 
   traceability:
