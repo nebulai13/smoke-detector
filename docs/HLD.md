@@ -3040,12 +3040,13 @@ light and of dark mode, one per colour scheme.
 
 ### 6.4 Android client: the core, the screens of slices 1 to 4, the app (step 10)
 
-**Built.** The core (`:core`, all 162 test runs pass, with the rules of the second audit and the raw call of the data
+**Built.** The core (`:core`, all 164 test runs pass, with the rules of the second audit and the raw call of the data
 export), the screens of slice 1 (the start and the account screens), slice 2 (the dashboard), slice 3 (friends, duels,
 leagues, the main menu, the invite link) and slice 4 (the feed, the progress, the settings, "More", deleting the
 account, notifications, the background sync) in `:screens`, with the rules of every audit (all 623 test runs pass),
-and the Android app over them (`:app`: compiles, passes Lint, shrinks with R8 for release; no tests of
-its own yet, never run on a device). How to build and test, the versions, which web tests were
+and the Android app over them (`:app`: compiles, passes Lint, shrinks with R8 for release; 46 tests of the whole app
+pass on an emulator against the local server, on Android 16 and, without the accessibility checks, on Android 12; never
+run on a real phone, and the shrunk release app has not run). How to build and test, the versions, which web tests were
 ported, changed or dropped, and the decisions of the implementation (transport, locks, scopes, storage):
 `android/README.md`.
 
@@ -3055,7 +3056,7 @@ The Gradle project `android/` has three modules:
 |---|---|
 | `:core` | Plain Kotlin on the JVM, no Android classes, so its tests run in seconds: the API access, the session, the logbook with its outbox, the auto sync, and `createServices` (session, API, the API of one account). OkHttp, kotlinx.serialization, coroutines. Tested with JUnit 5 against a fake server (MockWebServer) that answers as `api/openapi.yaml` says |
 | `:screens` | Plain Kotlin on the JVM over `:core`: one screen model per screen (an immutable state in a `StateFlow`, actions that return their `Job`), texts as resource keys (`Text`), navigation as a value (`Route`), the device storage of the screens as interfaces. Tested on the JVM against the same fake server |
-| `:app` | The Android app (Compose, minSdk 26, `org.smokedetector.app`): thin Compose screens over the screen models, the device storage (Keystore, SharedPreferences, Room), the connectivity watch. WorkManager and FCM come later |
+| `:app` | The Android app (Compose, minSdk 26, `org.smokedetector.app`): thin Compose screens over the screen models, the device storage (Keystore, SharedPreferences, Room), the connectivity watch, the background sync (WorkManager). FCM comes later. Tested on an emulator against the local server |
 
 The core follows the web core (§6.1) rule for rule. Where a native app differs:
 
@@ -3136,7 +3137,8 @@ resolved from `strings.xml` by key (a `when` the compiler checks); the account's
 configuration of the composition (no appcompat, the bundle not split by language). Colours of `docs/BRAND.md` as the web
 uses them (actions on `--air-deep` in light mode for contrast; problems neutral, never red). TalkBack: headings and pane
 titles, fields with label, hint and error, live regions, radio groups, checkbox rows; password fields hidden with
-autofill hints.
+autofill hints. The focus goes where the web's goes: to the title of a screen that opens, to the first field with a
+problem (or the alert), back to a button that was busy or asked a question; never out of a field the person is in.
 
 Storage on the device, and why:
 
@@ -3204,8 +3206,8 @@ bar of the five entries; invite links arrive as `smokedetector://invite#<code>` 
 intent). An https App Link needs `/.well-known/assetlinks.json` on the web host: a deployment decision for the owner.
 
 **From the audit of the app:** the logbook database is opened with `secure_delete` on; the compaction at a logout reads
-the checkpoint's answer and tries again while it is busy; a function deletes an account's logbook files for good (no
-account deletion on Android yet, so nothing calls it); a key that is unusable for good counts as "never readable" and is
+the checkpoint's answer and tries again while it is busy; the files of a logbook are deleted for good with the
+account (slice 4, below); a key that is unusable for good counts as "never readable" and is
 replaced at the next write; the day receiver is registered only while the dashboard is in front; a screen whose account
 is gone in that instant shows "Loading…" instead of crashing.
 
@@ -3236,12 +3238,13 @@ The app: the export is saved where the user picks, through the system's "save as
 chosen file, and only then is it "handed over"; a cancelled picker or a failed write keeps the export ready, without a
 second download. No cache file and no `FileProvider` any more (a leftover `cache/export` of older builds is removed at
 the start, at a logout and at a deletion). `Logbooks.erase`
-closes the account's Room database under its lock and deletes its files (`-journal`, `-shm`, `-wal`); the process never
-opens it again. `POST_NOTIFICATIONS` is asked from the button only; `PushTokens` answers "not available" until a
-Firebase project exists (an owner decision: `google-services.json`, `firebase-messaging`, the server's FCM
-credentials). The background sync is a WorkManager 2.12 `CoroutineWorker` over `syncInBackground`: one unique one-time
-request (`KEEP`) with a network constraint and exponential backoff, enqueued when logs wait, cancelled when the account
-goes. A placeholder adaptive launcher icon in the brand's colour.
+closes the account's Room database under its lock and deletes its files (`-journal`, `-shm`, `-wal`, and the lock file
+Room keeps in the cache folder, whose name holds the account's id); the process never opens it again.
+`POST_NOTIFICATIONS` is asked from the button only; `PushTokens` answers "not available" until a Firebase project exists
+(an owner decision: `google-services.json`, `firebase-messaging`, the server's FCM credentials). The background sync is
+a WorkManager 2.12 `CoroutineWorker` over `syncInBackground`: one unique one-time request (`KEEP`) with a network
+constraint and exponential backoff, enqueued when logs wait, cancelled when the account goes. A placeholder adaptive
+launcher icon in the brand's colour.
 
 **The final audit of slice 4.** A tapped notification during the start is held while the route is `Loading` and opened
 once the account is loaded; a sign-out or a failed start drops it; the offline start and "cannot start" ignore it. A
@@ -3263,17 +3266,26 @@ leagues that ends with neither an answer nor an error shows "something unexpecte
 - The notification permission's "refused for good" is only seen after the second refusal (Android offers no other
   signal).
 
-**Not built yet:** FCM, sounds and animations, focus handling (the app moves the focus nowhere yet). The owner's first
-run on a real phone: the ordered checklist in `android/README.md` ("First run on a real phone").
+**Only what Android has:** `:core` and `:screens` are compiled against Java 8's classes, because neither Lint nor their
+tests on the JVM notice a method that older Android versions lack.
 
-**What only a device can show** (`android/README.md` "What to check on a real device" and the lists of the screens, of
-the dashboard and of the app; from the audit also: process death with typed input, the stale-connection probe on a
-real TLS socket, TalkBack's voice with the per-account language, the recents screen with `FLAG_SECURE`, the date
-broadcasts, the shrunk release app): the token store on the Keystore (restarts, "clear storage", a reset Keystore, devices whose Keystore fails
-now and then); Room under process death; the outbox through flight mode; a refresh while the connection drops; captive
-portals and networks that are never validated; autofill with a password manager; TalkBack, focus and font scaling; the
-switch of language with the account; edge-to-edge and the keyboard on Android 15 and later; Logcat free of tokens; two
-accounts one after the other on one phone; OkHttp on Android and the fallback from IPv6 to IPv4 on a real network.
+**Not built yet:** FCM, sounds and animations. The owner's first run on a real phone: the ordered checklist in
+`android/README.md` ("First run on a real phone").
+
+**Screenshots:** every build a person gets sets `FLAG_SECURE`. A debug build can be asked to leave it out (for pictures of
+the screens for a review, `-Psmokedetector.allowScreenshots=true`); for the release build type the field is the constant
+`false`, so no switch reaches it.
+
+**Run on an emulator** (16 December 2026; the table in `android/README.md`, "What ran on an emulator"): flight mode and
+the background sync, process death, the date broadcasts, the recents screen, the font scaling, the switch of language,
+the rotation while a request is busy, a restart, "clear storage", Logcat.
+
+**What only a real phone can show** (`android/README.md` "What to check on a real device" and the lists of the screens,
+of the dashboard and of the app; from the audit also: the stale-connection probe on a real TLS socket, TalkBack's voice
+with the per-account language, the shrunk release app): the token store on a maker's Keystore (a reset Keystore, devices
+whose Keystore fails now and then); a refresh while the connection drops; captive portals and networks that are never
+validated; Doze; autofill with a password manager; TalkBack; two accounts one after the other on one phone; the fallback
+from IPv6 to IPv4 on a real network.
 
 ---
 

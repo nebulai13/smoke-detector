@@ -1,14 +1,16 @@
 # Smoke Detector — Android client
 
-Step 10 of the build plan (`docs/HLD.md` §10): the Android client. **Built:** `:core`, with the rules of both audits,
-a larger limit and a raw call for the data export: all 162 of its test runs pass. **Built:** the screens of slice 1 (the start and
-the account screens), slice 2 (the dashboard), slice 3 (friends, duels, leagues, the main menu, the invite link) and
-slice 4 (the feed, the progress, the settings, "More", deleting the account, notifications on this device, the
-background sync) in `:screens`, with the rules of every audit: all 623 of its test runs pass. **Built, untested:** the
-Android app in `:app` (Compose UI for all four slices, Keystore token store, Room logbook, WorkManager background sync,
-the export saved through the system's "save as" picker; see "The app" below), which compiles, passes Lint and shrinks with R8 for release; no test of the Android
-classes is written yet, and nothing has run on a device. **Not built:** FCM (there is no Firebase project; see "First
-run on a real phone").
+Step 10 of the build plan (`docs/HLD.md` §10): the Android client. **Built:** `:core`, with the rules of both audits, a
+larger limit and a raw call for the data export: all 164 of its test runs pass. **Built:** the screens of slice 1 (the
+start and the account screens), slice 2 (the dashboard), slice 3 (friends, duels, leagues, the main menu, the invite
+link) and slice 4 (the feed, the progress, the settings, "More", deleting the account, notifications on this device, the
+background sync) in `:screens`, with the rules of every audit: all 623 of its test runs pass. **Built:** the Android app
+in `:app` (Compose UI for all four slices, Keystore token store, Room logbook, WorkManager background sync, the export
+saved through the system's "save as" picker; see "The app" below), which compiles, passes Lint and shrinks with R8 for
+release. It ran on emulators with Android 16 and Android 12 against the local server (16 December 2026): the 46 tests on
+a device pass on Android 16, and on Android 12 all but the four that need Android 14; the checklist was gone through as
+far as an emulator allows ("What ran on an emulator"). It has **not** run on a real phone, and the shrunk release app
+has not run at all. **Not built:** FCM (there is no Firebase project; see "First run on a real phone").
 
 ## Modules
 
@@ -16,7 +18,7 @@ run on a real phone").
 |---|---|
 | `:core` | Plain Kotlin/JVM, no Android classes: API access (`api/`), session and token storage interfaces (`session/`), logbook, its store and the auto sync (`logging/`), `Services.kt`. Tests in `core/src/test` (JUnit 5, MockWebServer, kotlinx-coroutines-test). |
 | `:screens` | Plain Kotlin/JVM on `:core`: what each screen does (screen models, their state, the texts as resource keys, navigation as a `Route`, the device storage of the screens as interfaces). Slice 1 (start and account screens) and slice 2 (the dashboard) built; slice 3 (friends, duels, leagues, the main menu) see its section. Tests in `screens/src/test`. |
-| `:app` | The Android app (Jetpack Compose, minSdk 26, application id `org.smokedetector.app`): the screens over `:screens` (the account screens, the dashboard, and those of slice 3), the device storage (Keystore, SharedPreferences, Room), the connectivity watch. No tests of its own yet. `res/values{,-de}/strings.xml` are generated (`tools/gen_strings.py`). See "The app". |
+| `:app` | The Android app (Jetpack Compose, minSdk 26, application id `org.smokedetector.app`): the screens over `:screens` (the account screens, the dashboard, and those of slice 3), the device storage (Keystore, SharedPreferences, Room), the connectivity watch. Its tests run on a device or an emulator (`app/src/androidTest`, see "The tests on a device"). `res/values{,-de}/strings.xml` are generated (`tools/gen_strings.py`). See "The app". |
 
 ```
 android/
@@ -40,10 +42,15 @@ android/
 │       ScreensStringsTest, AccountAuditTest, AppSecondAuditTest; slice 2: Dashboard*Test, StreakHintTest; slice 3:
 │       Friends*Test, DuelsTest, Leagues*Test, SocialNativeTest, SocialStringsTest
 ├── tools/          gen_strings.py, native-strings.json (strings.xml from the web words)
+├── app/src/androidTest/java/org/smokedetector/app/
+│   ├── AppTest.kt (what every test uses), LocalServer.kt (the two test accounts, through the API)
+│   └── Account-, Dashboard-, Social-, Settings-, Navigation-, Intent-, Focus-, Accessibility-, LargeFont-, Theme-, Words-,
+│       Erase-, FieldTyping-, ScreenshotTest; PicturesTest (a camera, runs only when asked for)
 └── app/src/main/java/org/smokedetector/app/
     ├── SmokeDetectorApp.kt (the process: services, AppModel, auto sync), MainActivity.kt, ConnectivityWatch.kt
     ├── storage/    KeystoreTokenStore.kt, PrefsDeviceStorage.kt, RoomLogbookStore.kt
-    └── ui/         Theme.kt, Components.kt, Words.kt, ViewModels.kt, Screens.kt
+    └── ui/         Theme.kt, Components.kt, Focus.kt, Words.kt, ViewModels.kt, Screens.kt, Dashboard.kt, Social.kt, More.kt,
+                    Settings.kt
 ```
 
 ## Toolchain (what builds on the development machine)
@@ -58,9 +65,10 @@ android/
 | Compose | BOM 2026.06.01 (Compose UI 1.11.4, Material 3 1.4.0), activity-compose 1.12.4 |
 | Libraries of `:core` | kotlinx-coroutines 1.11.0, kotlinx-serialization-json 1.13.0, OkHttp 4.12.0 |
 | Tests | JUnit 6.1.3 (Jupiter), MockWebServer 4.12.0, kotlinx-coroutines-test 1.11.0 |
+| Tests on a device | AndroidX Test with the Test Orchestrator, Compose UI test (JUnit 4) with its accessibility checks, UiAutomator 2.3.0 |
 
 Compose stays below the newest: Compose 1.12 and later (BOM 2026.08.00 and later) and androidx.core 1.19 need
-`compileSdk` 37, and only `android-36.1` is installed here (there is no `sdkmanager` on the machine to add a platform).
+`compileSdk` 37, and the app is built with `android-36.1`.
 Moving to platform 37 later means: install it, set `compileSdk` 37, then raise the BOM.
 
 OkHttp stays on 4.12: its MockWebServer has the API the tests use, and a 4.x MockWebServer must not be mixed with
@@ -91,6 +99,13 @@ turns, and the Gradle processes are stopped afterwards:
 flock "$LOCK" ./gradlew :core:test && ./gradlew --stop
 ```
 
+### Only what Android has
+
+`:core` and `:screens` are plain Kotlin, so Lint does not see when they use something Android lacks, and their tests run
+on a JVM that has it. Both are therefore compiled against Java 8's classes (`-Xjdk-release=1.8`), which Android 8 has: a
+newer method is a compile error. What behaves differently at run time (a regular expression, for example) only a run on
+a device shows.
+
 ### Memory
 
 `gradle.properties` keeps the build small on purpose, because the development machine is shared and short of memory:
@@ -100,6 +115,52 @@ and the Kotlin compiler runs inside the Gradle process (no separate Kotlin daemo
 `~/.gradle/gradle.properties`.
 
 `:core:test` prints every test with its result.
+
+### The tests on a device
+
+`app/src/androidTest` holds 46 tests of the whole app: the real screens, the real device storage and a real server.
+They need
+
+- an emulator (they ran on Android 12 and 16; the four tests with Compose's accessibility checks need Android 14 and are
+  left out below it),
+- the local server of the repository on this computer (`make serve`, port 8080; an emulator reaches it as `10.0.2.2`)
+  and its mail catcher (port 8025),
+- something that sends the waiting mails, or the test that registers an account waits for its mail in vain:
+  `make mail` in a loop, for example `while :; do make mail; sleep 4; done`.
+
+```sh
+./gradlew :app:connectedDebugAndroidTest
+# one class, or one test:
+./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.smokedetector.app.FocusTest
+```
+
+Each test starts with a freshly cleared app (the orchestrator with `clearPackageData`). The tests register two accounts
+the first time (`android-ann@example.org`, `android-ben@example.org`) and use them again afterwards; the test of the
+registration makes an account of its own and deletes it. The server's limits hold for the tests too (five registration
+mails an hour for one computer, five refused logins a quarter of an hour for one address): the whole set can run about
+four times an hour; a `429` in a failed test means "wait", not "broken". CI runs the JVM tests, the debug build and Lint
+(job `android`), not these: they need the server and an emulator.
+
+If a run ends early with "Expected N tests, received M" and the log says `device offline` or `device 'emulator-…' not
+found`, adb lost the emulator. That happened several times on the development Mac, never because of the app; the test
+alone then passes.
+
+### Pictures of the screens
+
+The app refuses screenshots (`FLAG_SECURE`), so pictures need a debug build that was asked for with a switch:
+
+```sh
+./gradlew :app:connectedDebugAndroidTest -Psmokedetector.allowScreenshots=true \
+  -Pandroid.testInstrumentationRunnerArguments.pictures=true \
+  -Pandroid.testInstrumentationRunnerArguments.class=org.smokedetector.app.PicturesTest
+adb pull /sdcard/Download/android-shots <a folder that git ignores>
+```
+
+`PicturesTest` then writes every screen, page by page, in eight variants (light and dark, English and German, normal and
+200 % font). **A release build cannot use the switch:** in `app/build.gradle.kts` the debug build type reads the property
+into `BuildConfig.ALLOW_SCREENSHOTS`, and the release build type sets that field to the constant `false`;
+`MainActivity.onCreate` sets `FLAG_SECURE` unless the field is true. Without the switch a debug build is secure too
+(`ScreenshotTest`).
 
 ## The tests, ported from the web core
 
@@ -119,7 +180,9 @@ cannot fire early.
 | — (audit of the iOS port) | `core/.../session/SessionNativeTest.kt` | — | — | — | — | 23 (32 runs) |
 | — (audit of the iOS port) | in `ApiTest.kt` and `LogbookTest.kt` | — | — | — | — | 1 + 3 |
 
-`./gradlew :core:test` runs 158 test runs (a parameterized test counts once per case; the table above counts tests).
+`./gradlew :core:test` runs 164 test runs (a parameterized test counts once per case; the table above counts tests,
+without those of the later audits and of `AndroidRegexTest`: Android's regular expressions refuse a `}` that closes
+nothing, which the JVM accepts, and the app died of it at its first start).
 
 "Ported as is" may still add a check of the refresh token store. "Adapted" means the meaning is the same but what is checked is the native counterpart. In detail:
 
@@ -307,9 +370,9 @@ Adapted (same meaning, the native counterpart checked):
 
 ### What only a person with a device can check for these screens
 
-Note on the focus: the app does **not** move the focus by itself yet (no `FocusRequester` anywhere; only the system's
-own handling of dialogs). The focus checks in this list and in the lists of slices 2 and 3 describe what is wanted, and
-they will fail on a device until the focus is built.
+Note on the focus: it is built (`ui/Focus.kt`, see "The app") and checked on an emulator (`FocusTest`); what TalkBack
+makes of it has been heard by nobody yet. The points about fonts, words, colours and the back button, here and in the
+lists of the other slices, were looked at on an emulator ("What ran on an emulator"); the rest is open.
 
 - TalkBack: every field has its label, its hint and its error read with it; the consent checkboxes read their whole
   text, and the whole row ticks the box; radio groups (goal, pace) are announced as such; each screen announces its
@@ -331,8 +394,8 @@ they will fail on a device until the focus is built.
 
 ## The app (`:app`)
 
-**State:** built; compiles (`:app:assembleDebug`) and passes Lint (`:app:lintDebug`, 0 errors). No test of the Android
-classes yet (the test author writes them in a later step); nothing has run on a device or an emulator.
+**State:** built; compiles (`:app:assembleDebug`), passes Lint (`:app:lintDebug`, 0 errors) and its 46 tests on an
+emulator ("The tests on a device"). Not run on a real phone.
 
 The Compose side is thin: one Android `ViewModel` per screen model (on `viewModelScope`), a root that shows the screen
 of `AppModel.route` and nothing else, and the system back button asks `AppModel.back()` (the app closes when it answers
@@ -347,11 +410,21 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
   version; the app bundle is not split by language (otherwise a German account on an English phone could miss its
   words). System dialogs and the keyboard keep the phone's language.
 - **Colours:** `docs/BRAND.md`, light and dark, used as the web uses them: filled buttons and links `--air-deep` in
-  light mode (white on `--air` is only 3.3:1), a problem marked neutral grey, never red.
+  light mode (white on `--air` is only 3.3:1), a problem marked neutral grey, never red. Every role of Material's scheme
+  is set (a role left out is Material's purple: dialogs, chips and the progress bar's track had it), and `ThemeTest`
+  checks that none is purple, that words have 4.5:1 and that edges have 3:1 on the page and in dialogs (the edge of a
+  button on a card has 2.8:1; its words say what it is). A chosen chip is filled like a button, as the web's.
+- **Large fonts:** from 130 % on a tab of the main menu gets its share of the width by the length of its word (at least
+  48 dp) and the word shrinks to fit, so "Freunde" and "Leagues" stay whole at 200 %. Long words break with a hyphen of
+  the account's language, not somewhere in the middle; an invite code never gets one.
 - **Accessibility:** each screen's title is a heading and its pane title; fields carry their label, hint and error;
   alerts and status lines are live regions; choices are radio groups and the consents are checkbox rows (the whole row
   ticks); buttons are at least 48 dp; password fields are hidden, with the password keyboard and autofill hints
   (`ContentType`: e-mail and username, password, new password).
+- **The focus** (`ui/Focus.kt`): a screen that opens puts it on its title; a refused form on the first field with a
+  problem, or on the alert when no field has one; a button that was busy, or that asked a question, has it back; after a
+  log and its "Undo" it is on the big "+1". It never leaves a field the person went to or types in meanwhile, a rotation
+  does not move it, and a person who only touches sees no focus mark on a button (in touch mode buttons do not take it).
 - **Storage, and why:**
   - The refresh token: AES-256-GCM under a key in the Android Keystore (the Keystore chooses the IV), the IV and the
     ciphertext in one small file in `noBackupFilesDir`, written all or nothing (`AtomicFile`). EncryptedSharedPreferences
@@ -396,10 +469,10 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
   (a dummy address: no real host is named in the build). Nothing ran the shrunk app.
 - **Libraries added** (versions in `gradle/libs.versions.toml`): Room 2.8.5 with KSP 2.3.15 (the logbook), lifecycle
   2.10.0 (`viewmodel-compose`, `runtime-compose`, `process`). No DataStore, no appcompat, no security-crypto.
-- **The main menu (slice 3):** the signed-in screens (`Route.Home`, `Friends`, `Duels`, `Leagues`, `More`) stand above
-  a bottom bar of the five entries of `MainTab`: a bar of its own (no icons yet), five tabs of one group named "Main",
-  at least 56 dp high, their words cut with "…" when they do not fit; the current one is marked by more than colour
-  (bold, a bar under it) and read as selected. An entry calls `AppModel.openMain`; the back button stays the app
+- **The main menu (slice 3):** the signed-in screens (`Route.Home`, `Friends`, `Duels`, `Leagues`, `More`) stand above a
+  bottom bar of the five entries of `MainTab`: a bar of its own (no icons yet), five tabs of one group named "Main", at
+  least 56 dp high and 48 dp wide, their words smaller when they do not fit; the current one is marked by more than
+  colour (bold, a bar under it) and read as selected. An entry calls `AppModel.openMain`; the back button stays the app
   model's. Each screen's view model is keyed by the account's id; without an account with a plan in that instant (a
   logout racing the screen) no factory throws: the screen says "Loading…" and the change of route takes over.
 - **Friends:** the friends' cards (level, XP, streaks, the badges and milestones as two named lists, "Nudge", "Remove",
@@ -452,11 +525,12 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
 - **The background sync's enqueue rule** (final audit): only when the app goes to the background with logs of the
   remembered account waiting, or when a sync of the dashboard ended with logs still waiting; not on every change of the
   waiting count while the app is in front.
-- **Picker dialogs** (the time zone, the quarter hours) have a visible "OK" that closes them, besides the back button
-  and a tap outside.
+- **Picker dialogs** (the time zone, the quarter hours) have a visible "Close" that changes nothing, besides the back
+  button and a tap outside; the filter of the zones is labelled "Search".
 - **Deleting the account:** `RoomLogbooks.erase` marks the account as erased (the process never opens that logbook
   again), closes and drops its database under its lock, and deletes the database file with its `-journal`, `-shm` and
-  `-wal` files (checked afterwards; an `IOException` if one is left). The badges shown live with the other per-account
+  `-wal` files and the lock file Room keeps in the cache folder, whose name holds the account's id (checked afterwards; an
+  `IOException` if one is left). The badges shown live with the other per-account
   notes (`<userId>.shown-badges`) and are forgotten with them. The login says the word about the deletion in the deleted
   account's language, in a polite region that was there first.
 - **Notifications:** `POST_NOTIFICATIONS` is declared and asked only from the button (Android 13 and later, through the
@@ -491,8 +565,9 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
   build, nothing in release); the models report only the class name of what they caught.
 - **Icon:** a placeholder adaptive icon (`mipmap-anydpi-v26`: a white detector on the brand's air green `#12A07C`, also
   the monochrome layer) until the artwork exists.
-- **Not yet:** FCM, sounds and animations, focus handling, a show/hide toggle for passwords, a spoken label for the "+1"
-  button, a "Close" word for the picker dialogs and a label for the zone filter (no string keys for these yet).
+- **Not yet:** FCM, sounds and animations, and a show/hide toggle for passwords (the web has none either: a decision for
+  the owner). The "+1" buttons have no spoken label of their own on purpose: what is spoken should begin with what is
+  seen (WCAG 2.5.3), and "+1 Cigarette" says it.
 
 ### What is not protected, and what pins what
 
@@ -504,9 +579,8 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
   checkpoint's answer is read: while it says "busy" it is tried again, five times with short pauses; if it stays busy the
   numbers are logged (never data) and the rows stay in the log until the next checkpoint. `PRAGMA secure_delete = ON` is
   set when Room opens the database (a callback, inside a transaction so on the writing connection; the value read back
-  is checked, unverified on a device), so deleted rows are overwritten. `RoomLogbooks.deleteForGood(userId)` closes the
-  database under the lock, drops it from the cache and deletes its files: for an account erased for good; Android has
-  no account deletion yet, so nothing calls it. The token store is encrypted; the SharedPreferences (owed-logout note,
+  is checked), so deleted rows are overwritten. When an account is deleted, `RoomLogbooks.erase` deletes the
+  files themselves (above). The token store is encrypted; the SharedPreferences (owed-logout note,
   the account id last signed in, the last product per account) are not.
 - **The refresh token file:** a token that can never be read again (the file cut short, a tag that does not match, the
   key gone or permanently invalidated) counts as no token: the file is removed and the app starts signed out, so it
@@ -529,7 +603,42 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
 - **IPv6 loopback is not accepted** as a development address: `http://[::1]` is refused; only `localhost`,
   `127.0.0.1` and `10.0.2.2` take plain http.
 
+### What ran on an emulator
+
+On 16 December 2026, debug builds on Android 16 (API 36) and Android 12 (API 31), 1080 x 2400, against the local server.
+"Test" is `app/src/androidTest`; "by hand" is `adb` with the server's numbers compared before and after.
+
+| What | How | Result |
+|---|---|---|
+| Register with the three consents, confirm the mail (through the API, as the web page does), onboarding, check-in, delete the account | test | as it should be |
+| Log, "Undo", "Something else"; logs made without a connection wait and go out without a tap | test | as it should be |
+| Login, a wrong password, logout, logout with logs waiting | test | as it should be |
+| Friends, a duel, the leagues, the feed and the progress (their empty states), each part of the settings | test | as it should be |
+| German for the whole app at once and back; plurals, grouped numbers, dates, ranks | test | as it should be |
+| The export: the file holds the server's JSON, a cancelled picker keeps it ready | test | as it should be |
+| The export with the process killed while the picker is open | by hand | no file, nothing said, no `cache/export` |
+| The invite link: cold, running, signed out, over a half-typed registration, twice, a second code over an open question | test, by hand | asked first, nothing sent by itself |
+| A tapped notification (`--es type`): cold, at the offline start, signed out, an unknown type | test, by hand | its screen, or nothing |
+| The background sync: logs waiting, the app swiped away, the connection back | by hand | the log was on the server within 5 s |
+| What is left on the device after a logout, a deletion, "clear storage" | test, by hand | no token; after a deletion no file or key with the account's id |
+| Signed in after a restart of the device | by hand | still signed in (Android 12) |
+| Process death in the background with a half-typed form | by hand | a clean start, the typed words are lost (on purpose) |
+| A rotation while a login, a profile save, a log and its undo are busy (network slowed to 3 s) | by hand | done once each, the answer is shown |
+| The date and the time zone changed, in front and in the background | by hand | in front one question to the server each time; the zone changed in the background: none until the app comes back; the device's clock changes no count |
+| No picture in the recents screen, no screenshot | test, by hand | black and blank; the system's settings app is readable in the same way |
+| The notification permission: no question on Android 12, none before the button on Android 16 | by hand | none on either; the settings say the device cannot get notifications yet |
+| Every screen in light and dark, English and German, at 100 % and 200 % font | 238 pictures, looked at | nothing cut off after the fixes |
+| Compose's accessibility checks (names, sizes, contrast) on every screen; the focus | test (Android 16) | as it should be |
+| A 720 x 1280 screen: all five tabs open | by hand | as it should be |
+| Logcat during logins, logs and saves | by hand | no token, password or address |
+
+Found there and fixed: the app died at every start (a regular expression that Android's engine refuses); below Android 13
+an invite link crashed it (a method of Java 10); dialogs, chips and the progress bar had Material's purple; at 200 %
+"Freunde" was cut and words broke without a hyphen; a deleted account left a lock file with its id in the cache folder.
+
 ### What I expect to misbehave on a device (unverified)
+
+What an emulator could show is in the table above; this is what is left.
 
 - The Keystore: after a key loss, and on devices whose Keystore fails now and then (some older Samsungs): "cannot tell"
   at the start.
@@ -538,15 +647,14 @@ device storage, on a scope that lives as long as the process (`SupervisorJob` + 
 - Networks that are never validated (some company Wi-Fi): "the connection is back" may come late or never, and the
   offline start then needs "Try again".
 - The first start: "came to the front" fires too, so one extra sync.
-- Dates and numbers formatted outside Compose stay in the phone's language; edge-to-edge and the keyboard padding on
-  Android 15 and later; a rotation while a request is busy.
-- From the audit: process death with typed input (the ViewModels do not survive it, so what was typed is lost: a
-  `SavedStateHandle` was not added, on purpose for the password); the stale-connection probe of `SendOnce` on a real TLS
+- From the audit: the stale-connection probe of `SendOnce` on a real TLS
   socket (the tests use plain HTTP; a read with a limit of 1 ms on an `SSLSocket` is expected to behave the same, and
   is unverified); TalkBack's voice with the per-account language (the composition's locale changes the words, maybe not
-  the voice); the recents screen with `FLAG_SECURE` (expected blank).
-- The dashboard: the date receivers on a real day change and a change of zone; R8's shrunk release app as a whole (only
-  the R8 step ran here); the `VACUUM` at logout on a large logbook (it holds the store's lock while it runs).
+  the voice).
+- Android 8 to 11, 13 to 15: not run (Android 12 and 16 were).
+- R8's shrunk release app as a whole (only the R8 step ran: a release build talks https only, and there is no https test
+  server); a real midnight with the app open (only the clock was set); the `VACUUM` at logout on a large logbook (it
+  holds the store's lock while it runs).
 
 ## First run on a real phone (checklist for the owner)
 
@@ -555,6 +663,8 @@ One ordered list for the first run of the debug build on a real phone, against a
 `-Psmokedetector.apiBaseUrl=http://<address>:8080/api/v1` only if that address is allowed: the core takes plain http
 for `localhost`, `127.0.0.1` and `10.0.2.2` only, so `adb reverse tcp:8080 tcp:8080` with `http://127.0.0.1:8080` is
 the simple way). The detailed hand checks of each slice are in its section; this list is the order to go through them.
+Most of it ran on an emulator already ("What ran on an emulator"). Only a real phone can show: steps 1 (the icon), 3
+(TalkBack), 5 (Doze), 6 (the maker's Keystore), 8 (two phones), 14 (a password manager), 16 and 18 to 20.
 
 1. Install the debug build (`./gradlew :app:installDebug`). The launcher icon (round and themed) and the name.
 2. Register in the app; the confirmation mail's link opens the web page; confirm there; log in in the app.
