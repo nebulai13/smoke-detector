@@ -10,7 +10,9 @@
 // marker looks missing) and the Keychain item, readable after the first unlock only, answers
 // `errSecInteractionNotAllowed`. Taking that for a fresh install would wipe or log out a valid session. So: while the
 // protected data is not available nothing is done, and a Keychain that says "not now" is "cannot tell"; the marker is
-// written only once the question was really answered.
+// written only once the question was really answered, or when somebody signs in (`noteLogin`): after a launch that
+// could not tell, the token of that login would look like a leftover at the next one. The question is not asked again
+// in such a process after the unlock: its `UserDefaults` may go on reading as empty.
 
 import Foundation
 import Security
@@ -18,6 +20,11 @@ import SmokeDetectorCore
 import UIKit
 
 enum InstallMarker {
+    /// Somebody signed in here: from now on the token in the Keychain is this install's own.
+    static func noteLogin() {
+        UserDefaults.standard.set(true, forKey: DefaultsKey.installed)
+    }
+
     @MainActor
     static func clearLeftoversOfAnEarlierInstall(tokens: any TokenStore, flags: any DeviceFlags) {
         // Before the first unlock nothing here can be trusted: the next launch asks again.

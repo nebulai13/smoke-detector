@@ -1,7 +1,7 @@
 # iOS client
 
 Step 9 of the build plan. **The app is built, and it was run on a Mac in the simulator** (16 December 2026, Xcode 27.3,
-iOS 27.3) against the local development API. The package's 738 tests pass on macOS, in the iOS simulator and on Linux
+iOS 27.3) against the local development API. The package's 740 tests pass on macOS, in the iOS simulator and on Linux
 (Docker, `swift:6.1-noble`); the app's 35 UI tests pass in the simulator, and two more
 take the pictures of every screen. "What only a device can show" at the end lists
 what is still open.

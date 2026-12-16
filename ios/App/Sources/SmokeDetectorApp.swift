@@ -55,6 +55,7 @@ struct SmokeDetectorApp: App {
         ) { userId in
             try LogbookFiles.open(userId: userId)
         }
+        services.session.onLogin { InstallMarker.noteLogin() }
         let lastAccount = DefaultsLastAccount()
         backgroundSend = BackgroundSend(services: services, lastAccount: lastAccount)
         let model = AppModel(

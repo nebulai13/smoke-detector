@@ -403,6 +403,22 @@ public final class Session: Sendable {
         }
     }
 
+    /// Called when somebody signs in here who was signed out before. Not for a stored session that `restore()` renews:
+    /// its token may be one that an earlier install left behind.
+    @discardableResult
+    public func onLogin(_ listener: @escaping @Sendable () -> Void) -> Unsubscribe {
+        let before = Protected(status)
+        return onChange { status in
+            let wasSignedOut = before.withLock { before in
+                defer { before = status }
+                return before == .signedOut
+            }
+            if wasSignedOut, status == .signedIn {
+                listener()
+            }
+        }
+    }
+
     /// Called when `userId` changes (also to and from `nil`), and only then.
     @discardableResult
     public func onUserChange(_ listener: @escaping @Sendable (String?) -> Void) -> Unsubscribe {

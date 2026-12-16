@@ -3156,7 +3156,8 @@ cannot be removed, the logout is noted as owed instead. It runs in the root view
 it never did anything (found on the first build on a Mac). Never before the first unlock: iOS may launch the app then,
 when `UserDefaults` can read as empty and the Keychain answers `errSecInteractionNotAllowed`; the marker does nothing
 while the protected data is unavailable and takes that answer as "cannot tell", so it never wipes or logs out a valid
-session.
+session. It is also written when somebody signs in (`Session.onLogin`): otherwise the first start after such an early
+launch would take the token of that login for a leftover.
 
 **The screens, slice 2 (the dashboard): built.** `DashboardModel` follows §6.2 "The
 dashboard: counting", "The check-in", "Nudges on the dashboard", "The progress" and "Logging out with logs waiting";
