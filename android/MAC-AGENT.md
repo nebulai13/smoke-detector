@@ -184,9 +184,10 @@ starts, registers, logs in and logs a "+1". Every crash and every wrong screen: 
 
 **Pictures.** The app sets `FLAG_SECURE` on its window, so `adb exec-out screencap` gives a black picture and
 a UI test cannot capture the screen. That is intended and must stay so in every build a person gets. For this
-work you may add a switch that exists in debug builds only and is off unless asked for
+work, add a switch that exists in debug builds only and is off unless asked for
 (`-Psmokedetector.allowScreenshots=true` → a `BuildConfig` value read where the flag is set; a release build
-must not be able to turn it on), and list it under "hot zone, for review". Test the recents screen and "a
+must not be able to turn it on). The owner approved this switch on 16 December 2026, as described here; name
+it in your report with the lines that guarantee a release build cannot use it. Test the recents screen and "a
 screenshot is refused" with the switch off.
 
 ## Phase 4: test the app for real
@@ -281,8 +282,7 @@ id, a `SavedStateHandle` for typed input (left out on purpose for the password),
    longer true; keep the list of what only a real phone can show. Update `docs/HLD.md` §6.4 where the design
    changed.
 3. Write `reports/android-mac-first-run.<YYYYMMDD-HHMM>.md` (local only): tool versions (the JDK used); test
-   counts; every crash and bug found and its fix; the checklist table; hot-zone changes for review (the debug
-   screenshot switch among them); decisions you took in the owner's absence; what stays unverified and why;
+   counts; every crash and bug found and its fix; the checklist table; hot-zone changes for review; decisions you took in the owner's absence; what stays unverified and why;
    what the owner should try by hand on a real phone, as steps.
 4. Scan, push, and add a comment with the report's summary to pull request #60 and to GitHub issue #54 (the
    summary itself, not a path on this Mac; nothing personal). Do not close the issue, and do not mark the pull
