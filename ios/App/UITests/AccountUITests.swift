@@ -2,7 +2,7 @@ import XCTest
 
 final class AccountUITests: UITestCase {
     func test_FR_ACC_02_registering_needs_all_three_consents_and_the_confirmed_account_can_log_in() async throws {
-        let address = "new.\(Int(Date().timeIntervalSince1970))@example.org"
+        let address = "ios-new.\(Int(Date().timeIntervalSince1970))@example.org"
         let password = UUID().uuidString
         launch()
         try tap(app.buttons["Create an account"])
@@ -63,7 +63,7 @@ final class AccountUITests: UITestCase {
     func test_FR_ACC_04_asking_for_a_new_password_says_the_mail_is_on_its_way() throws {
         launch()
         try tap(app.buttons["Forgot your password?"])
-        try type("nobody@example.org", into: app.textFields["E-mail address"])
+        try type("ios-nobody@example.org", into: app.textFields["E-mail address"])
         try tap(app.buttons["Send the link"])
         try see(text("If this address has an account"))
         try tap(app.buttons["Nothing arrived?"])

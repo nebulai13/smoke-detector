@@ -15,6 +15,16 @@ final class LanguageUITests: UITestCase {
         }
     }
 
+    /// The plural forms as the system chooses them: one day, no days.
+    func test_FR_I18N_01_german_counts_one_day_in_the_singular() throws {
+        let account = try account("deplural")
+        launch(language: "de", locale: "de_AT")
+        try logIn(account, words: ("E-Mail-Adresse", "Passwort", "Anmelden"))
+        try see(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '0 Tage'")).firstMatch)
+        try tap(app.buttons["Fertig für heute"])
+        try see(app.staticTexts.matching(NSPredicate(format: "label == '1 Tag' OR label ENDSWITH ', 1 Tag'")).firstMatch)
+    }
+
     /// The device speaks German, the account English: after the login the account's language counts.
     func test_FR_I18N_02_the_accounts_language_counts_after_the_login() throws {
         let account = try account("english")

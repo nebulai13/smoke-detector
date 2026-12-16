@@ -15,6 +15,26 @@ final class SettingsUITests: UITestCase {
         try see(app.tabBars.buttons["Heute"])
     }
 
+    func test_FR_ACC_09_the_time_zone_is_chosen_from_a_list_that_shows_the_present_one() throws {
+        _ = try start("zoner")
+        try openMore("Settings")
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Time zone'")).firstMatch
+        try tap(row)
+        let present = app.buttons["Europe/Vienna"]
+        try see(present)
+        XCTAssertTrue(present.isSelected)
+        XCTAssertTrue(present.isHittable, "the list does not open at the present zone")
+        try tap(app.buttons["Europe/Zurich"])
+        try see(app.navigationBars["Settings"])
+        XCTAssertTrue(row.label.contains("Europe/Zurich"), row.label)
+        try tap(app.buttons["Save profile"])
+        try see(text("Profile saved."))
+        try openTab("Today")
+        try openMore("Settings")
+        try see(row)
+        XCTAssertTrue(row.label.contains("Europe/Zurich"), row.label)
+    }
+
     func test_FR_PLAN_05_the_plan_is_changed_and_says_from_when_it_counts() throws {
         _ = try start("planner")
         try openMore("Settings")

@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 // What the UI tests share: the real app in the simulator against the local development server (`make serve`), started
@@ -38,12 +39,18 @@ class UITestCase: XCTestCase {
         return try XCTUnwrap(all[name], "no account \(name): add it in ios/tools/ui_tests.sh")
     }
 
+    /// The largest text size of the accessibility settings, for the next `launch()`.
+    var largestText = false
+
     /// Starts the app. `fresh`: as after an install. The install marker reads as missing (the argument domain of
     /// `UserDefaults`), so the app itself removes the Keychain item of the test before; no test hook in the app.
     func launch(fresh: Bool = true, language: String = "en", locale: String = "en_US") {
         app.launchArguments = ["-AppleLanguages", "(\(language))", "-AppleLocale", locale]
         if fresh {
             app.launchArguments += ["-smoke-detector.installed", "NO"]
+        }
+        if largestText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         }
         app.launch()
     }
@@ -196,12 +203,37 @@ class UITestCase: XCTestCase {
         try require(element.waitForNonExistence(timeout: timeout), "still there: \(element)", file, line)
     }
 
-    /// A picture of the screen into `SD_SHOTS` (local only), when asked for.
-    func shot(_ name: String) throws {
+    /// A picture of the screen into `SD_SHOTS` (local only), when asked for. With `dark` the picture must be what it
+    /// says: a simulator can report "dark" and go on drawing light until it is restarted (seen with Xcode 27.3).
+    func shot(_ name: String, dark: Bool? = nil) throws {
         guard let folder = Self.shots else {
             return
         }
-        try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+        let picture = XCUIScreen.main.screenshot()
+        try picture.pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+        if let dark {
+            let light = try XCTUnwrap(picture.image.brightnessOfTheLeftEdge, "the picture \(name) cannot be read")
+            XCTAssertEqual(light < 0.5, dark, "\(name): the simulator draws the other appearance; restart it (brightness \(light))")
+        }
+    }
+}
+
+private extension UIImage {
+    /// The mean brightness (0 black, 1 white) of a strip at the left edge, half way down: the page's background.
+    var brightnessOfTheLeftEdge: Double? {
+        guard let cgImage, let strip = cgImage.cropping(to: CGRect(x: 4, y: cgImage.height / 3, width: 8, height: cgImage.height / 3)) else {
+            return nil
+        }
+        var pixel = [UInt8](repeating: 0, count: 1)
+        let drawn = pixel.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else {
+                return false
+            }
+            context.interpolationQuality = .medium
+            context.draw(strip, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return true
+        }
+        return drawn ? Double(pixel[0]) / 255 : nil
     }
 }
 
@@ -289,6 +321,12 @@ enum Host {
         var payload: [String: Any] = ["aps": ["alert": ["title": "Smoke Detector", "body": "A test"]]]
         payload["type"] = type
         _ = try ask("push", String(decoding: JSONSerialization.data(withJSONObject: payload), as: UTF8.self))
+    }
+
+    /// Light or dark, for the whole simulator.
+    static func appearance(dark: Bool) throws {
+        _ = try ask(dark ? "dark" : "light", "")
+        sleep(2)
     }
 
     /// The app's data container.

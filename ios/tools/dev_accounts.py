@@ -1,4 +1,4 @@
-"""Makes test accounts on the local development server for the UI tests (ios/README.md "UI tests").
+"""Makes test accounts on the local development server for the UI tests (ios/README.md "The UI tests").
 
     python3 -I ios/tools/dev_accounts.py onboarded:alice,onboarded:bob,new:carol > accounts.json
 
@@ -24,7 +24,7 @@ CONTAINER = 'smoke-detector-api'
 INSIDE = 'http://127.0.0.1:8080/api/v1'
 API = 'http://localhost:8080/api/v1'
 MAILS = 'http://localhost:8025/api/v1'
-# A made-up value for throwaway accounts of a local database.
+# New for every run; the tests read it from the output.
 PASSWORD = uuid.uuid4().hex
 CONSENT = {'accepted': True, 'version': 'draft-2'}
 PLAN = {'startingBaseline': 12, 'goalMode': 'reduce', 'target': 6, 'taperSpeed': 'normal', 'defaultProduct': 'cigarette'}
@@ -70,7 +70,7 @@ def main():
     accounts = {}
     wanted = [item.split(':') for item in sys.argv[1].split(',')]
     for kind, name in wanted:
-        accounts[name] = {'email': f'{name}.{run}@example.org', 'password': PASSWORD, 'displayName': name.capitalize()}
+        accounts[name] = {'email': f'ios-{name}.{run}@example.org', 'password': PASSWORD, 'displayName': name.capitalize()}
         register(accounts[name], 'de' if name.startswith('de') else 'en')
     subprocess.run(['docker', 'exec', CONTAINER, 'php', 'bin/console', 'mail:send'], check=True, capture_output=True)
     for kind, name in wanted:

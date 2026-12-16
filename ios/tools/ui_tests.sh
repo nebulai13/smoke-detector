@@ -16,9 +16,9 @@ work=${SD_WORK:-$(mktemp -d)}
 mkdir -p "$work"
 
 onboarded="restarts reinstall leaver logger overlimit checker reader frienda friendb askera askerb duela duelb leaguer \
-feeder linka linkb outlinka outlinkb lostlogs tapper profiler planner private notifier exporter pusher progressor deutsch english \
-audita auditb shota shotb deshota deshotb"
-new="wrongpw newcomer auditnew shotanew deshotanew"
+feeder linka linkb outlinka outlinkb lostlogs tapper profiler zoner planner private notifier exporter pusher progressor deutsch deplural english \
+audita auditb shota shotb biga bigb deshota deshotb"
+new="wrongpw newcomer auditnew shotanew deshotanew biganew"
 list=$(for name in $onboarded; do printf 'onboarded:%s,' "$name"; done; for name in $new; do printf 'new:%s,' "$name"; done)
 python3 -I "$here/dev_accounts.py" "${list%,}" > "$work/accounts.json"
 
@@ -26,15 +26,17 @@ python3 -I "$here/dev_accounts.py" "${list%,}" > "$work/accounts.json"
 mails=$!
 
 # What only the Mac can do for a test (`Host` in Support.swift asks by a file, the answer is a file): a notification
-# as Apple's service would deliver it, and where the app keeps its files. These two, nothing else.
+# as Apple's service would deliver it, light or dark, and where the app keeps its files. These, nothing else.
 host="$work/host"
 rm -rf "$host" && mkdir -p "$host"
 app=org.example.smokedetector
 (while :; do
-    for ask in "$host"/*.push "$host"/*.container; do
+    for ask in "$host"/*.push "$host"/*.container "$host"/*.light "$host"/*.dark; do
         [ -f "$ask" ] || continue
         case $ask in
             *.push) answer=$(xcrun simctl push "$device" $app "$ask" 2>&1 || true) ;;
+            *.light) answer=$(xcrun simctl ui "$device" appearance light 2>&1 || true) ;;
+            *.dark) answer=$(xcrun simctl ui "$device" appearance dark 2>&1 || true) ;;
             *.container) answer=$(xcrun simctl get_app_container "$device" $app data 2>&1 || true) ;;
         esac
         rm -f "$ask"
