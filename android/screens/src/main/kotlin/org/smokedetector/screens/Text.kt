@@ -653,6 +653,7 @@ public enum class StringKey(public val resName: String, public val web: String?,
     SettingsPlanSaved("settings_plan_saved", null),
     SettingsPlanUnchanged("settings_plan_unchanged", null),
     PickerClose("picker_close", null),
+    PickerFilter("picker_filter", null),
 }
 
 /**

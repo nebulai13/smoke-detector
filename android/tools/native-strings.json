@@ -115,5 +115,9 @@
   "picker_close": {
     "en": "Close",
     "de": "Schließen"
+  },
+  "picker_filter": {
+    "en": "Search",
+    "de": "Suchen"
   }
 }

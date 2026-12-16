@@ -388,7 +388,7 @@ internal fun PickerField(
                         OutlinedTextField(
                             value = filter,
                             onValueChange = { filter = it },
-                            label = { Text(label) },
+                            label = { Text(stringResource(R.string.picker_filter)) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done, autoCorrectEnabled = false),
                             modifier = Modifier.fillMaxWidth(),

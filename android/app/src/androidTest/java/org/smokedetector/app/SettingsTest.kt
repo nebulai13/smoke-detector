@@ -56,7 +56,7 @@ class SettingsTest : AppTest() {
         openSettings()
         val row = hasText(str(R.string.settings_profile_timeZone)) and hasClickAction()
         tap(row)
-        see(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("lisb")
+        see(hasText(str(R.string.picker_filter)) and hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("lisb")
         see(hasText("Europe/Lisbon") and isSelectable())
         assertFalse(shows(hasText("Europe/Berlin")))
         tap(str(R.string.picker_close))
