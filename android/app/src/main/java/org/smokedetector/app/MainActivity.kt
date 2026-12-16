@@ -52,8 +52,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // The app shows health data (how much somebody smokes): no screenshot, no screen recording or casting, and a
-        // blank picture in the list of recent apps.
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        // blank picture in the list of recent apps. Only a debug build made for taking pictures leaves it out
+        // (-Psmokedetector.allowScreenshots=true, see app/build.gradle.kts; the constant false in a release build).
+        if (!BuildConfig.ALLOW_SCREENSHOTS) {
+            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        }
         val app = application as SmokeDetectorApp
         val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             app.pushPermission.answered(granted)

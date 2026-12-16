@@ -21,6 +21,13 @@ plugins {
 val debugApi = (findProperty("smokedetector.apiBaseUrl") as String?) ?: "http://10.0.2.2:8080/api/v1"
 val releaseApi = findProperty("smokedetector.releaseApiBaseUrl") as String?
 
+/**
+ * Pictures of the app's screens, for working on it: a **debug** build made with `-Psmokedetector.allowScreenshots=true`
+ * leaves `FLAG_SECURE` off. Off unless asked for, and a release build never reads it: there the value is the constant
+ * `false`.
+ */
+val allowScreenshots = (findProperty("smokedetector.allowScreenshots") as String?) == "true"
+
 android {
     namespace = "org.smokedetector.app"
     compileSdk {
@@ -39,11 +46,16 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Every test in a process of its own, with the app's data cleared before it: a signed-in account, a logbook or
+        // a question left by one test is never the next one's.
+        testInstrumentationRunnerArguments["clearPackageData"] = "true"
     }
 
     buildTypes {
         debug {
             buildConfigField("String", "API_BASE_URL", "\"$debugApi\"")
+            buildConfigField("boolean", "ALLOW_SCREENSHOTS", "$allowScreenshots")
         }
         release {
             // R8 shrinks and obfuscates the release; the keep rules are in proguard-rules.pro (the libraries bring
@@ -52,6 +64,7 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             buildConfigField("String", "API_BASE_URL", "\"${releaseApi ?: ""}\"")
+            buildConfigField("boolean", "ALLOW_SCREENSHOTS", "false")
         }
     }
 
@@ -63,6 +76,11 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    testOptions {
+        execution = "ANDROIDX_TEST_ORCHESTRATOR"
+        animationsDisabled = true
     }
 
     bundle {
@@ -95,6 +113,16 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.work.runtime.ktx)
+
+    // The tests on a device or an emulator, against the local server (README "The tests on a device").
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4.accessibility)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.uiautomator)
+    androidTestUtil(libs.androidx.test.orchestrator)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
 
 // A release build without a server to talk to is refused when it is put together, not when it first runs.
