@@ -31,7 +31,7 @@ Work through the phases in order and do not stop between them to ask. The owner 
   `api.example.org`). Debug builds talk to `http://localhost:8080/api/v1` only. You need no secret for this
   work: no `.env`, no `server.info`. If you find one, do not read or print it.
 - **The repository is public.** Nothing personal goes into a commit, an issue or a pull request: no name, no
-  e-mail address, no host name, no path of the owner's machine. Test accounts are made up, at `example.org`.
+  e-mail address, no host name, no path of the owner's machine. Test accounts are made up, `ios-…@example.org`.
 - **Local only, never committed** (git ignores them): `reports/`, `instructions/`, `CLAUDE.md`, `.env`.
 - **Hot zones** (auth, consent, export, account deletion, what friends see, scoring rules, migrations): do not
   change the backend or the API contract. If the app's side of a hot zone is wrong (for example the Keychain
@@ -139,6 +139,27 @@ do not write rows into the database by hand to get them.
 `docker compose -f docker-compose.yml -f docker-compose.dev.yml down` stops everything; add `-v` to throw the
 local database away and start clean (`make migrate` again).
 
+### Sharing the Mac with the Android agent
+
+The Android work (`android/MAC-AGENT.md` on the branch `dev/android`) may run on this Mac at the same time, in its own working copy (a second clone,
+or `git worktree add`). Both use **one** local server and one database. Checked on the Linux machine on
+16 December 2026: a second `make serve` cannot start while one runs (the container's name `smoke-detector-api`
+and the ports 8080 and 8025 are taken) and does no harm to the first; started from two folders, Docker would
+otherwise make two separate databases, which is not wanted.
+
+- **Before `make serve`, ask whether a server already answers:** `curl -s http://localhost:8080/api/v1/health`.
+  If it does, use it: skip `make setup`, `make migrate` and `make serve`, and **never stop it** or remove its
+  database. If nothing answers, start it yourself and say in the report that this agent owns the server.
+- **With a server you did not start,** run the server's commands inside its container, from any folder:
+  `docker exec smoke-detector-api php bin/console mail:send` (instead of `make mail`) and
+  `docker exec smoke-detector-api php bin/console cron:run`.
+- **Test accounts carry your prefix:** `ios-…@example.org`. Never log in to, change or delete an account
+  of the other prefix, and expect its mails in the mail catcher next to yours.
+- **Tests that need the server stopped come last,** and only if you started the server yourself or the owner
+  says the other agent is finished. Otherwise list them as not done. (Flight mode on your own emulator or
+  simulator is no problem: it stops nothing for the other agent.)
+- **One heavy job at a time** unless the Mac has memory to spare: do not build while the other agent builds.
+
 ## Phase 4: test the app for real
 
 Three tools, in this order of preference:
@@ -164,7 +185,8 @@ Three tools, in this order of preference:
    - `simctl io booted screenshot` for every screen in light and dark, English and German, saved under
      `reports/ios-shots/` (local only). Look at each picture yourself and fix what is visibly wrong: clipped
      text, overlaps, missing translations, unreadable contrast.
-3. **No connection:** the simulator has no flight mode. Stop `make serve` to test the offline start, the
+3. **No connection** (last, and only under the rule of "Sharing the Mac"): the simulator has no flight mode.
+   Stop `make serve` to test the offline start, the
    waiting logs, "Log out anyway?" and the time limit of turning notifications on, and say in the report that
    this was a server that does not answer, not a phone without a network.
 
