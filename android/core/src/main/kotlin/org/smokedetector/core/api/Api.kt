@@ -246,7 +246,8 @@ private class HttpApi(
             return first >= 0 && last > first && bytes[first] == '{'.code.toByte() && bytes[last] == '}'.code.toByte()
         }
 
-        val PATH_PARAMETER = Regex("\\{([^}/]+)}")
+        // Both braces escaped: Android's regex engine (ICU) refuses a bare closing one, the JDK's does not.
+        val PATH_PARAMETER = Regex("\\{([^}/]+)\\}")
 
         /** Percent-encodes everything but the unreserved characters of RFC 3986, so a value stays one segment. */
         fun encodePathSegment(value: String): String = buildString {
