@@ -357,7 +357,8 @@ class RoomLogbooks(private val context: Context, private val apiFor: (String) ->
      *    deleted, and the failure goes up to the caller; the account stays marked as erased.
      * 3. Its files are deleted with `Context.deleteDatabase(logbookStoreName(userId))`, which removes the database
      *    file and, next to it, its `-journal`, `-shm` and `-wal` files (and SQLite's `-mj*` master journals). Only
-     *    this account's name is passed: another account's database is never touched.
+     *    this account's name is passed: another account's database is never touched. Room also keeps an empty lock file
+     *    of that name in the cache folder, which nobody deletes: its name holds the account's id, so it goes too.
      *
      * Throws what the close threw (see 2.), or [IOException] when the file is still there afterwards (the deletion of the account goes on all the same,
      * see [org.smokedetector.screens.DeleteAccountModel]). Not for a logout: there the store stays cached and is cleared
@@ -375,7 +376,9 @@ class RoomLogbooks(private val context: Context, private val apiFor: (String) ->
                 val app = context.applicationContext
                 app.deleteDatabase(name)
                 val file = app.getDatabasePath(name)
-                SIDE_FILES.none { File(file.path + it).exists() } && !file.exists()
+                val locks = app.cacheDir.walkTopDown().filter { it.name == "$name.lck" }.toList()
+                locks.forEach { it.delete() }
+                SIDE_FILES.none { File(file.path + it).exists() } && !file.exists() && locks.none { it.exists() }
             }
             if (!gone) throw IOException("The logbook's files could not all be deleted.")
         }

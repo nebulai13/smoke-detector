@@ -79,6 +79,7 @@ class AccountTest : AppTest() {
         assertFalse("no token", File(app.noBackupFilesDir, "refresh-token").exists())
         val notes = File(app.dataDir, "shared_prefs").listFiles().orEmpty().filter { id in it.readText() }
         assertEquals("no note names the account", emptyList<File>(), notes)
+        assertEquals("no file is named after the account", emptyList<File>(), app.dataDir.walkTopDown().filter { id in it.name }.toList())
         try {
             LocalServer.logIn(new.email)
             fail("the account still exists on the server")
