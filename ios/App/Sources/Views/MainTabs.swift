@@ -1,6 +1,3 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built. The
-// first build on a Mac is its first check.
-//
 // The main menu of the signed-in app (`Route.mainMenu`): a tab bar of Today, Friends, Duels, Leagues and More. The
 // selected tab is `AppModel.route.menuEntry` (the pages behind "More" mark "More"); choosing a tab is
 // `AppModel.show(_:)` (with its guards). Only the selected tab's screen is built, so every visit of a tab makes a new

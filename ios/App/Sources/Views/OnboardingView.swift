@@ -1,5 +1,4 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built, and
-// its accessibility code (focus) has never run. The first build on a Mac is its first check.
+// UNVERIFIED on a device: its accessibility code (focus) has never been run.
 //
 // The onboarding (`OnboardingModel`): the plan, once, and the health disclaimer (LEG-04). The number pad has no
 // return key: "Done" above it ends the editing. "Log out" is disabled while the plan is being saved. After a check

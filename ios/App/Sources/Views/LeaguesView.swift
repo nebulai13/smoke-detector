@@ -1,5 +1,4 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built, and
-// its accessibility code (selected states, announcements) has never run. The first build on a Mac is its first check.
+// UNVERIFIED on a device: its accessibility code (selected states, announcements) has never been run.
 //
 // The leagues screen (`LeaguesModel`, `Route.leagues`): the five toggles, the dates of what is shown (one place,
 // announced when it changes), the note, the award, the standings (of a friend in a running league only ahead, level

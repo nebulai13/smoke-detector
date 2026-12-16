@@ -1,6 +1,4 @@
-// NOT COMPILED: this file was written on Linux, where there is no UIKit, no Security framework and no Xcode. It has
-// never been built and never run. The first build on a Mac (`cd ios/App && xcodegen generate`, then build in Xcode) is
-// its first check; the early launch (before the first unlock) must be checked on a device (README checklist).
+// UNVERIFIED on a device: the early launch (before the first unlock) has never been run (README checklist).
 //
 // The Keychain outlives the app, `UserDefaults` does not (README "What cannot be verified on Linux"). A refresh token
 // left from an earlier install has lost its note "a logout is owed", so on the first launch after an install (the

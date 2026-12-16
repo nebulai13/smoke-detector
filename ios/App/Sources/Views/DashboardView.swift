@@ -1,5 +1,4 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI, no UIKit and no Xcode. It has never been
-// built, and its accessibility code (focus, announcements) has never run. The first build on a Mac is its first check.
+// UNVERIFIED on a device: its accessibility code (focus, announcements) has never been run.
 //
 // The dashboard (`DashboardModel`, `Route.home`): the count, the big log button with the product choice, undo, what
 // waits, refused logs, the check-in and its celebration, earlier open days, nudges, the progress, and the logout

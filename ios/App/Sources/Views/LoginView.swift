@@ -1,5 +1,4 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built, and
-// its accessibility code (focus, announcements) has never run. The first build on a Mac is its first check.
+// UNVERIFIED on a device: its accessibility code (focus, announcements) has never been run.
 //
 // The login (`LoginModel`): binds the fields, calls the actions, shows the state. Nothing is decided here. The view's
 // part of NFR-09: after a check that failed the focus goes to the first field with a problem; after a refusal

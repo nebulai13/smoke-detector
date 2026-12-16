@@ -1,6 +1,3 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built.
-// The first build on a Mac (`cd ios/App && xcodegen generate`, then build in Xcode) is its first check.
-//
 // Turns the screen models' words (`TextKey`, `Phrase`) into text, in the language the app speaks
 // (`AppModel.language`), not only the device's: words without placeholders from the `.lproj` of that language, which
 // Xcode compiles from `Resources/Localizable.xcstrings`; words with placeholders (plurals among them) through

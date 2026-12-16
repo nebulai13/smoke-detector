@@ -1,5 +1,4 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built, and
-// its accessibility code (labels, focus, announcements) has never run. The first build on a Mac is its first check.
+// UNVERIFIED on a device: its accessibility code (labels, focus, announcements) has never been run.
 //
 // The duels screen (`DuelsModel`, `Route.duels`): challenges to the user and of the user, the running duels (of the
 // friend only the counted days: the model holds nothing more), the finished ones, a new challenge, and the days of a

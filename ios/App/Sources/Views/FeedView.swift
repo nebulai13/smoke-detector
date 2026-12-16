@@ -1,5 +1,4 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built, and
-// its accessibility code has never run. The first build on a Mac is its first check.
+// UNVERIFIED on a device: its accessibility code has never been run.
 //
 // The feed (`FeedModel`, `Route.feed`, a page behind "More"): one sentence per entry, the three reactions of a friend's
 // entry as toggle buttons, who reacted to an own entry. Thin. VoiceOver: the group of an entry's buttons is named with

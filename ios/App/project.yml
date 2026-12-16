@@ -1,5 +1,5 @@
-# XcodeGen spec of the iOS app (HLD §6.5). NOT USED on the build machine of step 9 so far (Linux: no Xcode): never
-# generated, never built. The first `xcodegen generate` on a Mac is its first check.
+# XcodeGen spec of the iOS app (HLD §6.5). Generated with XcodeGen 2.49.1 and built on a Mac (Xcode 27.3, Debug,
+# iOS simulator).
 # On a Mac: `brew install xcodegen`, then `cd ios/App && xcodegen generate` and open SmokeDetector.xcodeproj.
 # The generated .xcodeproj is not committed (see ios/.gitignore).
 name: SmokeDetector
@@ -39,6 +39,9 @@ targets:
         APIBaseURL: $(SMOKE_DETECTOR_API_BASE_URL)
         # The app uses only the system's TLS (URLSession) and Keychain: no encryption of its own (export compliance).
         ITSAppUsesNonExemptEncryption: false
+        # A SwiftUI app: one window scene, no multiple scenes.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
     # Push needs the "Push Notifications" capability, the entitlement `aps-environment` (development / production).
     # Only an account of the PAID Apple Developer Program can sign it (the owner's issue): until then it is left out,
     # and the app builds and runs without push (the settings' part "Notifications on this device" then cannot get a
@@ -69,10 +72,9 @@ targets:
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES
         SWIFT_EMIT_LOC_STRINGS: YES
         SWIFT_STRICT_CONCURRENCY: complete
-        # A SwiftUI app: the scene manifest is generated, one window scene; portrait on the phone (the layout is not
-        # made for landscape yet).
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        INFOPLIST_KEY_UIApplicationSupportsMultipleScenes: NO
+        # A SwiftUI app: portrait on the phone (the layout is not made for landscape yet). The scene manifest (one
+        # window scene, no multiple scenes) is written in `info.properties` above: with INFOPLIST_KEY_ the generated
+        # manifest came out with UIApplicationSupportsMultipleScenes = true.
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
       configs:
@@ -84,5 +86,5 @@ targets:
         # command line or in an untracked .xcconfig. Without it the app stops at its first start and says why.
         Release:
           SMOKE_DETECTOR_API_BASE_URL: ""
-# Known regions: XcodeGen derives them from the .lproj folders it finds, and a string catalog has none. UNVERIFIED
-# whether German is then a known region of the generated project: the README checklist says how to check and add it.
+# Known regions: XcodeGen derives them from the .lproj folders it finds, and a string catalog has none. Verified:
+# xcodegen 2.49.1 puts de and en into knownRegions of the generated project.

@@ -1,5 +1,4 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built, and
-// its accessibility code has never run. The first build on a Mac is its first check.
+// UNVERIFIED on a device: its accessibility code has never been run.
 //
 // Badges and health milestones (`ProgressModel`, `Route.progress`, a page behind "More"). Named `ProgressScreenView`, not
 // `ProgressView` (SwiftUI's). Thin. The disclaimer and the lead stand BEFORE the milestones (LEG-04), the sources at

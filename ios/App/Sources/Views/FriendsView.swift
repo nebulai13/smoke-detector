@@ -1,5 +1,4 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built, and
-// its accessibility code (labels, focus, announcements) has never run. The first build on a Mac is its first check.
+// UNVERIFIED on a device: its accessibility code (labels, focus, announcements) has never been run.
 //
 // The friends screen (`FriendsModel`, `Route.friends`): requests to the user, the friends with their cards, the own
 // requests, the own invite (shared with the share sheet), adding by code, blocks, nudging, and the questions as

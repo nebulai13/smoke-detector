@@ -1,7 +1,6 @@
-// NOT COMPILED: this file was written on Linux, where there is no UIKit, no UserNotifications and no Xcode. It has
-// never been built and never run. Push also needs the "Push Notifications" capability (the `aps-environment`
+// Push through APNs has never been run. It also needs the "Push Notifications" capability (the `aps-environment`
 // entitlement), which only an account of the paid Apple Developer Program can sign (the owner's issue; see
-// `project.yml`). The first build on a Mac is its first check.
+// `project.yml`).
 //
 // Push on the device behind the protocols of the package (`PushPermission`, `PushRegistration`; HLD §4.15, §6.5):
 // - The permission is `UNUserNotificationCenter`'s, asked only by `ask()` (the button in the settings).

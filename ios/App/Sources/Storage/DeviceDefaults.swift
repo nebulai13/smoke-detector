@@ -1,12 +1,10 @@
-// NOT COMPILED IN THE APP on the build machine of step 9 (Linux: no Xcode). Foundation only: an earlier version was
-// compiled on Linux in a throwaway package against the core; it has never run on a device. The first Mac build is its
-// first check.
+// Foundation only. It has not been run on a device.
 //
 // The small notes of the device, in `UserDefaults` (HLD §6.5): the note "a logout is owed" (`DeviceFlags`, the core's),
 // the account last signed in here (`LastAccountStore`), the product an account logged last (`LastProductStore`) and
-// what the app keeps per account (`AccountDeviceData`). None
-// holds a token, a password or anything personal but the account's id. `UserDefaults.standard` is looked up at every
-// call (it is safe from any thread), so these types hold nothing and are plainly `Sendable`.
+// what the app keeps per account (`AccountDeviceData`). None holds a token, a password or anything personal but the
+// account's id. `UserDefaults.standard` is looked up at every call (it is safe from any thread), so these types hold
+// nothing and are plainly `Sendable`.
 
 import Foundation
 import SmokeDetectorCore

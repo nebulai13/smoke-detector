@@ -1,5 +1,4 @@
-// NOT COMPILED: this file was written on Linux; the app target has never been built. Foundation and `os` only. The
-// first build on a Mac (`cd ios/App && xcodegen generate`, then build in Xcode) is its first check.
+// Foundation and `os` only.
 //
 // Where the app keeps the logbooks (`FileLogbookStore` of the package, one file per user), and what it says when a
 // logbook file could not be read.

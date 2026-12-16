@@ -1,5 +1,4 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built, and
-// its accessibility code (focus, announcements) has never run. The first build on a Mac is its first check.
+// UNVERIFIED on a device: its accessibility code (focus, announcements) has never been run.
 //
 // The registration (`RegisterModel`): the consent versions are asked for when it appears; the form, the three
 // consents (none on at first), and "Look into your inbox" afterwards.

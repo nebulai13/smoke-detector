@@ -1,5 +1,4 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built, and
-// its accessibility code (focus, announcements) has never run. The first build on a Mac is its first check.
+// UNVERIFIED on a device: its accessibility code (focus, announcements) has never been run.
 //
 // Asking for a password reset (`ForgotPasswordModel`). The link of the mail opens the web page. NFR-09: after "Send
 // the link" VoiceOver goes to the notice that heads the screen now; after "Ask again" the focus is on the address.

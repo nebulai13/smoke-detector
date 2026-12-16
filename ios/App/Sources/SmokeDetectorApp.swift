@@ -1,7 +1,3 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI, no Network framework and no Xcode. It has
-// never been built. The first build on a Mac (`cd ios/App && xcodegen generate`, then build in Xcode) is its first
-// check.
-//
 // The app: puts the parts together (HLD §6.5) and shows `RootView`.
 // - The services of the core: `URLSessionTransport`, the Keychain `TokenStore`, `UserDefaults` flags, a file logbook
 //   per user.
@@ -35,7 +31,7 @@ struct SmokeDetectorApp: App {
     /// The API of the server this build talks to. No server is named in the code: the address comes from the build
     /// setting `SMOKE_DETECTOR_API_BASE_URL` (`project.yml` puts it into the Info.plist as `APIBaseURL`). A debug
     /// build talks to a server on the development machine; a release build has no default, so that a test run can
-    /// never write into real accounts and a release without a server is noticed at its first start. NOT COMPILED.
+    /// never write into real accounts and a release without a server is noticed at its first start.
     private static let baseURL: URL = {
         guard let text = Bundle.main.object(forInfoDictionaryKey: "APIBaseURL") as? String,
               !text.isEmpty, let url = URL(string: text) else {

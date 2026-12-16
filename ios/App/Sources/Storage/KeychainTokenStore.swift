@@ -1,6 +1,3 @@
-// NOT COMPILED: this file was written on Linux, where there is no Security framework and no Xcode. It has never been
-// built. The first build on a Mac (`cd ios/App && xcodegen generate`, then build in Xcode) is its first check.
-//
 // The refresh token in the Keychain (HLD §6 "Token storage", §6.5; NFR-06): one generic-password item of the app,
 // readable after the first unlock (so a background refresh can use it) and on this device only (never in a backup,
 // never on another device). Holds the refresh token and nothing else; the access token is never stored.

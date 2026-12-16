@@ -1,10 +1,7 @@
-// NOT COMPILED: this file was written on Linux, where there is no SwiftUI and no Xcode. It has never been built.
-// (The screens of the main menu, `.home` among them, are in the tab bar of `MainTabs`.)
-// The first build on a Mac (`cd ios/App && xcodegen generate`, then build in Xcode) is its first check.
-//
 // The root of the app: shows the screen of `AppModel.route` (HLD §6.2 "Routes and guards", in the app's terms) in the
 // language of `AppModel.language`. Each screen view makes its own screen model when it appears, so a new visit of a
-// screen starts fresh (the offline start must not remember a product chosen before).
+// screen starts fresh (the offline start must not remember a product chosen before). The screens of the main menu, `.home` among
+// them, are in the tab bar of `MainTabs`.
 
 import SmokeDetectorCore
 import SmokeDetectorScreens
