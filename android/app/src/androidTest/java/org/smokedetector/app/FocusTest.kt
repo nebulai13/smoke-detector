@@ -35,7 +35,12 @@ class FocusTest : AppTest() {
     private fun fieldHasFocus(label: String) = see(hasText(label) and hasSetTextAction() and isFocused())
 
     /** Buttons take the focus only outside the touch mode (or with TalkBack): as with a keyboard. */
-    private fun withKeyboard() = InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+    /** Out of touch mode, as a person with a keyboard is: by a key. `setInTouchMode` alone reaches an open window only since Android 13. */
+    private fun withKeyboard() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        device.pressKeyCode(android.view.KeyEvent.KEYCODE_TAB)
+        compose.waitForIdle()
+    }
 
     @After
     fun touchAgain() = InstrumentationRegistry.getInstrumentation().setInTouchMode(true)

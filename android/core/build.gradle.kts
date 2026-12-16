@@ -10,6 +10,16 @@ kotlin {
     jvmToolchain(17)
 }
 
+// Android 8 (minSdk 26) has Java 8's classes and methods, not those of the JDK that builds this: the compiler refuses the
+// newer ones (an invite link crashed the app below Android 13 over a `URLDecoder.decode` of Java 10). The tests may use all.
+tasks.compileJava { options.release = 8 } // no Java here; Gradle wants both the same
+tasks.compileKotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8
+        freeCompilerArgs.add("-Xjdk-release=1.8")
+    }
+}
+
 dependencies {
     api(libs.kotlinx.coroutines.core)
     api(libs.kotlinx.serialization.json)

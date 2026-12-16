@@ -221,7 +221,7 @@ internal fun codeOfLink(link: String): String? {
 
 /** `%`-escapes decoded as UTF-8 (a `+` stays a `+`); `null` when they are broken. */
 private fun decodedOrNull(text: String): String? = try {
-    URLDecoder.decode(text.replace("+", "%2B"), Charsets.UTF_8)
+    URLDecoder.decode(text.replace("+", "%2B"), "UTF-8")
 } catch (_: IllegalArgumentException) {
     null
 }

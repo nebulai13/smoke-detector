@@ -1,7 +1,9 @@
 package org.smokedetector.app
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.os.SystemClock
 import androidx.annotation.StringRes
@@ -28,6 +30,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.smokedetector.app.LocalServer.Person
+import java.util.Locale
 
 /**
  * A test of the whole app: the real activity and application against the local server. The app starts signed out (its
@@ -71,7 +74,10 @@ abstract class AppTest {
         flightMode(on = false)
     }
 
-    protected fun str(@StringRes id: Int, vararg args: Any): String = app.getString(id, *args)
+    protected fun str(@StringRes id: Int, vararg args: Any): String = (accountWords ?: app).getString(id, *args)
+
+    /** The words of an account that speaks another language than the device: from the login on. */
+    private var accountWords: Context? = null
 
     // --- what is on the screen ---
 
@@ -127,12 +133,15 @@ abstract class AppTest {
         compose.runOnUiThread { shown.onBackPressedDispatcher.onBackPressed() }
     }
 
-    /** Logs in on the login screen and waits for the dashboard. */
-    protected fun logIn(person: Person) {
+    /** Logs in on the login screen and waits for the dashboard, which is in [language] (`null`: the device's). */
+    protected fun logIn(person: Person, language: String? = null) {
         seeScreen(R.string.login_title)
         type(str(R.string.common_email), person.email)
         type(str(R.string.common_password), LocalServer.PASSWORD)
         tap(str(R.string.login_submit))
+        accountWords = language?.let {
+            app.createConfigurationContext(Configuration(app.resources.configuration).apply { setLocale(Locale.forLanguageTag(it)) })
+        }
         seeScreen(R.string.dashboard_title)
         see(str(R.string.dashboard_countTitle))
     }

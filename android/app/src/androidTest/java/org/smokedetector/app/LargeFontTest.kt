@@ -1,5 +1,6 @@
 package org.smokedetector.app
 
+import android.os.Build
 import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.ui.semantics.SemanticsActions
@@ -23,10 +24,13 @@ class LargeFontTest : AppTest() {
     @Before
     fun largeAndGerman() {
         device.executeShellCommand("settings put system font_scale 2.0")
-        device.executeShellCommand("cmd locale set-app-locales ${app.packageName} --locales de")
-        waitFor("the app is in German at 200 %") {
+        // A language for one app: since Android 13. Before it, the screens before the login are in the device's language
+        // here, and the others in the account's, which is German in any case.
+        val german = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        if (german) device.executeShellCommand("cmd locale set-app-locales ${app.packageName} --locales de")
+        waitFor("the app is at 200 %, and in German where it can be") {
             SystemClock.sleep(300)
-            activity()?.resources?.configuration?.let { it.fontScale == 2f && it.locales[0].language == "de" } == true
+            activity()?.resources?.configuration?.let { it.fontScale == 2f && (!german || it.locales[0].language == "de") } == true
         }
     }
 
@@ -40,11 +44,12 @@ class LargeFontTest : AppTest() {
         val ann = LocalServer.signedIn(ANN)
         LocalServer.friends(ann, LocalServer.signedIn(BEN))
         ann.speak("de")
-        check(R.string.login_title)
+        val before = activity()!!.resources.configuration.locales[0].language
+        check(R.string.login_title, before)
         tap(str(R.string.login_register))
-        check(R.string.register_title)
+        check(R.string.register_title, before)
         back()
-        logIn(ANN)
+        logIn(ANN, "de")
         tap(str(R.string.dashboard_other))
         check(R.string.dashboard_title)
         back()
@@ -71,8 +76,8 @@ class LargeFontTest : AppTest() {
         check(R.string.settings_title)
     }
 
-    /** Every text of the screen, also what is scrolled out of sight: none cut, all hyphenated as German. */
-    private fun check(@StringRes title: Int) {
+    /** Every text of the screen, also what is scrolled out of sight: none cut, all hyphenated in the language of the screen. */
+    private fun check(@StringRes title: Int, language: String = "de") {
         seeScreen(title)
         compose.waitForIdle()
         val texts = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
@@ -83,8 +88,8 @@ class LargeFontTest : AppTest() {
         assertEquals("$screen: a code with a hyphen", emptyList<String>(),
             words.filter { it.layoutInput.text.text.matches(CODE) && it.layoutInput.style.hyphens == Hyphens.Auto }.map { it.layoutInput.text.text })
         assertEquals(
-            "$screen: not hyphenated as German", emptyList<String>(),
-            words.filterNot { it.layoutInput.text.text.matches(CODE) }.filter { it.layoutInput.style.hyphens != Hyphens.Auto || it.layoutInput.style.localeList?.firstOrNull()?.language != "de" }
+            "$screen: not hyphenated as $language", emptyList<String>(),
+            words.filterNot { it.layoutInput.text.text.matches(CODE) }.filter { it.layoutInput.style.hyphens != Hyphens.Auto || it.layoutInput.style.localeList?.firstOrNull()?.language != language }
                 .map { it.layoutInput.text.text },
         )
     }
