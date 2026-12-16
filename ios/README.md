@@ -1,8 +1,10 @@
 # iOS client
 
-Step 9 of the build plan. **Everything in the package is built, and all 705 of its tests pass on Linux** (Docker,
-`swift:6.1-noble`, three full runs in a row with the same result, no warnings). The tests were not changed to get
-there.
+Step 9 of the build plan. **The app is built, and it was run on a Mac in the simulator** (16 December 2026, Xcode 27.3,
+iOS 27.3) against the local development API. The package's 738 tests pass on macOS, in the iOS simulator and on Linux
+(Docker, `swift:6.1-noble`); the app's 35 UI tests pass in the simulator, and two more
+take the pictures of every screen. "What only a device can show" at the end lists
+what is still open.
 
 - **The core** (session, API, logbook, auto-sync, the logbook's file store; ported from the web core, HLD §6.1,
   §6.5), including what three audits of the built code found.
@@ -10,13 +12,9 @@ there.
   offline start, logout), slice 2 (the dashboard), slice 3 (friends, duels, leagues, the main menu, the invite link)
   and slice 4 (the feed, the progress, the settings with push on the device, the data export and deleting the account,
   "More"): the screen models, with what the audits found, the final one included (G1 to G9, "The final audit" below).
-- **The SwiftUI side** (`App/Sources`) is written and **has never been compiled** (no Xcode on Linux).
-
-**What was never run** (it cannot be on Linux): every line under `ios/App` (the views, the tab bar, the Keychain, the
-`UserDefaults` stores, the install marker, push with `UNUserNotificationCenter` and APNs, the app delegate, the share
-sheet, the connection watch), and with it **all accessibility code of the views** (VoiceOver focus, announcements,
-labels, selected states): it is written, it was never heard. Also never run: the package on an Apple platform. The
-checklist at the end ("A Mac's first build: the checklist") is the order in which to find out.
+- **The app** (`App/Sources`): the SwiftUI views and everything that needs Apple's frameworks, the background send of
+  waiting logs and the haptics included. Sounds are left out: no sound file exists yet (OQ-1). The icon and the launch
+  screen are placeholders.
 
 ## The server address (`SMOKE_DETECTOR_API_BASE_URL`)
 
@@ -68,7 +66,7 @@ ios/
       Support/                  copies of the core's fakes; Phone (a phone with its server, Keychain, flags and logbooks);
                                 Catalog (reads the catalog and the web's words; SHA-256)
       *Tests.swift              see "The screens: the tests"
-  App/                          the app (SwiftUI); NOT COMPILED so far (each file says so at its top)
+  App/                          the app (SwiftUI)
     project.yml                 XcodeGen spec: no hand-written .xcodeproj is committed
     Sources/SmokeDetectorApp.swift   puts the parts together; install marker; NWPathMonitor → `.connectionRestored`
     Sources/Storage/            KeychainTokenStore; DeviceDefaults (the UserDefaults notes: DeviceFlags, LastAccountStore,
@@ -82,14 +80,17 @@ ios/
                                 plurals through LocalizedStringResource, numbers grouped in the app's language)
     Resources/Localizable.xcstrings  the string catalog: English and German for every TextKey (generated)
     Resources/PrivacyInfo.xcprivacy  the privacy manifest
+    Resources/Assets.xcassets   the text colours, light and dark (the web's checked tokens, NFR-09)
+    UITests/                    the UI tests (see "The UI tests")
   tools/make_catalog.py         writes the catalog from TextKey and the web's words (see "The catalog")
+  tools/ui_tests.sh             runs the UI tests; tools/dev_accounts.py makes their accounts (see "The UI tests")
 ```
 
 The app target holds everything that needs Apple frameworks: the SwiftUI views (thin: they bind to the screen
 models), the Keychain `TokenStore`, `DeviceFlags`, `LastAccountStore`, `LastProductStore` and `AccountDeviceData` on
 `UserDefaults`, the badges shown, the push owner and the device id on `UserDefaults`, the install marker, where the
 logbook files live, the connection watch (`NWPathMonitor`), the scene phase and the device's midnight (both fed to the
-dashboard), push (`UNUserNotificationCenter`, APNs, the app delegate). Not written yet: `BGAppRefreshTask`.
+dashboard), push (`UNUserNotificationCenter`, APNs, the app delegate), and the background task (`BackgroundRefresh`).
 
 **What the device keeps in `UserDefaults`, and what a logout forgets**: per account the product logged last and the
 badges shown (forgotten by `AccountDeviceData.forget` at a logout and an account deletion); the push owner (forgotten
@@ -106,14 +107,14 @@ logbook starts empty instead of being blocked for ever. The app keeps the files 
 excluded from backups (a failed exclusion is logged).
 
 **File protection: `completeUntilFirstUserAuthentication`, not `complete`.** With `complete` the file cannot be read
-while the phone is locked, so a background refresh (`BGAppRefreshTask`, to come) could not send the outbox, and a log
+while the phone is locked, so a background run (`BGAppRefreshTask`) could not send the outbox, and a log
 made from a notification on the lock screen could not be kept. The file is encrypted on disk until the first unlock
 after a boot, like the Keychain item (`AfterFirstUnlockThisDeviceOnly`); the cost is that it is readable while the
 phone is locked after that, which is what the background sync needs.
 
 ## Build and test
 
-### On Linux (how step 9 is built and tested so far)
+### On Linux (the package)
 
 Docker with the image `swift:6.1-noble`, from `ios/SmokeDetectorCore`. The tests of the screens read the string
 catalog (`ios/App/Resources`) and the web's words (`web/src/i18n`), which lie outside the package: the repository is
@@ -130,7 +131,7 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/pkg -v "$PWD/
 `--user` keeps the files in `.build/` owned by you; `HOME=/tmp` gives SwiftPM a writable home. To run one test
 class or test: `swift test --filter SessionTests` or `--filter SessionTests/test_NFR_05_…`.
 
-### On a Mac (Xcode 16 or later, macOS 14 or later)
+### On a Mac (built with Xcode 27.3; the app runs on iOS 17 and later)
 
 ```sh
 cd ios/SmokeDetectorCore && swift test          # the core, on macOS
@@ -138,19 +139,46 @@ brew install xcodegen
 cd ios/App && xcodegen generate && open SmokeDetector.xcodeproj   # the app
 ```
 
-The core's tests also run on an iOS simulator: open `ios/SmokeDetectorCore/Package.swift` in Xcode, pick a
-simulator and press ⌘U.
+The package's tests also run in an iOS simulator:
+
+```sh
+cd ios/SmokeDetectorCore
+xcodebuild test -scheme SmokeDetectorCore-Package -destination "platform=iOS Simulator,name=iPhone 17"
+```
+
+### The UI tests
+
+`ios/App/UITests` drives the real app in a simulator against the local development API:
+
+```sh
+make serve                                                # in another terminal, from the repository's root
+ios/tools/ui_tests.sh "iPhone 17"                         # all of them
+ios/tools/ui_tests.sh "iPhone 17" SocialUITests           # one class, or Class/test_name
+SD_SHOTS=/some/folder ios/tools/ui_tests.sh "iPhone 17" ScreenshotUITests   # a picture of every screen
+```
+
+- The script makes its accounts first (`dev_accounts.py`, through the API and the mail catcher, never by writing to the
+  database): made-up people, `ios-…@example.org`, new ones for every run. The prefix keeps them apart from the Android
+  client's accounts in the same database; a test touches only its own.
+- Other people of a test (a friend, a rival in a duel) act through the API (`Person` in `Support.swift`).
+- What only the Mac can do for a test (deliver a notification, switch to dark, say where the app's files are) the script
+  does when the test asks for it by a file (`Host`).
+- `AccessibilityUITests` runs the system's accessibility audit on every screen and measures, to the end of every page,
+  that the text grows with the chosen size. Further down a long page the audit is asked for labels, touch targets and
+  traits only: its findings on text size and contrast are wrong there. `ColourTests` (in the package) works out the
+  contrast of the app's colours and lets no view use another one. None of it replaces VoiceOver and a person.
+- `ScreenshotUITests` runs only with `SD_SHOTS`. It checks only that a picture shows the appearance it was asked for; somebody has to look at them. A
+  simulator can report "dark" and go on drawing light: restart it.
+- They need the API and Docker, so CI does not run them. CI runs the package's tests and builds the app on a macOS
+  runner for changes under `ios/`.
 
 ### What cannot be verified on Linux
 
-- That the package builds for iOS and macOS (only Linux is built here; the core uses nothing Apple-only, and
-  `URLSession` is imported from `FoundationNetworking` where it lives on Linux).
 - `URLSessionTransport` against a real server (the session's tests use a fake transport). It is kept small on
   purpose: an ephemeral `URLSession` without cookies and without a cache, and a session delegate that refuses
-  redirects (tested against a loopback server, on Linux too). That it really sends no cookie and that a cancelled
-  task stops the request are for a Mac to check.
-- Everything in `App/`: SwiftUI, XcodeGen, the Keychain, `BGAppRefreshTask`, `NWPathMonitor`, APNs, and that Xcode
-  compiles the string catalog (`Localizable.xcstrings`, written by hand as JSON) with its plurals.
+  redirects (tested against a loopback server, on Linux too). The UI tests run it against the development API.
+- Everything in `App/`: the UI tests cover it in the simulator, the rest needs a device ("What only a device can
+  show").
 - That the logbook survives a real restart of the app on a device, with iOS's file protection (`FileLogbookStore` is
   tested on Linux, restart included).
 - **The Keychain outlives the app, `UserDefaults` does not.** A refresh token stored in the Keychain survives
@@ -162,7 +190,8 @@ simulator and press ⌘U.
   launch), when `UserDefaults` can read as empty and the Keychain answers `errSecInteractionNotAllowed`; the marker
   does nothing while `isProtectedDataAvailable` is false and takes that Keychain answer as "cannot tell", so a valid
   session is never wiped or logged out by it. When the item cannot be removed for another reason, the logout is noted
-  as owed instead. All of this is UNVERIFIED (see the checklist).
+  as owed instead. A reinstall was run in the simulator (signed out, nothing sent); the launch before the first unlock
+  needs a device.
 
 ## Where the native core differs from the web core
 
@@ -309,7 +338,7 @@ they needed were marked `NOT BUILT YET` in the sources; they are built now. The 
   other screen models are made with it: `LoginModel(app:)`, `RegisterModel(app:)`, `ForgotPasswordModel(app:)`,
   `OnboardingModel(app:)`, `OfflineStartModel(app:accountId:)`.
 - **The SwiftUI views** in `ios/App/Sources/Views` are thin: they bind fields, call actions and show state. Each view
-  makes its screen model in a `@State` when it appears (a new visit starts fresh). Written, never compiled.
+  makes its screen model in a `@State` when it appears (a new visit starts fresh).
 - **Words**: a screen model never builds a sentence. It gives a `Phrase`: a `TextKey` (a key of the string catalog)
   and its arguments (`.number` for `%lld`, which also chooses a plural form; `.text` for `%@`; `.key` for the words of
   another key in the same language, such as a product's name). What is always the same on a screen (a title, a label,
@@ -373,7 +402,7 @@ tests: 79 ported from the web, 8 new. A web address (`app.where()`) checked as a
 All 87 pass (three of them were corrected by the test authors to answer a session the server ended with the
 contract's `401 invalid_refresh_token`).
 
-### What only a person with a Mac can check for these screens
+### What to look at by hand for these screens
 
 - That the app builds with Xcode: the views, the `@Observable` models bound with `@Bindable`, the package's two
   libraries linked (`project.yml`), and the catalog compiled (`Localizable.xcstrings` was written as JSON by hand from
@@ -435,8 +464,9 @@ the 108 keys of slice 1 came out unchanged. Two of them are the app's own:
 - **Numbers and dates**: the view formats XP, level and freezes with `NumberWords` (`12.500`), and `%lld` of a `Phrase`
   must be grouped the same way; a day by its date is `LocalDate.dayAndMonth`, English in the British order as on the
   web ("30 November").
-- **Sounds and haptics** of a check-in are the view's: the model gives `celebration.events`, the known events in the
-  order of the answer (BRAND.md).
+- **Haptics** of a check-in: the model gives `celebration.events`, the known events in the order of the answer;
+  `Haptics` (in the package) says which haptic each one is, and the weightiest only with Reduce Motion; the view plays
+  them. **Sounds** wait for the files (BRAND.md, OQ-1).
 
 ### The tests
 
@@ -456,9 +486,9 @@ absent (no nudge, no earlier day) first checks that the dashboard is shown and t
 are in `Tests/SmokeDetectorScreensTests/Support/Dashboard.swift` (the web's `day()`, `progress()`, a counting
 `POST /logs/sync`, `FakeLastProducts`).
 
-### What only a person with a Mac can check for the dashboard
+### What to look at by hand for the dashboard
 
-The SwiftUI view of the dashboard is written (`DashboardView`), never compiled and never run. What to check:
+The UI tests run the dashboard (`DashboardUITests`). What they cannot judge, and what a change to it must keep:
 
 - It makes a `DashboardModel` at `.home` for `app.account` (a new one when the account changes), calls `open()` once
   and `close()` when it goes away; it feeds `scenePhase` (`.becameActive`), `NWPathMonitor` (`.connectionRestored`) and
@@ -495,7 +525,7 @@ app gives it its directory and reports a corrupt file). `LogbookTests` itself wa
 `Logbook` over the in-memory store as before, and the contract checks the file store at the protocol, where `Logbook`
 meets it.
 
-Not covered by tests (Apple-only code in `ios/App`, written, never compiled or run): the install marker does nothing
+Not covered by tests (Apple-only code in `ios/App`): the install marker does nothing
 before the first unlock; VoiceOver focus and announcements in the views; "Done" above the number pad; "Log out"
 disabled while the plan is saved; `.task` loads that do not reset a form; the privacy manifest. ("Done" is the
 catalog's `common.done` since slice 4.)
@@ -503,8 +533,8 @@ catalog's `common.done` since slice 4.)
 ## Slice 3: friends, duels, leagues
 
 `FriendsModel`, `DuelsModel` and `LeaguesModel` and what they need are built; their 132 tests (125 ported or adapted
-from the web's 127, 7 new) pass, and so do the 353 before them. The SwiftUI views (`MainTabs`, `FriendsView`,
-`DuelsView`, `LeaguesView`) are written and never compiled.
+from the web's 127, 7 new) pass, and so do the 353 before them. The SwiftUI views are `MainTabs`, `FriendsView`,
+`DuelsView` and `LeaguesView`.
 
 **Privacy is built into the models, not the views**: a model turns each answer into what its screen shows at once and
 keeps nothing else of another user. The friends screen keeps no time of anything, no longest streak and not when a
@@ -594,7 +624,7 @@ a rank nor a percentage, also when the server sent one. The tests check it by re
 a status is `status`; each test that checks that something is absent first checks that the screen is shown (the
 helpers `openFriends`, `openDuels`, `openLeagues` stop a test whose screen shows nothing).
 
-### What only a person with a Mac can check for these screens
+### What to look at by hand for these screens
 
 - The tab bar of `Route.mainMenu` with its words (`nav.*`), the selected tab (`menuEntry`), and that a tab keeps its
   screen's model while it is shown (a new model per visit, as on the web).
@@ -621,7 +651,7 @@ helpers `openFriends`, `openDuels`, `openLeagues` stop a test whose screen shows
 
 Built, and its tests pass (when they were merged, 366 passed and 317 failed; the merged state did not compile
 until `FriendsModel` knew the new question `.sendInvite`). The views of slice 4 (`FeedView`, `ProgressScreenView`,
-`SettingsView`, `MainTabs` with "More" and its pages) and push (`Push/SystemPush.swift`) are written and never compiled.
+`SettingsView`, `MainTabs` with "More" and its pages) and push (`Push/SystemPush.swift`) are built.
 `common.done` is in the catalog now ("Done"/"Fertig"), and `NumberPadDone` uses it.
 
 How the app side meets what the audits left to it (no tests can see it):
@@ -638,8 +668,8 @@ How the app side meets what the audits left to it (no tests can see it):
 - **`LogbookFiles`** logs `StorageReport.logLine` only, never a file name or an id.
 - **The privacy manifest** declares `UserDefaults` (CA92.1) only: no file-timestamp API is used.
 - **`ITSAppUsesNonExemptEncryption`** is `false` (only the system's TLS and Keychain).
-- **Known regions**: XcodeGen offers no setting for them that I could rely on; the checklist says how to check and add
-  German.
+- **Known regions**: XcodeGen puts German and English into the generated project by itself (seen with 2.49.1); the app
+  runs in both.
 - **Push** needs the `aps-environment` entitlement, which only the paid Apple Developer Program can sign (the owner's
   issue): it is noted, commented out, in `project.yml`. Without it the app runs, and the settings say that this device
   could not get notifications.
@@ -765,7 +795,7 @@ The 141 Swift tests of the ports and 5 new fail until built, but these guards: `
   saved yet in one part stays).
 - **The plan in the settings** follows the web's branch `dev/web-leftovers`, not yet on this branch's web.
 
-### What only a person with a Mac can check for these screens
+### What to look at by hand for these screens
 
 - The pages behind "More" with their back button; the tab bar marks "More" on them.
 - The feed: the group of an entry's three toggle buttons named with its sentence for VoiceOver, the emoji hidden from
@@ -800,95 +830,56 @@ test of `DashboardThirdAuditTests`, G7c). When they were merged 18 failed; now a
 | G5 | The settings say "on" only when this run's registration (the start's, shared, or one made by the page) succeeded; otherwise "off" with `settings.device.notRegistered`. |
 | G6 | A tap while the account is not known yet is held and opened once it is loaded; dropped when the start leads to the login; nothing at the offline start. |
 | G7 | After a sync that did not end cleanly, the next dashboard answer gives the count and only what is still in the outbox is counted on top (`LogbookStore.pendingIds()`): it does not depend on the order of the outbox. |
-| G8 | A held invite is asked as soon as an open question is answered or an action ends. `keep()` no longer frees the link: until the friends screen is opened again the same link asks nothing, so the alert's sequence (the binding clears, the link comes again, the button confirms) is one question and one request. |
+| G8 | A held invite is asked as soon as an open question is answered or an action ends. `keep()` no longer frees the link: while the friends screen stays open the same link asks nothing (opened from another screen it asks again), so the alert's sequence (the binding clears, the link comes again, the button confirms) is one question and one request. |
 | G9 | After a deletion the password field is empty and the registration ended without a request (already so; now tested). |
 
-## A Mac's first build: the checklist
+## What was run on a Mac
 
-For the owner, in this order. Nothing under `ios/App` was ever compiled or run; expect a handful of compile errors in
-the views, none in the package. The accessibility code is written but was never run: check it with VoiceOver, not by
-reading it.
+On 16 December 2026, in the simulator, with the local development API. `ios/App` compiled at the first try with Swift 6's
+strict concurrency; running it found the faults listed in `docs/HLD.md` §6.5, "The first build on a Mac".
 
-**1. The package on a Mac.** `cd ios/SmokeDetectorCore && swift test`: expect all of them to pass. Then open `Package.swift`
-in Xcode, pick an iOS simulator, ⌘U (the file store's permission tests may be skipped there).
+| What | How |
+| --- | --- |
+| Registration with its mail, login, wrong password, forgot password, onboarding, logout, deletion | `AccountUITests` |
+| A restart keeps the login; a reinstall is signed out and sends nothing | `AccountUITests`, and by hand |
+| Count, "Something else", undo, over the limit, the check-in and its celebration, lost logs said once | `DashboardUITests` |
+| Friends, the questions, duels, leagues; invite links signed in, signed out, with the screen open, answered with "no" | `SocialUITests` |
+| Profile, plan, what friends see, notifications, the export's share sheet, the progress | `SettingsUITests` |
+| English and German, the language switched in the app, plural forms | `LanguageUITests` |
+| A tap on a notification: in front, in the background, the app killed, signed out, at the offline start | `NotificationUITests`, and by hand |
+| Labels, text sizes, contrast, touch targets on every screen | `AccessibilityUITests` |
+| Every screen in light and dark, English and German, and at the largest text size | `ScreenshotUITests`, looked at |
+| No connection: offline start, a log sent once when the server is back, "Log out anyway?", the owed logout delivered once | by hand, the app's requests refused |
+| The container after a logout, a deletion and a cancelled export; a corrupt and an unreadable logbook | by hand |
+| No token, address or password in the container or in the app's log | by hand |
 
-**2. Generate the project.** `brew install xcodegen && cd ios/App && xcodegen generate && open SmokeDetector.xcodeproj`.
-Check in the project's Info tab that German is a localization next to English (add it if not: it is in the catalog);
-that `PrivacyInfo.xcprivacy` is in Copy Bundle Resources; that the generated `Info.plist` has `APIBaseURL`,
-`CFBundleURLTypes` (`smokedetector`) and `ITSAppUsesNonExemptEncryption` = NO.
+**The project.** It is generated: `cd ios/App && xcodegen generate`. Xcode may add or mark keys of the catalog when it
+builds (`SWIFT_EMIT_LOC_STRINGS`): do not keep such changes; the catalog comes from `ios/tools/make_catalog.py`.
 
-**3. Build (Debug, a simulator). The compiler errors to expect**, fixed in the app, not in the package:
-- `Words`: the `LocalizedStringResource(_:defaultValue:locale:)` lines (a `StaticString` key, the interpolated default
-  value giving the arguments), `String(localized:)`, the `[any CVarArg]` of the fallback.
-- `Binding(get:set:)` closures touching `@MainActor` models (settings toggles and pickers, `RegisterView`, alerts).
-- `@AccessibilityFocusState` with optional enums, `.accessibilityFocused(_:equals:)`, `AccessibilityNotification`.
-- `.alert(_:isPresented:presenting:actions:message:)` (`FriendsView`), `ToolbarContent` of `NumberPadDone` with an
-  `@Environment` inside, `ToolbarItem(placement: .topBarLeading)` in `MainTabs`.
-- `ShareLink(item:preview:)` with the `Transferable` `ExportItem` and `.suggestedFileName`.
-- `Push/SystemPush.swift`: `@UIApplicationDelegateAdaptor`; the `nonisolated` async `UNUserNotificationCenterDelegate`
-  methods of a main-actor `AppDelegate` under Swift 6 (`@preconcurrency import UserNotifications`; `MainActor.run`
-  capturing `self`); `PushTokenBroker`'s continuation stored inside `NSLock.withLock`, the `Task { @MainActor in }`
-  and the `Task.sleep(for:)` of the time limit; `SystemPushRegistration.timeLimit`.
-- `SettingsView`: the `FocusState<Bool>.Binding` handed to `PlanSection` (`.focused(targetFocused)`), the `.toolbar` on
-  the `Form`; `AsyncButton`'s `Button(role:action:label:)`.
-- `SmokeDetectorApp`: `.task { @MainActor in … }`; `model.eraseLogbookFiles` (a `@Sendable` throwing closure).
-- `FeedView`: `.onChange(of:)` of an optional `Phrase` and of `[Phrase]` (both `Equatable`).
-- The logout alerts of `MainTabs` (More) and `DashboardView`: the `guard` in the destructive button's action.
-- `ConnectionWatch` (`NWPathMonitor`, `OSAllocatedUnfairLock`), `.onReceive` of `NotificationCenter` publishers,
-  `UIApplication.significantTimeChangeNotification`.
-- `InstallMarker` (`UIApplication.shared.isProtectedDataAvailable` on the main actor), `KeychainTokenStore`
-  (`[String: Any]` to `CFDictionary`), `Logger` interpolation with `privacy:`.
-- Xcode may add or mark keys of the generated catalog when it builds (`SWIFT_EMIT_LOC_STRINGS`): do not keep such
-  changes; the catalog comes from `ios/tools/make_catalog.py`.
+## What only a device can show
 
-**4. A server.** Run the backend on the Mac at `http://localhost:8080/api/v1` for a Debug build (see "The server
-address"). For a device or a Release build set `SMOKE_DETECTOR_API_BASE_URL` to the https address.
+Open, in this order. The first three need nothing but an iPhone; push and the early launch by push need the paid Apple
+Developer Program.
 
-**5. Per screen, on a simulator and a device** (the details of each are in "What only a person with a Mac can check"
-of slices 1 to 4 above):
-- **Start and install marker**: log in, delete the app, reinstall: signed out, no refresh sent. Log in, go offline,
-  log out, delete and reinstall: the same. **Early launch**: log in, restart the phone, do not unlock, wait (or trigger
-  a background launch), unlock and open: still signed in, no logout sent.
-- **Login, registration, forgot password**: the three toggles off; content types and AutoFill; German when the device
-  prefers German; after deleting an account the login says so once, in the account's language.
-- **Onboarding**: the number pad with **"Done"/"Fertig"** above it; "Log out" greyed while saving.
-- **Dashboard**: log, "Something else", undo, the count announced as a whole, check in (sounds and haptics are TODO),
-  log out with a log waiting in flight mode ("Log out anyway?", cancel = "Stay logged in"); a new day (change the
-  time zone): yesterday's celebration and Undo are gone.
-- **Plural forms**: "1 minute"/"9 minutes", "1 Minute"/"9 Minuten"; "1 log waiting"/"2 logs waiting"; "1 day"/"3 days";
-  "Bob: 1 day counted"/"3 days counted"; the delete's and export's waits ("in 1 minute"/"in 30 minutes"); numbers
-  "1,250 XP"/"1.250 XP"; "40 % less" with one percent sign.
-- **Friends, duels, leagues**: the tab bar; share the invite link; paste a code; the questions as alerts (each button
-  does what it says, also after a fast double tap); statuses visible until the next action. **Invite links**:
-  `xcrun simctl openurl booted "smokedetector://invite#K7M2QX9RTB"` signed in (one question, one request on "Send"),
-  signed out (the login says why), with the friends screen open (the question comes at once).
-- **More, the feed, the progress, the settings**: More's entries and the back button; reactions (selected state, the
-  emoji silent, "+2 XP" shown and announced); new badges celebrated once; the milestones after the disclaimer; every
-  settings part saves by itself and shows its status; the language switches the app only after saving; the export in
-  the share sheet (afterwards no file of it in the app's container: Xcode's container download); deleting the account.
-- **Push** (needs the paid program's entitlement and a device): nothing asked when the settings open; "Turn on" asks
-  the system once; a push from the server opens the screen of its type (signed out: the login); a logout ends the
-  registration; a second account on the same phone gets nothing of the first. **"Turn on", then log out while the
-  system's question is still up**: answer "Allow" afterwards; no `POST /devices` in the server's log, nobody shown as
-  the owner, and a second account that signs in and turns on keeps its registration. In flight mode "Turn on" gives up
-  after 30 seconds with "Notifications could not be turned on" and the settings page opens without waiting.
-- **A tap on a notification in each state**: with the app killed (a cold start, signed in: the screen of its type
-  once the account is loaded; signed out: the login and nothing else), in the background, in front, at the offline
-  start (nothing changes), and on the login.
-- **The two logout questions** (More and the dashboard, with a log waiting in flight mode): "Log out anyway" logs out
-  once, also after a fast double tap; "Stay logged in" and dismissing keep everything.
-- **The container after an account deletion and after a logout**: Xcode's container download: no
-  `Application Support/Logbooks/logbook-<id>.json*` of the account, also when that file was made unreadable
-  (`chmod 000`) before; no `UserDefaults` key of the account.
-- **The share sheet and the tmp directory**: export, share to Files and cancel once each; afterwards nothing of the
-  export in `tmp/`, `Caches/` or `Documents/` of the container.
-- **A corrupt logbook**: with the app stopped, write garbage into `Application Support/Logbooks/logbook-<id>.json`;
-  start: the dashboard says once that logs were lost, the file is kept as `….json.corrupt`, the console shows one fixed
-  line without a name. **An unreadable one** (`chmod 000` on the simulator's file): the app keeps the file and does not
-  start the logbook empty.
-- **The privacy manifest**: Product > Archive, the Organizer's privacy report against `PrivacyInfo.xcprivacy`: no
-  tracking, the five data types (e-mail, name, user id, health, device id), `UserDefaults` (CA92.1). **Whether the
-  report lists a required-reason API the manifest does not declare**: the session reads `ContinuousClock.now` (the
-  refresh timing) and `Task.sleep(for:)` waits on it; if the report flags system boot time
-  (`NSPrivacyAccessedAPICategorySystemBootTime`), declare it with the reason that fits (35F9.1: time between events
-  in the app) and note it here.
+1. **VoiceOver**, heard by a person: every field with its label, hint and problem; the focus after a refusal, after a
+   change whose button is gone and after a question; the announcements (a notice, the count, a status, the leagues'
+   dates). The simulator showed that the labels are there and the code runs, not how it sounds.
+2. **Haptics**: one light tap for a saved log, one per event of a check-in in order, one in all with Reduce Motion,
+   nothing over the limit.
+3. **The early launch**: log in, restart the phone, do not unlock it, wait, unlock and open: still signed in, and no
+   logout in the server's log.
+4. **The background send**: log in flight mode, leave the app, turn the connection on and do not open the app: whether
+   and when the system runs the task (it decides by the app's use, the battery and the network; the simulator takes no
+   request), and that a run while the phone is locked sends the log once.
+5. **Push** (needs the `aps-environment` entitlement): nothing asked when the settings open; "Turn on" asks the system
+   once; a push from the server opens the screen of its type; a logout ends the registration; a second account on the same
+   phone gets nothing of the first. **"Turn on", then log out while the system's question is still up**: answer "Allow"
+   afterwards; no `POST /devices` in the server's log, and a second account that turns on keeps its registration.
+6. **An invite link from `https`**: the web host's `apple-app-site-association` file and the Associated Domains
+   entitlement (issue #52). `smokedetector://invite#<code>` works without them.
+7. **AutoFill**: the iCloud Keychain's offer to save and to fill the password, the proposed strong password.
+8. **The export shared to Files** and finished (cancelling it left nothing behind).
+9. **The privacy report** of the Organizer against `PrivacyInfo.xcprivacy` (Product > Archive, needs signing): no
+   tracking, the five data types (e-mail, name, user id, health, device id), `UserDefaults` (CA92.1). If it lists a
+   required-reason API the manifest does not declare (the session reads `ContinuousClock.now`:
+   `NSPrivacyAccessedAPICategorySystemBootTime`, 35F9.1), declare it and note it here.

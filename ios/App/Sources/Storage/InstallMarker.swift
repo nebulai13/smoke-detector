@@ -1,4 +1,5 @@
-// UNVERIFIED on a device: the early launch (before the first unlock) has never been run (README checklist).
+// Run in the simulator. UNVERIFIED: the early launch (before the first unlock) needs a device (README "What only a
+// device can show").
 //
 // The Keychain outlives the app, `UserDefaults` does not (README "What cannot be verified on Linux"). A refresh token
 // left from an earlier install has lost its note "a logout is owed", so on the first launch after an install (the

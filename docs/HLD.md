@@ -3040,7 +3040,7 @@ light and of dark mode, one per colour scheme.
 
 ### 6.5 iOS client: the core and the first screens (step 9)
 
-**The core: built; checked on Linux only.** The core of the iOS app without screens is a Swift package,
+**The core: built; checked on Linux and on a Mac.** The core of the iOS app without screens is a Swift package,
 `ios/SmokeDetectorCore`: Swift and Foundation only, no dependencies, iOS 17 and macOS 14, Swift 6 language mode
 with strict concurrency (no warnings). It has the same parts as the web core (§6.1): `Session`, `API` (bound to one
 account with `api(for:)`), `APIProblem` / `NetworkError`, `Logbook` and `AutoSync`. Its tests (100 ported one by
@@ -3143,7 +3143,7 @@ instead of a reload (LEG-03); the onboarding shows the health disclaimer of LEG-
 the account gate sends the logs made without a connection when it opens the home screen (and the dashboard does too:
 the logbook makes the two one run).
 
-**The app side (slice 1): written, never compiled.** `ios/App/Sources` holds the SwiftUI views (thin: a root view that switches
+**The app side (slice 1): built.** `ios/App/Sources` holds the SwiftUI views (thin: a root view that switches
 on `Route`, one view per screen model, the words of a `Phrase` looked up in the app's language), the Keychain
 `TokenStore` (after first unlock, this device only), the `UserDefaults` notes, the connection watch (`NWPathMonitor`
 → the offline start tries again) and the logbook store. **The logbook is a JSON file per user, not SwiftData**
@@ -3151,7 +3151,9 @@ on `Route`, one view per screen model, the words of a `Phrase` looked up in the 
 failed write changes nothing, and `seq` is never given twice; the outbox of one user is small. On the first launch
 after an install (a marker in `UserDefaults` is missing) the app's Keychain item is removed before anything reads it,
 because the Keychain outlives a reinstall and `UserDefaults` (with the note "a logout is owed") does not; when it
-cannot be removed, the logout is noted as owed instead. Never before the first unlock: iOS may launch the app then,
+cannot be removed, the logout is noted as owed instead. It runs in the root view's task, right before
+`AppModel.start()`: in `App.init()`, where it was first, iOS does not say yet that the protected data is available, so
+it never did anything (found on the first build on a Mac). Never before the first unlock: iOS may launch the app then,
 when `UserDefaults` can read as empty and the Keychain answers `errSecInteractionNotAllowed`; the marker does nothing
 while the protected data is unavailable and takes that answer as "cannot tell", so it never wipes or logs out a valid
 session.
@@ -3169,8 +3171,8 @@ the app's own: `dashboard.notKept` (the device could not keep a log; the web spe
 `dashboard.streakEndedOn` (the web's sentence names the day twice in English and once in German, which positional
 placeholders cannot carry). The catalog is written by `ios/tools/make_catalog.py`. `DashboardModel` is a port of the
 web's `useToday` onto the main actor (one sync at a time with one queued behind it, a stamp so that an older answer of
-the dashboard does not replace a newer day). Its SwiftUI view (`DashboardView`) is written and never compiled: sounds
-and haptics of the celebration are marked TODO hooks (no assets yet).
+the dashboard does not replace a newer day). Its view gives haptics (a light tap for a saved log, one per event of a
+check-in, only the weightiest with Reduce Motion: `Haptics`); sounds wait for the files (OQ-1).
 
 **The second audit (9 December 2026): fixed.** What it found is fixed and tested: a sign-in called off by a newer
 login leaves the Keychain as it was; the note of an owed logout is cleared before a login counts as signed in; a
@@ -3198,7 +3200,7 @@ invite link (`https://<app>/invite#<code>`, or the app's own scheme `smokedetect
 says why, without a plan the onboarding comes first. Dates of a period are plain dates; the "answer until" of a
 challenge is said in the account's time zone, not the device's. Universal links need the server's
 `apple-app-site-association` and the app's Associated Domains entitlement: a deployment step, not done. The SwiftUI
-views of slice 3 are written and never compiled.
+views of slice 3 are built.
 
 **The third audit (the dashboard round and slice 3): fixed.** The logbook's storage: a file that cannot be READ is left
 alone and opening the logbook fails (its logs may be fine; the next open tries again), only a file that cannot be
@@ -3235,7 +3237,7 @@ handed to the share sheet, never written to a file. Deleting the account: on 204
 forgets what it keeps for the account and its push registration (no request: the server deleted the devices), and,
 while the session is still the account's, the login gets its word in the account's language and the session ends with
 `Session.end()` (no logout sent, none owed). The app side of slice 4 (the views, push with `UNUserNotificationCenter`
-and an app delegate, the `UserDefaults` stores) is written and never compiled; push needs the `aps-environment`
+and an app delegate, the `UserDefaults` stores) is built; push needs the `aps-environment`
 entitlement, which only the paid Apple Developer Program can sign (noted in `project.yml`). No server is named in the
 code: the API root comes from the build setting `SMOKE_DETECTOR_API_BASE_URL` (`ios/README.md`).
 
@@ -3251,7 +3253,7 @@ notification before the account is known is opened once it is loaded (nothing at
 that did not end cleanly the dashboard takes the count from the next dashboard answer and only the changes still in
 the outbox on top (`LogbookStore.pendingIds()`), independent of the outbox's order. A held invite is asked as soon as
 an open question or an action ends; the alert's own sequence (its binding clears the question, the link comes again,
-the button confirms) is one request: the same link asks nothing again until the friends screen is opened again.
+the button confirms) is one request: the same link asks nothing again while the friends screen stays open.
 
 **Known limits (iOS), accepted for the pilot:**
 - After a session that ends by itself, the account's logbook and its per-account keys (the product logged last, the
@@ -3267,15 +3269,36 @@ the button confirms) is one request: the same link asks nothing again until the 
   at APNs and the server drops it.
 - A log written in the instant between the logbook's erasure and the end of the session (a tap during the logout) can
   be written into a fresh logbook of the account that is leaving; it is erased at the next logout there.
-- A link kept unanswered ("Do not send") asks nothing again until the friends screen is opened again.
+- A link answered with "Do not send" asks nothing again while the friends screen stays open; opened from any other
+  screen it asks again.
+- A background run whose stored session turns out to belong to another account than the remembered one sends nothing,
+  but finding that out renews (rotates) that session's refresh token once.
 
-**What was checked where.** The package and its 705 tests build and run on Linux (Docker image `swift:6.1-noble`):
-three full runs in a row, all pass, no warnings. Not checked yet, because it needs a Mac: that the package builds for
-iOS and macOS and its tests pass there, `URLSessionTransport` against the real server, and everything in `ios/App`:
-the views and all their accessibility code (written, never run), the Keychain, the install marker before the first
-unlock, push, the share sheet, the string catalog and its plurals, the privacy manifest, the connection watch.
-`ios/README.md` ends with the checklist for the first build on a Mac, in the order to go through it. Not written yet:
-the background refresh.
+**Background sync: built.** `BackgroundSend` (in the package, tested) decides, the app only registers the
+`BGAppRefreshTask` and asks for it when it goes to the background while logs wait. In this order, and each "no" ends
+the run without a request: the account last signed in here; its logbook has something pending; the session is, or can
+be restored as, that account's; then one `Logbook.sync()`. It shows nothing, logs the outcome's name only and logs
+nobody out. When the system cuts a run off, it ends at once and what was not accepted stays pending. Nothing is
+renewed without logs to send, because a renewal that is cut off can cost the login (issue #61).
+
+**The first build on a Mac (16 December 2026).** `ios/App` compiled at the first try. Running it found what Linux
+could not show, each with a test now where a test can see it: a tapped notification crashed the app when it was not in front (the `async`
+form of `didReceive` ends off the main thread; the form with the completion handler is used); the install marker never
+ran (above); lost logs were never said (no view for `storageNotice`); the words at a field vanished when the view
+focused the field after a failed check (SwiftUI writes the same text back: only a changed text clears them, in every
+form); an invite link answered with "no" was dead when opened from another screen; the keyboard stayed over the
+answer to a friend request; the chosen "What friends see" was marked for VoiceOver only. The colours of the text are
+now the web's checked tokens (`Resources/Assets.xcassets`, light and dark, NFR-09), problems are neutral and never red
+(`docs/BRAND.md`), and every field shows its words above it.
+
+**What was checked where.** The package and its tests build and run on Linux (Docker image `swift:6.1-noble`), on
+macOS and in the iOS simulator. The app is tested by UI tests in the simulator against the local development API
+(`ios/App/UITests`, `ios/tools/ui_tests.sh`): the account, the dashboard, friends and invite links, duels, leagues,
+the settings, the language, taps on notifications, and the system's accessibility audit of every screen. CI runs the
+package's tests and builds the app on a macOS runner for changes under `ios/`; the UI tests need the API and stay
+local. Only a device can show: push through APNs, the launch before the first unlock, whether and when iOS runs the
+background task, haptics, VoiceOver as a person hears it, and universal links (they need the web host's file and the
+entitlement). `ios/README.md` has the list.
 
 ---
 
