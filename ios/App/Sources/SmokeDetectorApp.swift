@@ -2,7 +2,7 @@
 // - The services of the core: `URLSessionTransport`, the Keychain `TokenStore`, `UserDefaults` flags, a file logbook
 //   per user.
 // - On the first launch after an install the Keychain item left by an earlier install is removed first
-//   (`InstallMarker`), before anything reads it, and never before the first unlock.
+//   (`InstallMarker`, called by `RootView` right before the start, the first thing that reads the Keychain).
 // - The connection: `NWPathMonitor` posts `.connectionRestored`; `AppModel.handle(_:)` hears it (the offline start
 //   tries again by itself) and so does the dashboard (it sends what waits). The scene phase and the device's midnight
 //   are the dashboard's (`DashboardView`).
@@ -43,7 +43,6 @@ struct SmokeDetectorApp: App {
     init() {
         let tokens = KeychainTokenStore()
         let flags = DefaultsDeviceFlags()
-        InstallMarker.clearLeftoversOfAnEarlierInstall(tokens: tokens, flags: flags)
         let services = Services(
             baseURL: Self.baseURL,
             transport: URLSessionTransport(),

@@ -24,6 +24,9 @@ struct RootView: View {
         .environment(\.words, Words(language: app.language))
         .environment(\.locale, Locale(identifier: app.language.rawValue))
         .task {
+            // Before the start, the first thing that reads the Keychain. Not in `App.init()`: there the system still
+            // says that the protected data is not available, and the marker would never do anything.
+            InstallMarker.clearLeftoversOfAnEarlierInstall(tokens: KeychainTokenStore(), flags: DefaultsDeviceFlags())
             await app.start()
         }
     }
